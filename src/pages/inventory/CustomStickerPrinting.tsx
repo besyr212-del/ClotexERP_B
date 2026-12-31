@@ -591,7 +591,7 @@ export const CustomStickerPrinting: React.FC<{ embedded?: boolean }> = ({ embedd
             {inputMode === 'fields' && (
             <div className="space-y-2">
               {fields.map((field) => (
-                <div key={field.id} className="grid grid-cols-1 md:grid-cols-[180px_1fr_auto] gap-2">
+                <div key={field.id} className="grid grid-cols-1 gap-2 md:flex md:flex-wrap md:[&>input:first-child]:flex-[1_1_7rem] md:[&>input:nth-child(2)]:flex-[2_1_9.5rem] md:[&>input]:w-auto md:[&>input]:min-w-0">
                   <input value={field.label} onChange={(e) => updateField(field.id, { label: e.target.value })} className={inputCls} placeholder={t('fieldNamePlaceholder')} dir={textDirection} />
                   <input value={field.value} onChange={(e) => updateField(field.id, { value: e.target.value })} className={inputCls} placeholder={t('valuePlaceholder')} dir={textDirection} />
                   <button type="button" onClick={() => removeField(field.id)} className="px-3 py-2 rounded-lg border border-rose-200 text-rose-600 text-sm font-bold hover:bg-rose-50">

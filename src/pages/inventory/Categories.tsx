@@ -919,40 +919,40 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
                     {colFilter && visibleNodes.length === 0 && col.nodes.length > 0 ? (
                       <p className="text-xs text-slate-400 text-center py-4">{t('noFilterMatch')}</p>
                     ) : null}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void handleQuickSave(col.level, col.parentId);
-                      }}
-                      className="rounded-xl border-2 border-dashed border-slate-200 bg-white p-2 focus-within:border-indigo-400 sticky bottom-0"
-                    >
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={(el) => {
-                            quickInputRefs.current[quickKey(col.level, col.parentId)] = el;
-                          }}
-                          type="text"
-                          value={quickInputs[quickKey(col.level, col.parentId)] ?? ''}
-                          onChange={(e) =>
-                            setQuickInputs((prev) => ({
-                              ...prev,
-                              [quickKey(col.level, col.parentId)]: e.target.value,
-                            }))
-                          }
-                          placeholder={t('addLabel', { label: COLUMN_LABELS[col.level] })}
-                          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm font-bold outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={saving || !(quickInputs[quickKey(col.level, col.parentId)] ?? '').trim()}
-                          className="p-2 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-40"
-                          title={t('saveTitle')}
-                        >
-                          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </form>
                   </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleQuickSave(col.level, col.parentId);
+                    }}
+                    className="shrink-0 border-t border-slate-200 bg-white p-2"
+                  >
+                    <div className="flex items-center gap-2 rounded-xl border-2 border-dashed border-slate-200 bg-white px-1 focus-within:border-indigo-400">
+                      <input
+                        ref={(el) => {
+                          quickInputRefs.current[quickKey(col.level, col.parentId)] = el;
+                        }}
+                        type="text"
+                        value={quickInputs[quickKey(col.level, col.parentId)] ?? ''}
+                        onChange={(e) =>
+                          setQuickInputs((prev) => ({
+                            ...prev,
+                            [quickKey(col.level, col.parentId)]: e.target.value,
+                          }))
+                        }
+                        placeholder={t('addLabel', { label: COLUMN_LABELS[col.level] })}
+                        className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm font-bold outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={saving || !(quickInputs[quickKey(col.level, col.parentId)] ?? '').trim()}
+                        className="shrink-0 p-2 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-40"
+                        title={t('saveTitle')}
+                      >
+                        {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </form>
                 </div>
               );
             })}
@@ -961,15 +961,15 @@ export const Categories = ({ embedded = false, focusCategoryId = null }: { embed
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
+        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-2 sm:p-4 z-50">
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[min(92dvh,calc(100dvh-1rem))] flex flex-col overflow-hidden">
+            <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200 flex justify-between items-center">
               <h3 className="font-bold text-lg">{editTarget ? t('editCategoryTitle') : t('addNewCategoryTitle')}</h3>
-              <button type="button" onClick={closeModal} className="text-slate-400 hover:text-slate-600">
+              <button type="button" onClick={closeModal} className="shrink-0 text-slate-400 hover:text-slate-600">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSave} className="p-6 space-y-4">
+            <form onSubmit={handleSave} className="overflow-y-auto overflow-x-hidden p-4 sm:p-6 space-y-4">
               {saveError && <p className="text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{saveError}</p>}
               <div className="grid grid-cols-2 gap-4">
                 <div>

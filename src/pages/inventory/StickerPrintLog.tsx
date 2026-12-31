@@ -73,18 +73,18 @@ export const StickerPrintLog: React.FC<{ embedded?: boolean }> = ({ embedded = f
           <button type="button" data-testid="export-pdf" disabled={!!busy} onClick={() => void doExport('pdf')} className="flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 text-sm text-white disabled:opacity-50"><FileText className="h-4 w-4" />PDF</button>
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 rounded-xl border bg-white p-3 md:grid-cols-4 lg:grid-cols-6">
+      <div className="cx-filter-grid rounded-xl border bg-white p-3">
         <label className="text-xs font-bold text-slate-600">الباركود<div className="relative"><Search className="absolute right-2 top-2 h-4 w-4 text-slate-400" /><input data-testid="f-barcode" className={`${inp} w-full pr-8`} value={f.barcode ?? ''} onChange={(e) => set({ barcode: e.target.value })} /></div></label>
-        <label className="text-xs font-bold text-slate-600">الخامة / الدسان<input className={`${inp} w-full`} value={f.material ?? ''} onChange={(e) => set({ material: e.target.value })} /></label>
+        <label className="cx-field-name text-xs font-bold text-slate-600">الخامة / الدسان<input className={`${inp} w-full`} value={f.material ?? ''} onChange={(e) => set({ material: e.target.value })} /></label>
         <label className="text-xs font-bold text-slate-600">الموظف<input className={`${inp} w-full`} value={f.user ?? ''} onChange={(e) => set({ user: e.target.value })} /></label>
         <label className="text-xs font-bold text-slate-600">المستودع<select className={`${inp} w-full`} value={f.warehouseId ?? ''} onChange={(e) => set({ warehouseId: e.target.value })}><option value="">الكل</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
         <label className="text-xs font-bold text-slate-600">المصدر<select className={`${inp} w-full`} value={f.source ?? ''} onChange={(e) => set({ source: e.target.value })}><option value="">الكل</option>{sources.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="text-xs font-bold text-slate-600">الحالة<select className={`${inp} w-full`} value={f.status ?? ''} onChange={(e) => set({ status: e.target.value })}><option value="">الكل</option>{Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="text-xs font-bold text-slate-600">النوع<select className={`${inp} w-full`} value={f.reprint ?? ''} onChange={(e) => set({ reprint: e.target.value as '' | '0' | '1' })}><option value="">الكل</option><option value="0">طباعة أولى</option><option value="1">إعادة طباعة</option></select></label>
-        <label className="text-xs font-bold text-slate-600">من تاريخ<input type="date" className={`${inp} w-full`} value={f.from ?? ''} onChange={(e) => set({ from: e.target.value })} /></label>
-        <label className="text-xs font-bold text-slate-600">إلى تاريخ<input type="date" className={`${inp} w-full`} value={f.to ?? ''} onChange={(e) => set({ to: e.target.value })} /></label>
+        <label className="cx-field-date text-xs font-bold text-slate-600">من تاريخ<input type="date" className={`${inp} w-full`} value={f.from ?? ''} onChange={(e) => set({ from: e.target.value })} /></label>
+        <label className="cx-field-date text-xs font-bold text-slate-600">إلى تاريخ<input type="date" className={`${inp} w-full`} value={f.to ?? ''} onChange={(e) => set({ to: e.target.value })} /></label>
       </div>
-      <div className="overflow-x-auto rounded-xl border bg-white">
+      <div className="cx-table-wrap rounded-xl border bg-white">
         <table className="w-full text-xs" data-testid="print-log-table">
           <thead className="bg-slate-100 text-slate-600"><tr>{['التاريخ والوقت', 'الباركود', 'الخامة', 'الدسان', 'اللون', 'كود اللون', 'الطول', 'الوزن', 'المستودع', 'الموظف', 'المستند', 'المصدر', 'نسخ', 'النوع', 'الحالة'].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 text-right">{h}</th>)}</tr></thead>
           <tbody>

@@ -105,7 +105,7 @@ export const EmployeeAttendanceSummary: React.FC = () => {
         <h3 className="font-bold text-slate-900">ملخص حضور موظف لفترة</h3>
         <p className="mt-1 text-xs text-slate-500">ابحث بالاسم أو كود الموظف، اختر الفترة، ثم اعرض البطاقات أو صدّر/اطبع الكشف. الجزاء المتدرّج يُحسب بترتيب الغياب داخل الشهر الميلادي كاملاً.</p>
       </div>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fill,minmax(max(9rem,18.5%),1fr))]">
         <label className="relative block text-xs font-bold text-slate-600 md:col-span-2">بحث (اسم أو كود)
           <Search className="pointer-events-none absolute end-3 top-8 h-4 w-4 text-slate-400" />
           <input value={q} onChange={(e) => setQ(e.target.value)} className={`${inputCls} mt-1`} placeholder="اكتب جزءاً من الاسم أو الكود" />

@@ -465,7 +465,7 @@ export const CartelaHub: React.FC<CartelaHubProps> = ({
         {/* التبويبات الخمسة الموحّدة */}
         <nav
           aria-label="تبويبات مركز الكارتيلات"
-          className="mt-3 flex gap-1 overflow-x-auto border-t border-[#E5E3EB]/80 pt-2.5"
+          className="cx-tab-row mt-3 border-t border-[#E5E3EB]/80 pt-2.5"
         >
           {navTabs.map((t) => {
             const Icon = t.icon;

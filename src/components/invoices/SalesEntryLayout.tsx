@@ -547,10 +547,10 @@ export const EntrySection = ({ title, hint, hasValue, testId, boxed = false, chi
   const open = toggled ?? hasValue;
   return (
     <div className={boxed ? CARD : ''} data-testid={testId}>
-      <button type="button" aria-expanded={open} onClick={() => setToggled(!open)} className="flex min-h-10 w-full items-center justify-between gap-2 text-start font-bold text-[#54349A]">
+      <button type="button" aria-expanded={open} onClick={() => setToggled(!open)} className="flex min-h-10 w-full items-center justify-between gap-2 py-1.5 text-start font-bold leading-snug text-[#54349A]">
         <span className="min-w-0">
           {title}
-          {!open && hint && <span className="block break-words text-xs font-semibold text-[#68657A]">{hint}</span>}
+          {!open && hint && <span className="block break-words text-xs font-semibold leading-snug text-[#68657A]">{hint}</span>}
         </span>
         <ChevronDown className={`h-5 w-5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -632,8 +632,8 @@ export const SalesTotalsBar = ({ rollCount, meters, kilos, total, remaining, cur
         <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 lg:justify-start lg:gap-x-6 xl:gap-x-9">
           {figures.map(([key, label, value]) => (
             <div key={key} data-testid={`sales-bar-${key}`} className="leading-tight">
-              <span className="block text-[13px] font-bold text-[#68657A] lg:text-sm">{label}</span>
-              <strong className="whitespace-nowrap text-xl font-extrabold text-[#242333] sm:text-[22px] lg:text-2xl xl:text-[32px]"><Num>{value}</Num></strong>
+              <span className="cx-bar-label block font-bold text-[#68657A] lg:text-sm">{label}</span>
+              <strong className="cx-bar-value whitespace-nowrap font-extrabold text-[#242333] lg:text-2xl xl:text-[32px]"><Num>{value}</Num></strong>
             </div>
           ))}
         </div>

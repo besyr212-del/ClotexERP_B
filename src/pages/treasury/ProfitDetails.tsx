@@ -295,7 +295,7 @@ export const ProfitDetails = () => {
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-3 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
+          <div className="cx-filter-grid">
             <label className="text-xs font-bold text-slate-500">
               {t('filters.detailLevelLabel')}
               <select
@@ -321,7 +321,7 @@ export const ProfitDetails = () => {
                 <option value="date">{t('filters.groupBy.date')}</option>
               </select>
             </label>
-            <label className="text-xs font-bold text-slate-500">
+            <label className="cx-field-date text-xs font-bold text-slate-500">
               {t('filters.fromDate')}
               <DateInput
                 value={fromDate}
@@ -332,7 +332,7 @@ export const ProfitDetails = () => {
                 className="block mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg"
               />
             </label>
-            <label className="text-xs font-bold text-slate-500">
+            <label className="cx-field-date text-xs font-bold text-slate-500">
               {t('filters.toDate')}
               <DateInput
                 value={toDate}
@@ -343,12 +343,12 @@ export const ProfitDetails = () => {
                 className="block mt-1 w-full px-3 py-2 border border-slate-200 rounded-lg"
               />
             </label>
-            <label className="text-xs font-bold text-slate-500">
+            <label className="cx-field-name min-w-0 text-xs font-bold text-slate-500">
               {t('filters.customerLabel')}
               <SmartPartySearch options={customers} selectedId={customerId} onSelect={(id: string) => {
                   setCustomerId(id);
                   resetPage();
-                }} placeholder={t('filters.allCustomers')} className="min-w-[180px]" />
+                }} placeholder={t('filters.allCustomers')} className="w-full min-w-0" />
             </label>
             <label className="text-xs font-bold text-slate-500">
               {t('filters.paymentStatusLabel')}
@@ -501,7 +501,7 @@ export const ProfitDetails = () => {
               {t('groupSummary.subtitle')}
             </p>
           </div>
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <GroupSummaryTable groups={report?.groups ?? []} loading={loading} />
           </div>
         </section>
@@ -554,7 +554,7 @@ export const ProfitDetails = () => {
             {loading && <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />}
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="cx-table-wrap">
           {isLineMode ? (
             <LineTable rows={report?.rows ?? []} loading={loading} />
           ) : (

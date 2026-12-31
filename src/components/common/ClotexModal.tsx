@@ -21,13 +21,13 @@ export const ClotexModal: React.FC<{
   return (
     <div className="fixed inset-0 z-[1300] flex items-end justify-center bg-slate-950/50 backdrop-blur-sm sm:items-center sm:p-4" data-testid={testId} role="dialog" aria-modal="true" aria-label={title}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`flex max-h-[92dvh] w-full ${maxWidth} flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl`}>
-        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3" style={{ background: 'linear-gradient(120deg, #1d0e45 0%, #2e1856 60%, #5b34a3 100%)' }}>
-          <h3 className="text-base font-black text-white sm:text-lg">{title}</h3>
-          <button type="button" onClick={onClose} aria-label={t('dialog.close')} className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><X className="h-6 w-6" /></button>
+      <div className={`flex max-h-[min(92dvh,calc(100dvh-0.5rem))] w-full ${maxWidth} flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-2xl`}>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 sm:py-3" style={{ background: 'linear-gradient(120deg, #1d0e45 0%, #2e1856 60%, #5b34a3 100%)' }}>
+          <h3 className="min-w-0 break-words text-base font-black text-white sm:text-lg">{title}</h3>
+          <button type="button" onClick={onClose} aria-label={t('dialog.close')} className="shrink-0 rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white"><X className="h-6 w-6" /></button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-        {footer && <div className="flex flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50 p-3 sm:flex-row sm:justify-end">{footer}</div>}
+        {footer && <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50 p-2.5 sm:flex-row sm:justify-end sm:p-3">{footer}</div>}
       </div>
     </div>
   );

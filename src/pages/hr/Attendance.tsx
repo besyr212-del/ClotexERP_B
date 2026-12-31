@@ -482,7 +482,7 @@ function ShiftTypesPanel() {
             ))}
             {shiftTypes.length === 0 && <li className="text-xs text-slate-400">{t('shiftTypes.empty')}</li>}
           </ul>
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+          <div className="cx-filter-grid">
             <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t('shiftTypes.code')} className={inputCls} />
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('shiftTypes.name')} className={inputCls} />
             <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className={inputCls} />
@@ -583,7 +583,7 @@ export function Attendance() {
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="cx-table-wrap rounded-xl border border-slate-200 bg-white shadow-sm">
         {loading ? (
           <div className="flex items-center gap-2 p-6 text-sm text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin" />

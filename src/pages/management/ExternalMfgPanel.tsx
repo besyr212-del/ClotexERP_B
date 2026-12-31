@@ -31,11 +31,11 @@ export function ExternalMfgPanel() {
       {d.financial && (d.unbilledAmounts ?? []).map((u: any) => <div key={u.currency} className="cx-tile"><div className="l">{L('مسعّر غير مفوتر', 'Fiyatlanmış Faturalanmamış')} — {u.currency}</div><div className="v num">{nf(u.total, 2)}</div></div>)}
     </div>
     <div className="grid gap-3 md:grid-cols-2">
-      <div className="cx-card p-3"><b className="text-sm" style={{ color: 'var(--cx-brand)' }}>{L('البضاعة لدى كل مورد', 'Tedarikçideki Mallar')}</b>
+      <div className="cx-card min-w-0 overflow-x-auto p-3"><b className="text-sm" style={{ color: 'var(--cx-brand)' }}>{L('البضاعة لدى كل مورد', 'Tedarikçideki Mallar')}</b>
         <table className="cx-tbl mt-2"><thead><tr><th>{L('المورد', 'Tedarikçi')}</th><th>{L('إرساليات مفتوحة', 'Açık Gönderiler')}</th><th>{L('متبقٍّ (م)', 'Kalan (m)')}</th><th>{L('متأخرة', 'Gecikmiş')}</th></tr></thead><tbody>
           {goodsBySupplier.map((g: any) => <tr key={g.supplier_id}><td><Link to={`/suppliers/${g.supplier_id}/external`}>{g.supplier}</Link></td><td className="num">{g.open_jobs}</td><td className="num">{nf(g.remaining_m, 1)}</td><td className="num" style={g.late_jobs ? { color: 'var(--cx-bad)', fontWeight: 700 } : undefined}>{g.late_jobs}</td></tr>)}
           {!goodsBySupplier.length && <tr><td colSpan={4} className="cx-muted p-3 text-center">{L('لا بضاعة لدى الموردين.', 'Tedarikçilerde mal yok.')}</td></tr>}</tbody></table></div>
-      <div className="cx-card p-3"><b className="text-sm" style={{ color: 'var(--cx-brand)' }}>{L('تقييم الموردين (جودة / خيسان / مواعيد)', 'Tedarikçi Değerlendirme (Kalite / Fire / Termin)')}</b>
+      <div className="cx-card min-w-0 overflow-x-auto p-3"><b className="text-sm" style={{ color: 'var(--cx-brand)' }}>{L('تقييم الموردين (جودة / خيسان / مواعيد)', 'Tedarikçi Değerlendirme (Kalite / Fire / Termin)')}</b>
         <table className="cx-tbl mt-2"><thead><tr><th>{L('المورد', 'Tedarikçi')}</th><th>{L('عيوب %', 'Kusur %')}</th><th>{L('نقص/خيسان %', 'Eksik/Fire %')}</th><th>{L('التزام بالموعد %', 'Zamanında %')}</th></tr></thead><tbody>
           {rating.map((r: any) => <tr key={r.supplierId}><td>{r.supplier}</td><td className="num">{r.defectPct ?? '—'}</td><td className="num">{r.shortagePct ?? '—'}</td><td className="num">{r.onTimePct ?? '—'}</td></tr>)}
           {!rating.length && <tr><td colSpan={4} className="cx-muted p-3 text-center">{L('لا بيانات.', 'Veri yok.')}</td></tr>}</tbody></table>

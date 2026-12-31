@@ -116,7 +116,7 @@ export const DateInput = forwardRef<HTMLInputElement, Props>(function DateInput(
         placeholder={placeholder ?? t('dateInput.placeholder')}
         aria-invalid={invalid || undefined}
         title={rest.title ?? t('dateInput.hint')}
-        className={`${className ?? ''}${invalid ? ' !border-rose-400 !ring-1 !ring-rose-300' : ''}`}
+        className={`cx-date ${className ?? ''}${invalid ? ' !border-rose-400 !ring-1 !ring-rose-300' : ''}`}
         style={{
           textAlign: 'left',
           backgroundImage: CALENDAR_ICON,

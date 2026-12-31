@@ -146,7 +146,7 @@ export const TreasuryLog = () => {
             })}
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="cx-table-wrap">
           <table className="w-full text-start text-sm">
             <thead className="bg-slate-800 text-slate-100 font-medium">
               <tr>

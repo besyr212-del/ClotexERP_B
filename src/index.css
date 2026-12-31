@@ -50,6 +50,8 @@
 
 @theme {
   --font-sans: var(--ui-font-family), ui-sans-serif, system-ui, sans-serif;
+  /* تكبير الخط يغيّر rem للنص فقط، وتبقى المسافات والحشوات والأيقونات ثابتة (C-037) */
+  --spacing: calc(0.25rem / var(--ui-text-scale, 1));
   /* هوية CLOTEX الفاتحة N-0265: بنفسجي أساسي #54349A */
   --color-indigo-50: #F4F1FA;
   --color-indigo-100: #EAE3F6;
@@ -74,6 +76,11 @@
     font-optical-sizing: auto;
     text-rendering: optimizeLegibility;
     color-scheme: light;
+    /* 0 مع الخط العادي (لا يتغير شيء) و1 من «كبير» فما فوق: يفعّل المقاسات الدنيا للخانات */
+    --cx-grow: min(1, (var(--ui-text-scale, 1) - 1) * 10);
+    /* C-037: حجز ارتفاع الشريط العلوي والشريط السفلي عند التنقل بلوحة المفاتيح أو التمرير إلى الحقول */
+    scroll-padding-top: calc(var(--topbar-h, 68px) + var(--ws-strip, 0px) + 12px);
+    scroll-padding-bottom: calc(var(--page-bottom-bar, 0px) + 20px);
   }
 
   body {
@@ -86,6 +93,76 @@
 
 .cx-tabular {
   font-variant-numeric: tabular-nums;
+}
+
+/* C-037: قواعد مركزية للشاشات مع الخط الأكبر — بوحدة rem لتستجيب لحجم الخط */
+.cx-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 0.625rem;
+  align-items: end;
+}
+.cx-field-date {
+  min-width: min(100%, 10.5rem);
+}
+.cx-field-money {
+  min-width: min(100%, 8rem);
+}
+.cx-field-barcode {
+  min-width: min(100%, 8.5rem);
+}
+.cx-field-name {
+  min-width: min(100%, 11.5rem);
+}
+.cx-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.cx-table-wrap {
+  container-type: inline-size;
+  overflow-x: auto;
+  max-width: 100%;
+}
+/* خانات التاريخ والأرقام ذات العرض الثابت تتسع مع الخط الأكبر حتى لا تنقص القيمة */
+input.cx-date { min-width: min(100%, calc(8rem * var(--cx-grow, 0))); }
+input.w-16, select.w-16 { min-width: min(100%, calc(4rem * var(--cx-grow, 0))); }
+input.w-20, select.w-20 { min-width: min(100%, calc(5rem * var(--cx-grow, 0))); }
+input.w-24, select.w-24 { min-width: min(100%, calc(6rem * var(--cx-grow, 0))); }
+input.w-28, select.w-28 { min-width: min(100%, calc(7rem * var(--cx-grow, 0))); }
+input.w-32, select.w-32 { min-width: min(100%, calc(8rem * var(--cx-grow, 0))); }
+input.w-36, select.w-36 { min-width: min(100%, calc(9rem * var(--cx-grow, 0))); }
+input.w-40, select.w-40 { min-width: min(100%, calc(10rem * var(--cx-grow, 0))); }
+/* الطباعة خارج هذه القواعد، والأرقام والتواريخ والباركود لا تنكسر على سطرين */
+@media screen {
+  @container (max-width: 72rem) {
+    .cx-table-wrap > table :is(td, th) {
+      padding-inline: 0.5rem !important;
+    }
+  }
+  @container (max-width: 66rem) {
+    .cx-table-wrap > table :is(td, th) {
+      white-space: normal;
+      padding-inline: 0.375rem !important;
+    }
+    .cx-table-wrap > table :is(td[dir="ltr"], td [dir="ltr"]) {
+      white-space: nowrap;
+    }
+  }
+}
+/* شريط الإجماليات على الهاتف: نفس مقاسه العادي، ويكبر قليلاً فقط مع الخط الأكبر حتى لا يغطي الحقول */
+@media (max-width: 1023.98px) {
+  .cx-bar-label {
+    font-size: calc(0.875rem / var(--ui-text-scale, 1) * (0.85 + 0.15 * var(--ui-text-scale, 1)));
+  }
+  .cx-bar-value {
+    font-size: calc(1.25rem / var(--ui-text-scale, 1) * (0.85 + 0.15 * var(--ui-text-scale, 1)));
+  }
+}
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  .cx-bar-value {
+    font-size: calc(1.375rem / var(--ui-text-scale, 1) * (0.85 + 0.15 * var(--ui-text-scale, 1)));
+  }
 }
 
 /* شاشتان جنباً إلى جنب: body بنصف النافذة وإطار لكل عنصر ثابت فيه، والتمرير داخل #root (splitView.ts) */

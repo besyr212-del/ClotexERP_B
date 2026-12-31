@@ -284,34 +284,36 @@ export const IntakeDispatchSlips: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
+      <div className="cx-filter-grid rounded-xl border border-slate-200 bg-white p-3">
         <label className="text-xs font-bold text-slate-600">{t('colSlipType')}
-          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as SlipTypeFilter)} className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm">
+          <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as SlipTypeFilter)} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
             <option value="">{t('slips.all')}</option>
             {SLIP_TYPES.map((k) => <option key={k} value={k}>{t(`slipType.${k}`)}</option>)}
           </select>
         </label>
-        <label className="text-xs font-bold text-slate-600">{t('slips.from')}
-          <DateInput value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 block w-36 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+        <label className="cx-field-date text-xs font-bold text-slate-600">{t('slips.from')}
+          <DateInput value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
-        <label className="text-xs font-bold text-slate-600">{t('slips.to')}
-          <DateInput value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 block w-36 rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+        <label className="cx-field-date text-xs font-bold text-slate-600">{t('slips.to')}
+          <DateInput value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
         <label className="text-xs font-bold text-slate-600">{t('colStatus')}
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'VOID')} className="mt-1 block rounded-lg border border-slate-200 px-3 py-2 text-sm">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'VOID')} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
             <option value="ALL">{t('slips.all')}</option>
             <option value="ACTIVE">{t('void.statusActive')}</option>
             <option value="VOID">{t('slips.void')}</option>
           </select>
         </label>
-        <label className="min-w-[220px] flex-1 text-xs font-bold text-slate-600">{t('slips.search')}
+        <label className="cx-field-name text-xs font-bold text-slate-600">{t('slips.search')}
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('slips.searchHint')} className="mt-1 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
         </label>
-        <DateSortToggle value={dateSort} onChange={setDateSort} />
-        <span className="pb-2 text-xs text-slate-500">{visibleRows.length} / {rows.length}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <DateSortToggle value={dateSort} onChange={setDateSort} className="max-w-full" />
+          <span className="pb-1 text-xs text-slate-500">{visibleRows.length} / {rows.length}</span>
+        </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="cx-table-wrap rounded-xl border border-slate-200 bg-white">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-slate-600">
             <tr>
@@ -369,7 +371,7 @@ export const IntakeDispatchSlips: React.FC = () => {
                   )}
                 </td>
                 <td className="p-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex min-w-[18rem] flex-wrap md:min-w-[9rem] items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => setStickerSlip(row)}

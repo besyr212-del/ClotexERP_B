@@ -196,8 +196,8 @@ export const DraftRollsPanel = ({
       : d.receipt?.defective ? <span className="block text-xs font-bold text-amber-800">{t('entry.defective')}</span> : null;
 
   return (
-    <section data-testid="draft-rolls-panel" className="rounded-xl border border-[#E5E3EB] bg-white p-3.5 lg:flex lg:min-h-0 lg:flex-col">
-      <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
+    <section data-testid="draft-rolls-panel" className="@container rounded-xl border border-[#E5E3EB] bg-white p-3.5 @[42rem]:flex @[42rem]:min-h-0 @[42rem]:flex-col">
+      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
           <h3 className="text-[17px] font-bold text-[#242333]">{t('draftList.title', { count: draftRolls.length })}</h3>
           {summary.actualKg > 0 && (
@@ -207,7 +207,7 @@ export const DraftRollsPanel = ({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
           {showForSale && draftRolls.length > 0 && (
             <label className="flex min-h-10 cursor-pointer items-center gap-1.5 text-[13px] font-bold text-emerald-800 lg:min-h-8">
               <input type="checkbox" checked={allForSale} onChange={() => onToggleAllForSale?.()} className="h-4 w-4 accent-emerald-600" />
@@ -219,7 +219,7 @@ export const DraftRollsPanel = ({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortMode)}
               aria-label={t('draftList.sortLabel')}
-              className="h-10 rounded-lg border border-[#E5E3EB] bg-white px-2 text-[13px] font-bold text-[#242333] lg:h-8"
+              className="min-h-10 rounded-lg border border-[#E5E3EB] bg-white px-2 text-[13px] font-bold text-[#242333] lg:min-h-8"
             >
               {(Object.keys(SORT_LABELS) as SortMode[]).map((mode) => <option key={mode} value={mode}>{t(SORT_LABELS[mode])}</option>)}
             </select>
@@ -228,7 +228,7 @@ export const DraftRollsPanel = ({
       </div>
 
       {draftRolls.length > 1 && (
-        <div className="mb-2 shrink-0 overflow-y-auto border-t border-[#E5E3EB] pt-1 lg:max-h-[38%]">
+        <div className="mb-2 shrink-0 overflow-y-auto border-t border-[#E5E3EB] pt-1">
           <EntrySection testId="draft-rolls-summary" title={t('groups.title')} hasValue>
             <RollGroupList groups={groups} {...(showForSale && onPickForSale ? { picked: forSaleIds, onPick: onPickForSale } : {})} />
           </EntrySection>
@@ -239,7 +239,7 @@ export const DraftRollsPanel = ({
         <p className="flex items-center gap-2 py-6 text-sm font-semibold text-[#68657A]"><Barcode className="h-5 w-5 shrink-0" /> {t('entry.rollsEmpty')}</p>
       ) : (
         <>
-          <ul className="lg:hidden" data-testid="draft-rolls-mobile-list">
+          <ul className="@[42rem]:hidden" data-testid="draft-rolls-mobile-list">
             {rows.map((d) => (
               <li key={d.localId} data-testid="draft-roll-card" data-conflict={conflictBarcodes.includes(d.barcode) ? '1' : undefined} className={`-mx-3.5 border-t border-[#E5E3EB] px-3.5 py-2 ${toneOf(d)}`}>
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3">
@@ -249,18 +249,23 @@ export const DraftRollsPanel = ({
                   <span className="text-end text-sm text-[#68657A]">{weightOf(d)}</span>
                   {warnOf(d) && <span className="col-span-2">{warnOf(d)}</span>}
                 </div>
-                <div className="flex items-center gap-1">
-                  <span className="min-w-0 flex-1 truncate text-sm text-[#68657A]"><Num>{serials.get(d.localId)}</Num> · <Num>{d.barcode || '—'}</Num></span>
-                  {showForSale && <label className="flex h-10 shrink-0 items-center gap-1.5 px-1 text-[13px] font-bold text-emerald-800">{saleBox(d)}{t('draftList.colForSale')}</label>}
-                  {rowActions(d)}
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="whitespace-nowrap text-sm font-semibold text-[#68657A]"><Num>{serials.get(d.localId)}</Num> · <Num>{d.barcode || '—'}</Num></span>
+                  <div className="ms-auto flex shrink-0 items-center gap-1">
+                    {showForSale && <label className="flex min-h-10 shrink-0 items-center gap-1.5 px-1 text-[13px] font-bold text-emerald-800">{saleBox(d)}{t('draftList.colForSale')}</label>}
+                    {rowActions(d)}
+                  </div>
                 </div>
                 {openId === d.localId && <div className="flex items-center justify-end gap-1">{orderActions(d)}</div>}
               </li>
             ))}
           </ul>
 
-          <div className="hidden overflow-auto lg:block lg:min-h-[160px]">
-            <table className="w-full border-collapse text-start text-sm" data-testid="draft-rolls-table">
+          <div className="hidden overflow-auto @[42rem]:block @[42rem]:min-h-[160px]">
+            <table
+              className="w-full border-collapse text-start text-sm @max-[54rem]:[&_:is(td,th)]:px-1.5! @max-[54rem]:[&_:is(td,th)]:whitespace-normal"
+              data-testid="draft-rolls-table"
+            >
               <thead className="sticky top-0 z-10">
                 <tr className="bg-[#F8F8FA] text-[13px] text-[#68657A] [&>th]:px-2 [&>th]:py-2 [&>th]:text-start [&>th]:font-bold">
                   <th>{t('draftList.colIndex')}</th>
@@ -278,8 +283,8 @@ export const DraftRollsPanel = ({
                   <tr key={d.localId} data-testid="draft-roll-row" data-conflict={conflictBarcodes.includes(d.barcode) ? '1' : undefined} className={`border-t border-[#E5E3EB] [&>td]:px-2 [&>td]:py-1.5 ${toneOf(d)}`}>
                     <td className="text-[#68657A]"><Num>{serials.get(d.localId)}</Num></td>
                     <td className="whitespace-nowrap font-semibold"><Num>{d.barcode || '—'}</Num>{stageHint && <> <StageBadge stage={stageHint} /></>}</td>
-                    <td>{nameOf(d)}{warnOf(d)}</td>
-                    <td>{colorOf(d)}{lotOf(d) && <span className="block text-xs text-[#68657A]">{lotOf(d)}</span>}</td>
+                    <td className="min-w-[8rem] break-words">{nameOf(d)}{warnOf(d)}</td>
+                    <td className="min-w-[6rem] break-words">{colorOf(d)}{lotOf(d) && <span className="block text-xs text-[#68657A]">{lotOf(d)}</span>}</td>
                     <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5 text-lg font-extrabold"><Num>{fmt(quantityOf(d))}</Num><UnitBadge unit={unitOf(d)} /></span></td>
                     <td className="whitespace-nowrap text-[#68657A]">{weightOf(d) ?? '—'}</td>
                     {showForSale && <td>{saleBox(d)}</td>}

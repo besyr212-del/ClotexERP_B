@@ -171,7 +171,7 @@ export const Safes = () => {
           <div className="space-y-2.5 p-3">
             <h3 className="text-lg font-bold">{t('transfersTable.short')}</h3>
             <input className={FIELD} value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('transfersTable.search')} aria-label={t('transfersTable.search')} />
-            <div className="flex gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none] [&>button]:shrink-0">
+            <div className="cx-tab-row p-0.5 [&>button]:shrink-0">
               <FilterChip on={chip === ''} count={allCount} onClick={() => setChip('')}>{t('chips.all')}</FilterChip>
               {STATUSES.map((s) => <FilterChip key={s} on={chip === s} count={counts[s]} onClick={() => setChip(s)} testId={`transfers-${s}`}>{t(`chips.${s}`)}</FilterChip>)}
             </div>

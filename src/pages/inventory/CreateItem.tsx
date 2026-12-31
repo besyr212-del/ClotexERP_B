@@ -1333,17 +1333,26 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const focusField = (field: EntryField) => {
     if (field === 'width' || field === 'gsm') {
       setDetailsOpenKey((n) => n + 1);
-      window.setTimeout(() => byIdInPane(field === 'width' ? 'roll-width' : 'weight-multiplier')?.focus(), 0);
+      window.setTimeout(() => {
+        const el = byIdInPane(field === 'width' ? 'roll-width' : 'weight-multiplier');
+        el?.focus();
+        el?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }, 0);
       return;
     }
     if (field === 'material' || field === 'design' || field === 'receiptItem') {
       setMaterialCollapsed(false);
-      window.setTimeout(() => (field === 'material' ? materialRef.current : byIdInPane(field === 'design' ? 'fabric-code' : 'receipt-item'))?.focus(), 0);
+      window.setTimeout(() => {
+        const el = field === 'material' ? materialRef.current : byIdInPane(field === 'design' ? 'fabric-code' : 'receipt-item');
+        el?.focus();
+        el?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }, 0);
       return;
     }
     const el = field === 'barcode' ? barcodeRef.current : field === 'quantity' ? lengthInputRef.current : byIdInPane('defect-responsible') as HTMLInputElement | null;
     el?.focus();
     el?.select();
+    el?.scrollIntoView({ block: 'center', behavior: 'instant' });
   };
 
   /** رفض محلي قبل الإضافة: رسالة واحدة، والحقل المطلوب ملوّن والمؤشر داخله. */
@@ -2264,13 +2273,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   const entryCard = (
     <section
       data-testid="roll-entry-card"
-      className={`${CARD} space-y-2 sticky top-[114px] z-20 max-lg:-mx-4 max-lg:!-mt-2.5 max-lg:rounded-none max-lg:border-x-0 max-lg:px-4 max-lg:py-2.5 max-lg:shadow-[0_8px_16px_rgba(36,35,51,0.06)] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-[calc(106px+var(--ws-strip,0px))] ${isReceipt ? 'has-[[data-testid=receipt-roll-notes]_[aria-expanded=true]]:static' : ''}`}
+      className={`${CARD} space-y-2`}
     >
       {errorAlert}
       <div className="grid grid-cols-2 gap-2.5">
-        <div className="min-w-0">
+        <div className="col-span-2 min-w-0">
           <label htmlFor="barcode" className={entryLabelClass}>{t('form.barcodeLabel')}</label>
-          <div className={`flex h-12 items-center rounded-[9px] border bg-white focus-within:border-[#54349A] focus-within:ring-2 focus-within:ring-[#54349A]/25 ${errorField === 'barcode' ? 'border-rose-400 bg-rose-50' : 'border-[#E5E3EB]'}`}>
+          <div className={`flex min-h-12 items-center rounded-[9px] border bg-white focus-within:border-[#54349A] focus-within:ring-2 focus-within:ring-[#54349A]/25 ${errorField === 'barcode' ? 'border-rose-400 bg-rose-50' : 'border-[#E5E3EB]'}`}>
             <input
               id="barcode"
               ref={barcodeRef}
@@ -2284,10 +2293,10 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); settleBarcode(e.currentTarget.value, true); } }}
               placeholder={t('entry.barcodeAuto')}
               dir="ltr"
-              className="h-full w-0 min-w-0 flex-1 rounded-[9px] bg-transparent px-2.5 text-left text-lg font-bold tabular-nums text-[#242333] placeholder:text-sm placeholder:font-semibold focus:outline-none"
+              className="min-h-12 h-full w-0 min-w-0 flex-1 rounded-[9px] bg-transparent px-2 text-left text-base font-bold tabular-nums text-[#242333] placeholder:text-sm placeholder:font-semibold focus:outline-none"
             />
-            <button type="button" onClick={() => { typedBarcodeModeRef.current = false; void generateBarcode(); focusField('quantity'); }} aria-label={t('form.generate')} title={t('entry.generateTitle')} className="inline-flex h-full w-9 shrink-0 items-center justify-center text-[#54349A] hover:bg-[#F1EDFA]">
-              <RefreshCw className="h-4 w-4" />
+            <button type="button" onClick={() => { typedBarcodeModeRef.current = false; void generateBarcode(); focusField('quantity'); }} aria-label={t('form.generate')} title={t('entry.generateTitle')} className="inline-flex min-h-12 w-9 max-w-[40px] shrink-0 items-center justify-center text-[#54349A] hover:bg-[#F1EDFA]">
+              <RefreshCw className="h-4 w-4 max-h-[18px] max-w-[18px]" />
             </button>
             <BarcodeScanButton
               onDetect={(code) => {
@@ -2296,13 +2305,13 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
                 handleBarcodeTyped(code);
                 return settleBarcode(code, true) ? { ok: true, message: clean } : { ok: false, message: refusalRef.current };
               }}
-              className="inline-flex h-full w-9 shrink-0 items-center justify-center rounded-e-[9px] border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
+              className="inline-flex min-h-12 w-9 max-w-[40px] shrink-0 items-center justify-center rounded-e-[9px] border-s border-[#E5E3EB] text-[#54349A] hover:bg-[#F1EDFA]"
             />
           </div>
         </div>
 
-        <div className="min-w-0">
-          <div className="mb-1 flex items-center justify-between gap-1.5">
+        <div className={`min-w-0 ${isKg || isEditMode ? 'col-span-2' : ''}`}>
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
             <label htmlFor={isKg ? 'weight' : 'length'} className="text-[13px] font-bold text-[#68657A]">{t('entry.quantity')}</label>
             {lockedQtyBasis ? (
               <span data-testid="locked-unit-badge" title={lockedQtyBasisReason} className={`inline-flex items-center gap-1 rounded-md px-1.5 text-xs font-bold ${isKg ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
@@ -2332,12 +2341,12 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             onWheel={(e) => e.currentTarget.blur()}
             placeholder="0"
             dir="ltr"
-            className={`h-12 w-full rounded-[9px] border-[1.5px] bg-white px-2.5 text-center text-2xl font-extrabold tabular-nums text-[#242333] focus:outline-none ${NO_SPIN} focus:ring-2 focus:ring-[#54349A]/25 ${errorField === 'quantity' ? 'border-rose-400 bg-rose-50' : 'border-[#54349A]'}`}
+            className={`min-h-12 w-full rounded-[9px] border-[1.5px] bg-white px-2 text-center text-xl font-extrabold tabular-nums text-[#242333] focus:outline-none ${NO_SPIN} focus:ring-2 focus:ring-[#54349A]/25 ${errorField === 'quantity' ? 'border-rose-400 bg-rose-50' : 'border-[#54349A]'}`}
           />
         </div>
 
         {!isKg && (
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-col justify-end">
             <label htmlFor="weight" className={entryLabelClass}>{t('entry.actualWeight')} <span className="font-semibold">({t('entry.kgShort')})</span></label>
             <input
               id="weight"
@@ -2353,7 +2362,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
               onWheel={(e) => e.currentTarget.blur()}
               placeholder="0.00"
               dir="ltr"
-              className={`${entryFieldClass()} ${NO_SPIN} text-center font-bold tabular-nums`}
+              className={`${entryFieldClass()} ${NO_SPIN} min-h-12 px-2 text-center font-bold tabular-nums`}
             />
           </div>
         )}
@@ -2363,7 +2372,7 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
             data-testid="roll-add"
             onClick={() => void handleSave()}
             disabled={saving || finalizing}
-            className={`inline-flex min-h-11 items-center justify-center gap-1.5 self-end rounded-[9px] px-3 text-base font-bold text-white transition disabled:opacity-50 ${isKg ? 'col-span-2' : ''} ${editingDraftId ? 'bg-amber-700 hover:bg-amber-800' : 'bg-[#54349A] hover:bg-[#462A84]'}`}
+            className={`col-span-2 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[9px] px-3 text-base font-bold text-white transition disabled:opacity-50 ${editingDraftId ? 'bg-amber-700 hover:bg-amber-800' : 'bg-[#54349A] hover:bg-[#462A84]'}`}
           >
             {editingDraftId ? t('draftList.updateButton') : <><Plus className="h-5 w-5" /> {t('entry.addRoll')}</>}
           </button>
@@ -2690,11 +2699,15 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
   );
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-62px-var(--ws-strip,0px))] w-full max-w-7xl flex-col" dir={i18n.dir()} data-testid="roll-entry-screen">
-      <div data-nav-skip="" className="space-y-2.5 pb-20 md:pb-6 lg:space-y-3">
+    <div
+      className="mx-auto flex min-h-[calc(100dvh-62px-var(--ws-strip,0px))] w-full max-w-7xl flex-col [&_:is(input,select,textarea,button,a)]:scroll-mb-[calc(var(--page-bottom-bar,0px)+1.5rem)] [&_:is(input,select,textarea,button,a)]:scroll-mt-[calc(124px+var(--ws-strip,0px))] lg:[&_:is(input,select,textarea,button,a)]:scroll-mt-[calc(112px+var(--ws-strip,0px))]"
+      dir={i18n.dir()}
+      data-testid="roll-entry-screen"
+    >
+      <div data-nav-skip="" className="space-y-2.5 pb-6 lg:space-y-3">
         <header
           data-testid="intake-pinned-header"
-          className="sticky top-[62px] z-30 -mx-4 flex h-[52px] items-center gap-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-4 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:border-0 lg:px-0"
+          className="sticky top-[62px] z-30 -mx-4 flex min-h-[52px] items-center gap-2 border-b border-[#E5E3EB] bg-[#F8F8FA] px-4 py-1 sm:-mx-6 sm:px-6 lg:static lg:mx-0 lg:border-0 lg:px-0 lg:py-0"
         >
           <button type="button" onClick={goBack} aria-label={t('entry.back')} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#68657A] transition hover:bg-white/60">
             <ArrowRight className="h-5 w-5 ltr:rotate-180" />
@@ -2921,35 +2934,37 @@ const CreateItemForm = ({ receiptJobId, legacy = false }: { receiptJobId?: strin
         })()}
 
         {entryVisible && (
-          <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[minmax(340px,400px)_minmax(0,1fr)] lg:items-start lg:gap-3.5">
-            <div className="contents lg:block lg:space-y-3">
-              {entryCard}
-              {materialCard}
-            </div>
-            <div className="min-w-0 space-y-2.5 lg:sticky lg:top-[calc(106px+var(--ws-strip,0px))] lg:flex lg:max-h-[calc(100dvh-106px-var(--ws-strip,0px)-var(--page-bottom-bar,0px)-58px)] lg:flex-col lg:gap-3 lg:space-y-0">
-              {saleCapable && draftRolls.some((d) => d.forSale) && (
-                <label className={`${CARD} block shrink-0`}>
-                  <span className={entryLabelClass}>{t('intakeContext.saleSectionTitle')} · {t('intakeContext.saleCustomerLabel')}</span>
-                  <SmartPartySearch options={saleCustomers} selectedId={saleCustomerId} onSelect={(id: string) => { setSaleCustomerId(id); }} placeholder={t('intakeContext.chooseSaleCustomer')} />
-                </label>
-              )}
-              {rollsPanel}
-              {isReceipt && (
-                <section className={`${CARD} grid shrink-0 gap-3 sm:grid-cols-2`}>
-                  {!isLegacy && (
-                    <div>
-                      <p className={entryLabelClass}>{tj('lifecycle.completedServices')}</p>
-                      {(receipt?.data.services ?? []).map((sv) => (
-                        <label className="flex min-h-9 items-center gap-2 text-sm font-bold" key={sv.id}>
-                          <input type="checkbox" className="h-5 w-5 accent-[#54349A]" checked={completedServices.includes(sv.id)}
-                            onChange={(e) => setCompletedServices((a) => (e.target.checked ? [...new Set([...a, sv.id])] : a.filter((id) => id !== sv.id)))} /> {sv.name}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                  <textarea aria-label={tj('lifecycle.receiptNotes')} placeholder={tj('lifecycle.receiptNotes')} className={entryFieldClass()} value={receiptNotes} onChange={(e) => setReceiptNotes(e.target.value)} />
-                </section>
-              )}
+          <div className="@container">
+            <div className="flex flex-col gap-2.5 @[60rem]:grid @[60rem]:grid-cols-[minmax(21.25rem,25rem)_minmax(0,1fr)] @[60rem]:items-start @[60rem]:gap-3.5">
+              <div className="flex flex-col gap-2.5 @[60rem]:gap-3">
+                {entryCard}
+                {materialCard}
+              </div>
+              <div className="min-w-0 space-y-2.5 @[60rem]:space-y-3">
+                {saleCapable && draftRolls.some((d) => d.forSale) && (
+                  <label className={`${CARD} block shrink-0`}>
+                    <span className={entryLabelClass}>{t('intakeContext.saleSectionTitle')} · {t('intakeContext.saleCustomerLabel')}</span>
+                    <SmartPartySearch options={saleCustomers} selectedId={saleCustomerId} onSelect={(id: string) => { setSaleCustomerId(id); }} placeholder={t('intakeContext.chooseSaleCustomer')} />
+                  </label>
+                )}
+                {rollsPanel}
+                {isReceipt && (
+                  <section className={`${CARD} grid shrink-0 gap-3 sm:grid-cols-2`}>
+                    {!isLegacy && (
+                      <div>
+                        <p className={entryLabelClass}>{tj('lifecycle.completedServices')}</p>
+                        {(receipt?.data.services ?? []).map((sv) => (
+                          <label className="flex min-h-9 items-center gap-2 text-sm font-bold" key={sv.id}>
+                            <input type="checkbox" className="h-5 w-5 accent-[#54349A]" checked={completedServices.includes(sv.id)}
+                              onChange={(e) => setCompletedServices((a) => (e.target.checked ? [...new Set([...a, sv.id])] : a.filter((id) => id !== sv.id)))} /> {sv.name}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    <textarea aria-label={tj('lifecycle.receiptNotes')} placeholder={tj('lifecycle.receiptNotes')} className={entryFieldClass()} value={receiptNotes} onChange={(e) => setReceiptNotes(e.target.value)} />
+                  </section>
+                )}
+              </div>
             </div>
           </div>
         )}

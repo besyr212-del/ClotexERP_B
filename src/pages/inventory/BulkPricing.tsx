@@ -398,7 +398,7 @@ export const BulkPricing = () => {
             <BulkStat label={t('statAvailableMeters')} value={fmt(totals.meters)} />
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+          <div className="cx-table-wrap border border-slate-200 rounded-xl">
             <table className="w-full text-sm text-right">
               <thead className="bg-slate-100 text-slate-600">
                 <tr>
@@ -483,7 +483,7 @@ export const BulkPricing = () => {
                           step="0.0001"
                           value={draft.unitCost}
                           onChange={(event) => updateDraft(group, { selected: true, unitCost: event.target.value })}
-                          className="w-32 bg-white border border-slate-200 rounded px-2 py-1.5 text-left font-mono focus:outline-none focus:border-indigo-500"
+                          className="w-24 sm:w-28 min-w-[5.5rem] bg-white border border-slate-200 rounded px-2 py-1.5 text-left font-mono focus:outline-none focus:border-indigo-500"
                           dir="ltr"
                           placeholder="0.0000"
                         />
@@ -496,7 +496,7 @@ export const BulkPricing = () => {
                           step="0.0001"
                           value={draft.sellingPrice}
                           onChange={(event) => updateDraft(group, { selected: true, sellingPrice: event.target.value })}
-                          className="w-32 bg-white border border-emerald-200 rounded px-2 py-1.5 text-left font-mono focus:outline-none focus:border-emerald-500"
+                          className="w-24 sm:w-28 min-w-[5.5rem] bg-white border border-emerald-200 rounded px-2 py-1.5 text-left font-mono focus:outline-none focus:border-emerald-500"
                           dir="ltr"
                           placeholder="0.0000"
                         />

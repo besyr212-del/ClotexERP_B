@@ -1007,7 +1007,7 @@ export const CartelaCustodyHubTab: React.FC<CartelaCustodyHubTabProps> = ({
                 <option value="ALL">كافة الحركات</option>
               </select>
             </div>
-            <div className="flex items-center gap-1.5 md:col-span-3">
+            <div className="flex flex-wrap items-center gap-1.5 md:col-span-3 [&>input:not([type=date])]:min-w-[8.5rem] [&>input:not([type=date])]:flex-1">
               <DateInput
                 value={fromDate}
                 onChange={(e) => setFromDate(e.target.value)}

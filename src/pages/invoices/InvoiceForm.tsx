@@ -4427,7 +4427,7 @@ export const InvoiceForm = () => {
         {isSales ? orderImportBox : null}
 
         {/* صف 3: بيانات الفاتورة — شبكة 2×2 على الموبايل */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9.5rem),1fr))] gap-3">
           <div className="space-y-1.5">
             <label className="text-xs sm:text-sm font-bold text-slate-700">{t('meta.invoiceNoLabel')}</label>
             <input
@@ -4540,18 +4540,18 @@ export const InvoiceForm = () => {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <table className="w-full text-right text-sm border-collapse">
               <thead>
                 <tr className="bg-slate-50 text-slate-600 border border-slate-200">
                   <th className="p-3 font-bold w-12 text-center">#</th>
-                  <th className="p-3 font-bold min-w-[160px]">{t('table.colBarcode')}</th>
+                  <th className="p-3 font-bold min-w-[10rem]">{t('table.colBarcode')}</th>
                   <th className="p-3 font-bold min-w-[220px]">{isYarnMode ? t('table.colYarnType') : t('table.colMaterial')}</th>
                   <th className="p-3 font-bold min-w-[120px]">{isYarnMode ? t('table.colSackCount') : t('table.colMaterialCode')}</th>
                   <th className="p-3 font-bold min-w-[130px]">{t('table.colColor')}</th>
                   {!isYarnMode && <th className="p-3 font-bold min-w-[120px]">{t('table.colColorCode')}</th>}
-                  <th className="p-3 font-bold min-w-[120px]">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : t('table.colQuantityMeter')}</th>
-                  {invoiceUnitMode !== 'kg' && <th className="p-3 font-bold min-w-[112px]">{t('table.colWeightKg')}</th>}
+                  <th className="p-3 font-bold min-w-[7.5rem]">{invoiceUnitMode === 'kg' ? t('table.colQuantityKg') : t('table.colQuantityMeter')}</th>
+                  {invoiceUnitMode !== 'kg' && <th className="p-3 font-bold min-w-[7rem]">{t('table.colWeightKg')}</th>}
                   {invoiceUnitMode === 'kg' && <th className="p-3 font-bold w-28">{t('table.colPrice')}</th>}
                   <th className="p-3 font-bold w-32">{t('table.colTotal')}</th>
                   <th className="p-3 font-bold w-12 text-center"></th>

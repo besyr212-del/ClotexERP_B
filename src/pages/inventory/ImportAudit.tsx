@@ -66,7 +66,7 @@ export default function ImportAudit() {
   const s = report?.summary;
   return (
     <div className="p-4 space-y-4" dir="rtl">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <FileSearch className="w-6 h-6 text-indigo-600" />
         <h1 className="text-xl font-bold">تدقيق الاستيرادات السابقة</h1>
         <Link to="/inventory/taxonomy" className="text-sm text-blue-700 underline">معالجة التعارضات والتصحيح من «إدارة التصنيفات»</Link>

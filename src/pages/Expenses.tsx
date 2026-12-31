@@ -246,13 +246,13 @@ export const Expenses = () => {
           >
             {t('search')}
           </button>
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            {t('filterFrom')}
-            <DateInput value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} className="px-2 py-1.5 border border-slate-200 rounded-lg" />
+          <label className="cx-field-date flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            <span>{t('filterFrom')}</span>
+            <DateInput value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} className="min-w-0 flex-1 px-2 py-1.5 border border-slate-200 rounded-lg" />
           </label>
-          <label className="flex items-center gap-2 text-sm text-slate-600">
-            {t('filterTo')}
-            <DateInput value={filterTo} onChange={(e) => setFilterTo(e.target.value)} className="px-2 py-1.5 border border-slate-200 rounded-lg" />
+          <label className="cx-field-date flex flex-wrap items-center gap-2 text-sm text-slate-600">
+            <span>{t('filterTo')}</span>
+            <DateInput value={filterTo} onChange={(e) => setFilterTo(e.target.value)} className="min-w-0 flex-1 px-2 py-1.5 border border-slate-200 rounded-lg" />
           </label>
           {(filterFrom || filterTo) && (
             <button
@@ -275,7 +275,7 @@ export const Expenses = () => {
             {t('loading')}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="cx-table-wrap">
             <table className="w-full text-right text-sm">
               <thead className="bg-slate-50 text-slate-600 font-medium border-b border-slate-200">
                 <tr>

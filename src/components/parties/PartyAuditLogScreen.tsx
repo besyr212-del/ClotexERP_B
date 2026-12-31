@@ -1106,10 +1106,10 @@ export const PartyAuditLogScreen: React.FC<PartyAuditLogScreenProps> = ({ side }
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.eventKey} className={`${TABLE_ROW} hover:bg-[#F8F8FA]`} data-testid="audit-table-row">
-                    <td>{partyCell(r)}{side === 'customers' && r.salesRepName && <div className="text-xs text-[#68657A]"><bdi>{r.salesRepName}</bdi></div>}</td>
+                    <td className="min-w-[9rem]">{partyCell(r)}{side === 'customers' && r.salesRepName && <div className="text-xs text-[#68657A]"><bdi>{r.salesRepName}</bdi></div>}</td>
                     <td className="whitespace-nowrap text-[13px]"><bdi dir="ltr">{fmtDateTime(r.eventAt)}</bdi></td>
                     {hasCol('activity') && <td className="text-[13px] font-bold">{auditActivityLabel(r.activityType, r.activityLabelAr)}</td>}
-                    {hasCol('referenceNo') && <td className="text-[13px]"><bdi dir="ltr" className="break-all">{r.referenceNo || '—'}</bdi></td>}
+                    {hasCol('referenceNo') && <td className="text-[13px]"><bdi dir="ltr" className="break-words">{r.referenceNo || '—'}</bdi></td>}
                     {canSeeCost && hasCol('amount') && <td>{renderAuditAmountBadge(r, canSeeCost, t)}</td>}
                     {hasCol('actor') && (
                       <td className="text-[13px]">

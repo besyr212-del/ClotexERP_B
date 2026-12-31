@@ -201,8 +201,8 @@ function ItemsTab() {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('common.searchByNameOrCode')} value={search}
@@ -263,7 +263,7 @@ function ItemsTab() {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <div className="cx-table-wrap rounded-xl border border-slate-200">
         <table className="w-full text-right text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
             <tr>
@@ -548,8 +548,8 @@ function ColorsTab() {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('common.searchByNameOrCode')} value={search}
@@ -565,7 +565,7 @@ function ColorsTab() {
 
       {error && <p className="mb-3 text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{error}</p>}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <div className="cx-table-wrap rounded-xl border border-slate-200">
         <table className="w-full text-right text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
             <tr>
@@ -756,8 +756,8 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
 
   return (
     <>
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-3 flex-1 max-w-sm">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-sm flex-1 basis-[10rem] items-center gap-3">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
             <input type="text" placeholder={t('variants.searchPlaceholder')} value={search}
@@ -773,7 +773,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
 
       {error && <p className="mb-3 text-sm text-rose-600 bg-rose-50 p-2 rounded-lg">{error}</p>}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-200">
+      <div className="cx-table-wrap rounded-xl border border-slate-200">
         <table className="w-full text-right text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-medium">
             <tr>
@@ -1103,11 +1103,11 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
         </Link>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="border-b border-slate-200 flex">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+        <div className="cx-tab-row border-b border-slate-200 px-1 pt-1">
           {TABS.map(tab => (
             <button key={tab.id} onClick={() => setActiveTab(tab.id)}
-              className={`flex items-center gap-2 px-6 py-4 text-sm font-semibold transition border-b-2 -mb-px
+              className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-6 py-2.5 sm:py-4 text-sm font-semibold transition border-b-2 -mb-px
                 ${activeTab === tab.id
                   ? 'border-indigo-600 text-indigo-700 bg-indigo-50/50'
                   : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'}`}>
@@ -1115,7 +1115,7 @@ function VariantsTab({ onOpenBulkBarcode }: VariantsTabProps) {
             </button>
           ))}
         </div>
-        <div className="p-6">
+        <div className="p-3 sm:p-6">
           {activeTab === 'items' && <ItemsTab />}
           {activeTab === 'colors' && <ColorsTab />}
           {activeTab === 'variants' && (

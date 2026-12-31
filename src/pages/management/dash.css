@@ -28,7 +28,7 @@
 .cx-dash .cx-btn-primary { background: var(--cx-brand); border-color: var(--cx-brand); color: #fff; }
 .cx-dash .cx-btn-primary:hover { background: #2b4350; }
 .cx-dash .cx-input { border: 1px solid var(--cx-line); border-radius: 8px; padding: .3rem .5rem; font-size: .85rem; background: #fff; }
-.cx-dash .cx-hscroll { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.cx-dash .cx-hscroll { display: flex; flex-wrap: wrap; gap: .4rem; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .cx-dash .cx-hscroll::-webkit-scrollbar { display: none; }
 
 /* بطاقة المؤشر المختصرة: بطاقتان في الصف على الهاتف، وتتسع حسب الشاشة */
