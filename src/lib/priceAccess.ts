@@ -67,3 +67,7 @@ export function canSeeInventoryCostUser(user: Pick<AuthUser, 'role' | 'permMode'
   );
 }
 
+/** مبالغ المرتجع؛ وسعر مرتجع الشراء هو تكلفة الشراء فيلزمه حق رؤية التكلفة أيضاً (يطابق seesReturnMoney بالخادم). */
+export function canSeeReturnMoneyUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permMatrix'> | null | undefined, returnType: 'SALES_RETURN' | 'PURCHASE_RETURN'): boolean {
+  return canPriceUser(user, 'sales.returns') && (returnType === 'SALES_RETURN' || canSeeInventoryCostUser(user));
+}

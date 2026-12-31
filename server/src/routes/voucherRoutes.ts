@@ -34,6 +34,7 @@ import {
   type VoucherPurpose,
 } from '../utils/voucherPurpose.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { assertVoucherPartyAndCashboxes } from '../services/voucherBranchGuard.js';
 import { assertActivePartnerForVoucher } from '../services/partnerAccountsService.js';
 import { effectiveConvertToUsd } from '../services/nativeLedgerPolicy.js';
 
@@ -503,6 +504,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await assertVoucherPartyAndCashboxes(client, companyId, { partyType: d.partyType, partyId: d.partyId, cashboxIds: [d.cashboxId, ...(d.lines ?? []).map((l) => l.cashboxId)] });
       await validateCustomerOrderVoucherLink(client,companyId,d);
       if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
       if (d.partyType === 'GL_ACCOUNT') {
@@ -679,6 +681,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       if (d.partyType === 'PARTNER') {
         await assertActivePartnerForVoucher(client, companyId, d.partyId ?? null);
       }
+      await assertVoucherPartyAndCashboxes(client, companyId, { partyType: d.partyType, partyId: d.partyId, cashboxIds: [] });
 
       const amount = round2(Number(chk.amount));
       const currencyCode = String(chk.currency_code || 'USD').trim().toUpperCase();
@@ -839,6 +842,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'لا يمكن التعديل إلا في حالة مسودة', 'INVALID_STATE');
       }
 
+      await assertVoucherPartyAndCashboxes(client, companyId, { partyType: d.partyType, partyId: d.partyId, cashboxIds: [d.cashboxId, ...(d.lines ?? []).map((l) => l.cashboxId)] });
       await validateCustomerOrderVoucherLink(client,companyId,d);
       if (d.partyType === 'PARTNER') d.partyName = (await assertActivePartnerForVoucher(client, companyId, d.partyId)).name;
       if (d.partyType === 'GL_ACCOUNT') {
@@ -1003,6 +1007,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
 
       await validateCustomerOrderVoucherLink(client,companyId,{referenceDocumentType:row.reference_document_type,referenceDocumentNo:row.reference_document_no,voucherType:row.voucher_type,partyType:row.party_type,partyId:row.party_id});
       const confirmationLines = await loadVoucherConfirmationLines(client, companyId, id);
+      await assertVoucherPartyAndCashboxes(client, companyId, { partyType: row.party_type, partyId: row.party_id, cashboxIds: [row.cashbox_id, ...confirmationLines.map((l) => l.cashboxId)] });
       if (!row.cashbox_id && confirmationLines.length === 0) {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'يجب اختيار صندوق أو إضافة بند دفع واحد على الأقل قبل التأكيد', 'VALIDATION');

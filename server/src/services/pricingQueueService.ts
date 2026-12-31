@@ -58,14 +58,14 @@ const LINE_MONEY = [
 ];
 
 /** مفاتيح المبالغ داخل metadata (مثل orderReferencePrice وsuggestedUnitPrice). taxonomySnapshotAt وdeclaredTotalLength ليست مبالغ. */
-const METADATA_MONEY = /price|cost|amount|discount|paid|exchange_?rate|goodsvalue|line_?tax|tax_?total|line_?total/i;
+const METADATA_MONEY = /price|cost|total_?(before|after)|amount|discount|paid|exchange_?rate|goodsvalue|line_?tax|tax_?total|line_?total/i;
 
-function withoutMetadataMoney(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutMetadataMoney);
+export function withoutMoneyKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutMoneyKeys);
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value as Record<string, unknown>)
     .filter(([k]) => !METADATA_MONEY.test(k))
-    .map(([k, v]) => [k, withoutMetadataMoney(v)]));
+    .map(([k, v]) => [k, withoutMoneyKeys(v)]));
 }
 
 /** يحذف لقطة تكلفة البضاعة (كل cost_*) من السطر: لا تخرج إلا لمن يرى تكلفة الأتواب (canSeeInventoryCost)، ولو كان يسعّر البيع. */
@@ -77,7 +77,7 @@ export function stripCostFields<T extends Record<string, unknown>>(row: T): T {
 /** يخفي الحقول المالية عن من لا يملك صلاحية التسعير (الصفوف تبقى بكمياتها وأسمائها): المبالغ صفر، والتكلفة ومبالغ metadata تُحذف. */
 export function maskMoneyRow<T extends Record<string, unknown>>(row: T, kind: 'header' | 'line'): T {
   const out: Record<string, unknown> = stripCostFields(row);
-  if (out.metadata && typeof out.metadata === 'object') out.metadata = withoutMetadataMoney(out.metadata);
+  if (out.metadata && typeof out.metadata === 'object') out.metadata = withoutMoneyKeys(out.metadata);
   for (const k of kind === 'header' ? HEADER_MONEY : LINE_MONEY) {
     if (k in out) out[k] = k === 'exchange_rate_to_usd' ? 1 : 0;
   }

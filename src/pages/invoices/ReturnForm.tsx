@@ -55,7 +55,7 @@ import {
   type ReturnUnit,
   type SourceAmounts,
 } from '../../lib/invoices/returnDraft';
-import { canPriceUser } from '../../lib/priceAccess';
+import { canSeeReturnMoneyUser } from '../../lib/priceAccess';
 import { normalizeReturnCurrency, resolveBranchDefaultReturnCurrency, resolveDraftReturnCurrency, resolveLinkedReturnCurrency, resolveRateForCurrency } from '../../lib/returnInvoiceCurrency';
 import { fetchRollForScan, isCartelaBarcode, normalizeScannedPayload, parseRollIdentityQrPayload, playWarningBeep } from '../../lib/rollScan';
 import { useUnsavedChanges } from '../../lib/smartBack';
@@ -112,7 +112,7 @@ const fromDraft = (draft: ReturnInvoiceDetail, source: Source | null): ReturnIte
 });
 
 interface Loaded {
-  showMoney: boolean;
+  showMoneyOf: Record<ReturnType, boolean>;
   customers: ApiCustomer[];
   suppliers: ApiSupplier[];
   rates: ExchangeRateDto[];
@@ -122,7 +122,7 @@ interface Loaded {
   source: Source | null;
 }
 
-const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: initialSource, branchCurrency }: Loaded & { branchCurrency: SupportedCurrencyCode }) => {
+const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: initialSource, branchCurrency }: Loaded & { branchCurrency: SupportedCurrencyCode }) => {
   const { t } = useTranslation('returns');
   const { t: tEntry } = useTranslation('invoices');
   const { showToast } = useToast();
@@ -130,6 +130,7 @@ const Form = ({ showMoney, customers, suppliers, rates, draft, copy, source: ini
   const editId = draft && !copy ? draft.id : null;
 
   const [type, setType] = useState<ReturnType>(draft?.return_type ?? 'SALES_RETURN');
+  const showMoney = showMoneyOf[type];
   const [external, setExternal] = useState(Boolean(draft && !initialSource));
   const [externalNo, setExternalNo] = useState(draft && !initialSource ? draft.original_invoice_no ?? '' : '');
   const [partyId, setPartyId] = useState(draft?.customer_id || draft?.supplier_id || initialSource?.partyId || '');
@@ -648,7 +649,7 @@ export const ReturnForm = () => {
       const source = sourceId ? await loadSource(type, sourceId, id) : null;
       // أسعار البنود اليدوية محجوبة عن هذا المستخدم، والحفظ كان سيكتبها صفراً
       if (draft?.money_hidden && !source) throw new Error(t('form.pricesHidden'));
-      if (live) setData({ showMoney: canPriceUser(me, 'sales.returns'), customers, suppliers, rates, draft, copy: !id && Boolean(copyId), source });
+      if (live) setData({ showMoneyOf: { SALES_RETURN: canSeeReturnMoneyUser(me, 'SALES_RETURN'), PURCHASE_RETURN: canSeeReturnMoneyUser(me, 'PURCHASE_RETURN') }, customers, suppliers, rates, draft, copy: !id && Boolean(copyId), source });
     })().catch((e) => { if (live) setError(errMsg(e, t('errors.loadDraftFailed'))); });
     return () => { live = false; };
   }, [id, copyId, invoiceId, t]);

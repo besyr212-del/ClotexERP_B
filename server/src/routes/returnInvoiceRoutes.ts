@@ -3,7 +3,7 @@ import { assertFreshVersion } from '../services/realtimeSync.js';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { assertPeriodOpen } from '../services/accountingPeriodLockService.js';
-import { authenticateRequest, canPrice } from '../middleware/auth.js';
+import { authenticateRequest, canPrice, canSeeInventoryCost } from '../middleware/auth.js';
 import { maskMoneyRow } from '../services/pricingQueueService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
@@ -73,6 +73,10 @@ async function resolveHeaderOriginalInvoiceNo(
   }
   return fallbackText;
 }
+
+/** مبالغ المرتجع لمن يسعّر المرتجعات؛ وسعر مرتجع الشراء هو تكلفة الشراء، فيلزمه حق رؤية التكلفة أيضا. */
+const seesReturnMoney = (user: Parameters<typeof canPrice>[0], returnType: unknown): boolean =>
+  canPrice(user, 'sales.returns') && (returnType !== 'PURCHASE_RETURN' || canSeeInventoryCost(user));
 
 /** فاتورة المصدر لمن لا يسعّر: بلا مبالغ، ويبقى سعر الصرف لأن المرتجع يُحفظ به. */
 const hideSourceMoney = <T extends object>(row: T): T => {
@@ -172,7 +176,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
          WHERE ${countsWhere}`, countsParams),
     ]);
 
-    const listRows = canPrice(req.user, 'sales.returns') ? rows.rows : rows.rows.map((r: Record<string, unknown>) => maskMoneyRow(r, 'header'));
+    const listRows = rows.rows.map((r: Record<string, unknown>) => (seesReturnMoney(req.user, r.return_type) ? r : maskMoneyRow(r, 'header')));
     const { total: all, drafts, confirmed, cancelled } = countRow.rows[0] as { total: number; drafts: number; confirmed: number; cancelled: number };
     const counts = { all, drafts, confirmed, cancelled };
     const total = status === 'DRAFT' ? drafts : status === 'CONFIRMED' ? confirmed : status === 'CANCELLED' ? cancelled : all;
@@ -228,7 +232,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       page,
       pageSize,
     });
-    return reply.send({ ok: true, data: canPrice(req.user, 'sales.returns') ? rows : rows.map(hideSourceMoney), total, page, pageSize });
+    return reply.send({ ok: true, data: seesReturnMoney(req.user, 'PURCHASE_RETURN') ? rows : rows.map(hideSourceMoney), total, page, pageSize });
   });
 
   app.get('/source-invoice/:invType/:invId', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -236,7 +240,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const { invType, invId } = req.params as { invType: string; invId: string };
     const q = req.query as { excludeReturnId?: string };
     const excludeReturnId = q.excludeReturnId?.match(/^[0-9a-f-]{36}$/i) ? q.excludeReturnId : null;
-    const moneyOk = canPrice(req.user, 'sales.returns');
+    const moneyOk = seesReturnMoney(req.user, invType === 'purchase' ? 'PURCHASE_RETURN' : 'SALES_RETURN');
     const visible = <T extends { header: Record<string, unknown>; lines: object[] }>(data: T) => (moneyOk ? data
       : { header: hideSourceMoney(data.header), lines: data.lines.map((l) => maskMoneyRow(l as Record<string, unknown>, 'line')) });
     const pool = getPool();
@@ -307,7 +311,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       [companyId, id],
     );
 
-    const moneyOk = canPrice(req.user, 'sales.returns');
+    const moneyOk = seesReturnMoney(req.user, head.rows[0].return_type);
     return reply.send({
       ok: true,
       data: {
@@ -351,7 +355,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       try {
         // من لا يرى الأسعار لا يحدّدها: مرتجعه المرتبط يأخذ سعر سطر المصدر وحصته من خصمه وضريبته
         const linked = Boolean(d.originalSalesInvoiceId || d.originalPurchaseInvoiceId);
-        const body = !linked || canPrice(req.user, 'sales.returns') ? d
+        const body = !linked || seesReturnMoney(req.user, d.returnType) ? d
           : { ...d, discountTotal: undefined, taxTotal: undefined, lines: d.lines.map((l) => ({ ...l, unitPrice: 0 })) };
         validated = await validateAndBuildReturnDraft(client, companyId, body, {
           excludeReturnId: null,
@@ -573,7 +577,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
       )).rows[0];
       let validated;
       try {
-        const stored = canPrice(req.user, 'sales.returns') ? null : await loadReturnInvoiceAsDraftBody(client, companyId, id);
+        const stored = seesReturnMoney(req.user, d.returnType) ? null : await loadReturnInvoiceAsDraftBody(client, companyId, id);
         validated = await validateAndBuildReturnDraft(client, companyId, stored ? keepStoredReturnPrices(d, stored) : d, {
           excludeReturnId: id,
           warehouseIds: warehouseIds ?? null,

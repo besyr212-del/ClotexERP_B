@@ -20,7 +20,7 @@ import { formatMoney, StatementMaterials, StatementRolls } from './StatementView
 const BTN = 'inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 text-sm font-bold transition disabled:opacity-50';
 
 /** معاينة المرتجع مع مشاركته وطباعته، دون مغادرة القائمة. */
-export const ReturnDrawer = ({ returnId, showMoney, busy, onClose, onConfirm, onRevise }: {
+export const ReturnDrawer = ({ returnId, showMoney: canPrice, busy, onClose, onConfirm, onRevise }: {
   returnId: string;
   showMoney: boolean;
   busy: boolean;
@@ -45,6 +45,7 @@ export const ReturnDrawer = ({ returnId, showMoney, busy, onClose, onConfirm, on
     return () => { live = false; };
   }, [returnId]);
 
+  const showMoney = canPrice && !detail?.money_hidden;
   const isSales = detail?.return_type === 'SALES_RETURN';
   const partyName = detail?.customer_name || detail?.supplier_name || t('labels.returnPartyFallback');
   const currency = detail?.currency_code || 'USD';

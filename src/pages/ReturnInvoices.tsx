@@ -142,7 +142,7 @@ export const ReturnInvoices = () => {
     ] : []),
     ...(r.status === 'CONFIRMED' ? [
       // النسخة المعدّلة مستند جديد: من لا يرى الأسعار ينسخها بلا مبالغها
-      ...(showMoney ? [{ key: 'revise', label: t('revise.button'), icon: Pencil, disabled: busy, onClick: () => void revise(r.id) }] : []),
+      ...(showMoney && !r.money_hidden ? [{ key: 'revise', label: t('revise.button'), icon: Pencil, disabled: busy, onClick: () => void revise(r.id) }] : []),
       { key: 'cancel', label: t('view.cancelReturn'), icon: Ban, danger: true, onClick: () => { setCancelReason(''); setCancelTarget(r); } },
     ] : []),
   ];
@@ -220,7 +220,7 @@ export const ReturnInvoices = () => {
                     <div className="text-sm text-[#68657A]">{labelReturnType(r.return_type)} · <bdi dir="ltr">{originalInvoiceLabel(r)}</bdi></div>
                     {badgeOf(r)}
                   </div>
-                  {showMoney && <div className="shrink-0 text-lg leading-snug">{amountOf(r)}</div>}
+                  {showMoney && !r.money_hidden && <div className="shrink-0 text-lg leading-snug">{amountOf(r)}</div>}
                   <div className="relative -me-1.5 shrink-0">{menuOf(r)}</div>
                 </li>
               ))}
@@ -248,7 +248,7 @@ export const ReturnInvoices = () => {
                       <td className="min-w-[160px] break-words font-bold text-[#242333]"><bdi>{partyOf(r)}</bdi></td>
                       <td className="whitespace-nowrap">{labelReturnType(r.return_type)}</td>
                       <td className="whitespace-nowrap font-semibold"><bdi dir="ltr">{originalInvoiceLabel(r)}</bdi></td>
-                      {showMoney && <td className="text-base">{amountOf(r)}</td>}
+                      {showMoney && <td className="text-base">{r.money_hidden ? '—' : amountOf(r)}</td>}
                       <td>{badgeOf(r)}</td>
                       <td onClick={(e) => e.stopPropagation()} className="cursor-default text-end">{menuOf(r)}</td>
                     </tr>

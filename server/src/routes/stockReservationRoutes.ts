@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
 import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { withoutMoneyKeys } from '../services/pricingQueueService.js';
 import {
   addNote, addRolls, adoptDraftSale, recallToReservation, adoptOrderHolds, getLegacyDetail, assignRollToOrderLine, cancelReservation, requestCancellation, getInvoiceFinance, listNotifications, markNotificationRead, sendBackToWarehouse, sendToAccounting, startProcessing,
   createReservation, extendReservation, getOrderReservationSummary, getReservationDetail, getRollReservationInfo,
@@ -46,6 +47,13 @@ async function tx<T>(fn: (c: import('pg').PoolClient) => Promise<T>): Promise<T>
 
 const csv = (v?: string) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined);
 const bool = (v?: string) => (v === 'true' ? true : v === 'false' ? false : undefined);
+
+/** سجل الحجز يحفظ إجمالي المسودة والأسعار المقترحة: لا تخرج إلا لمن يسعّر. */
+type EventRow = { details?: unknown };
+function withoutEventMoney<T extends { events?: EventRow[] }>(detail: T, user: Parameters<typeof canPrice>[0]): T {
+  if (!detail.events || canPrice(user, 'inventory.reservations_accounting')) return detail;
+  return { ...detail, events: detail.events.map((e) => ({ ...e, details: withoutMoneyKeys(e.details) })) };
+}
 
 export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', authenticateRequest);
@@ -150,7 +158,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const db = await getPool().connect();
     try {
       const d = await getReservationDetail(db, companyId, (req.params as { id: string }).id, { events: true });
-      return { ok: true, data: { ...d, finance: canPrice(req.user, 'inventory.reservations_accounting') ? await getInvoiceFinance(db, companyId, d.header.invoiceId) : null } };
+      return { ok: true, data: { ...withoutEventMoney(d, req.user), finance: canPrice(req.user, 'inventory.reservations_accounting') ? await getInvoiceFinance(db, companyId, d.header.invoiceId) : null } };
     } catch (e) { return handle(reply, e); } finally { db.release(); }
   });
   app.post('/accounting/:id/start', async (req, reply) => {
@@ -193,7 +201,7 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
     const { companyId } = req.user!;
     reply.header('Cache-Control', 'no-store');
     const db = await getPool().connect();
-    try { return { ok: true, data: await getReservationDetail(db, companyId, (req.params as { id: string }).id, { events: userCan(req.user, 'inventory.reservations', 'review') }) }; }
+    try { return { ok: true, data: withoutEventMoney(await getReservationDetail(db, companyId, (req.params as { id: string }).id, { events: userCan(req.user, 'inventory.reservations', 'review') }), req.user) }; }
     catch (e) { return handle(reply, e); } finally { db.release(); }
   });
 
