@@ -46,6 +46,7 @@
   "confirmPrice": "Onayla",
   "priced": "Fiyatlandı — fatura {{invoice}}",
   "dispatches": "Kesim irsaliyeleri",
+  "stockCut": "Satışsız stok kesimi",
   "dispatchesHint": "Aynı müşterinin farklı kumaş kesimleri, tek faturayla fiyatlanır",
   "scanFirst": "Top barkodunu okutun veya stoktan seçin",
   "scanNext": "Aynı müşteri için sıradaki topu okutun",

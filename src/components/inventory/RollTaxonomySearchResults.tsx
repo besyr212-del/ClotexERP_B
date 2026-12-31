@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -88,17 +90,24 @@ const STATUS_STYLES: Record<
   },
 };
 
-function fmtStage(stage: 'RAW' | 'FINISHED' | null): string {
-  if (stage === 'RAW') return 'خام';
-  if (stage === 'FINISHED') return 'جاهز';
-  return 'غير محددة';
+const stageText = (t: TFunction<'inventory'>, stage: 'RAW' | 'FINISHED' | null | undefined) => t(stage === 'RAW' ? 'stageBadge.raw' : stage === 'FINISHED' ? 'stageBadge.finished' : 'stageBadge.none');
+
+function fmtQtyPair(t: TFunction<'inventory'>, meters: number, kg: number): string {
+  const parts: string[] = [];
+  if (meters > 0) parts.push(t('main.suggestionMeters', { value: meters.toFixed(2) }));
+  if (kg > 0) parts.push(t('main.suggestionKg', { value: kg.toFixed(2) }));
+  return parts.join(' · ') || '0';
 }
 
-function fmtQtyPair(meters: number, kg: number): string {
-  const parts: string[] = [];
-  if (meters > 0) parts.push(`${meters.toFixed(2)} م`);
-  if (kg > 0) parts.push(`${kg.toFixed(2)} كجم`);
-  return parts.join(' · ') || '0';
+/** سبب الإخفاء بلغة الواجهة من رمزه؛ نص الخادم العربي بديل لنسخة خادم لا ترسل الرموز. */
+function hiddenReasonText(t: TFunction<'inventory'>, item: RollTaxonomyStatusItem, index: number): string {
+  const code = item.hiddenReasonCodes?.[index];
+  if (!code) return item.hiddenReasons[index];
+  return t(`tree.hidden.${code}`, {
+    shown: stageText(t, item.stage === 'RAW' ? 'FINISHED' : 'RAW'),
+    own: stageText(t, item.stage),
+    list: item.otherAuthorizedWarehouses.map((w) => `${w.warehouseName} (${[t('main.suggestionRolls', { count: w.rolls }), w.meters > 0 || w.kg > 0 ? fmtQtyPair(t, w.meters, w.kg) : ''].filter(Boolean).join(' · ')})`).join(', '),
+  });
 }
 
 function fmtDateSafe(iso: string | null): string {
@@ -136,6 +145,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
   visibleRollsLoading,
   refreshTick = 0,
 }) => {
+  const { t } = useTranslation('inventory');
   const { user: permUser } = usePermissions();
   const canOpenCategories = canAccessRoute(permUser, '/inventory/categories');
   const canOpenMovements = canAccessRoute(permUser, '/inventory/movements-log');
@@ -174,7 +184,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
       })
       .catch((e: unknown) => {
         if (!cancelled) {
-          setErr(e instanceof Error ? e.message : 'تعذّر فحص حالة الخامات في شجرة التصنيفات');
+          setErr(e instanceof Error ? e.message : t('tree.failed'));
           setData(null);
         }
       })
@@ -184,7 +194,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
     return () => {
       cancelled = true;
     };
-  }, [trimmed, warehouseId, stage, scope, colorId, lotNo, season, patternId, refreshTick]);
+  }, [trimmed, warehouseId, stage, scope, colorId, lotNo, season, patternId, refreshTick, t]);
 
   // Default view: render nothing and make zero API calls when not searching.
   if (!trimmed) return null;
@@ -207,13 +217,13 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
   const nonAvailableCount = matchedItems.filter((i) => i.status !== 'AVAILABLE' || i.hiddenReasons.length > 0).length;
 
   const eyeToggleBar = (
-    <div className="flex flex-wrap items-center gap-2" dir="rtl">
+    <div className="flex flex-wrap items-center gap-2">
       <button
         type="button"
         onClick={() => setShowResults((v) => !v)}
         aria-expanded={showResults}
-        aria-label={showResults ? 'إخفاء نتائج فحص الشجرة' : 'إظهار نتائج فحص الشجرة'}
-        title={showResults ? 'إخفاء نتائج فحص الشجرة' : 'إظهار نتائج فحص الشجرة'}
+        aria-label={t(showResults ? 'tree.hide' : 'tree.show')}
+        title={t(showResults ? 'tree.hide' : 'tree.show')}
         data-testid="btn-toggle-taxonomy-results"
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition max-w-full ${
           showResults
@@ -226,19 +236,19 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
         ) : (
           <EyeOff className="w-3.5 h-3.5 shrink-0 text-slate-500" />
         )}
-        <span>نتائج فحص الشجرة</span>
+        <span>{t('tree.title')}</span>
         {loading && !data ? (
           <Loader2 className="w-3 h-3 animate-spin text-indigo-500 shrink-0" />
         ) : err ? (
-          <span className="rounded-full bg-rose-100 text-rose-800 px-1.5 py-0.5 text-[10px]">تعذّر</span>
+          <span className="rounded-full bg-rose-100 text-rose-800 px-1.5 py-0.5 text-[10px]">{t('tree.failedShort')}</span>
         ) : data ? (
           <>
             <span className="rounded-full bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[11px] font-extrabold text-slate-800">
-              {data.items.length === 0 ? 'غير معرّفة' : data.totalMatched}
+              {data.items.length === 0 ? t('tree.undefined') : data.totalMatched}
             </span>
             {nonAvailableCount > 0 && (
               <span className="rounded-full bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900">
-                {nonAvailableCount} تنبيه
+                {t('tree.alerts', { n: nonAvailableCount })}
               </span>
             )}
           </>
@@ -254,14 +264,14 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
 
   if (loading && !data) {
     return (
-      <div className="space-y-2" dir="rtl">
+      <div className="space-y-2">
         {eyeToggleBar}
         <div
           className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 flex items-center gap-2"
           data-testid="taxonomy-search-loading"
         >
           <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
-          <span>جارٍ البحث في المخزون وشجرة التصنيفات وسجل الحركات...</span>
+          <span>{t('tree.searching')}</span>
         </div>
       </div>
     );
@@ -269,7 +279,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
 
   if (err) {
     return (
-      <div className="space-y-2" dir="rtl">
+      <div className="space-y-2">
         {eyeToggleBar}
         <div
           className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 flex items-center gap-2"
@@ -286,7 +296,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
 
   if (data.items.length === 0) {
     return (
-      <div className="space-y-2" dir="rtl">
+      <div className="space-y-2">
         {eyeToggleBar}
         <div
           className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-5 text-center space-y-1.5"
@@ -298,14 +308,14 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
           <div className="flex items-center justify-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-xs font-bold text-slate-700">
               <span className="w-2 h-2 rounded-full bg-slate-400" />
-              غير معرّفة
+{t('tree.undefined')}
             </span>
           </div>
           <p className="text-sm font-bold text-slate-800">
-            {data.emptyMessage ?? 'لم يُعثر على خامة مطابقة في شجرة التصنيفات ضمن نطاق البحث'}
+            {t('tree.none')}
           </p>
           <p className="text-xs text-slate-500">
-            كلمة البحث: <span className="font-mono font-bold text-slate-700">{data.query}</span>
+            {t('tree.query')} <span className="font-mono font-bold text-slate-700">{data.query}</span>
           </p>
         </div>
       </div>
@@ -313,29 +323,29 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
   }
 
   return (
-    <div className="space-y-2.5" dir="rtl">
+    <div className="space-y-2.5">
       {eyeToggleBar}
       <section
         className="space-y-2.5"
-        aria-label="نتائج البحث في شجرة التصنيفات والمخزون"
+        aria-label={t('tree.title')}
         data-testid="taxonomy-search-results"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <div className="text-xs font-bold text-slate-600 flex flex-wrap items-center gap-2">
             <span>
-              نتائج فحص شجرة التصنيفات لـ «<span className="text-slate-900">{data.query}</span>»:
+              {t('tree.title')}: <bdi className="text-slate-900">{data.query}</bdi>
             </span>
             <span className="rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-slate-800">
-              {data.totalMatched} خامة مطابقة
+              {t('tree.matched', { n: data.totalMatched })}
             </span>
             {nonAvailableCount > 0 && (
               <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-amber-900">
-                {nonAvailableCount} تحتاج انتباه
+                {t('tree.attention', { n: nonAvailableCount })}
               </span>
             )}
             {data.truncated && (
               <span className="text-[11px] font-medium text-amber-700">
-                (عُرض أول {data.items.length} نتيجة — خصّص البحث لمزيد من الدقة)
+                {t('tree.truncated', { n: data.items.length })}
               </span>
             )}
           </div>
@@ -369,14 +379,14 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${st.badge}`}>
                         <span className={`w-2 h-2 rounded-full ${st.dot}`} />
-                        {item.statusLabel}
+                        {t(`tree.status.${item.status}`)}
                       </span>
                       <span className="rounded-md bg-white/90 border border-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700 whitespace-nowrap">
-                        المرحلة: {fmtStage(item.stage)}
+                        {t('tree.stage', { stage: stageText(t, item.stage) })}
                       </span>
                       {item.source === 'CATEGORY_TREE' && (
                         <span className="rounded-md bg-white/90 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-700 whitespace-nowrap">
-                          شجرة التصنيفات فقط
+                          {t('tree.treeOnly')}
                         </span>
                       )}
                     </div>
@@ -390,62 +400,62 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                       </span>
                       {item.designCode && item.designCode !== item.commercialCode && (
                         <span className="text-xs text-slate-500">
-                          الدسان: <span className="font-mono font-bold text-slate-700">{item.designCode}</span>
+                          {t('tree.design')} <span className="font-mono font-bold text-slate-700">{item.designCode}</span>
                         </span>
                       )}
                     </div>
 
                     <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed break-words">
-                      {item.message}
+                      {t(`tree.message.${item.status}`, { n: item.balance.availableRolls })}
                     </p>
 
                     {/* تفاصيل الرصيد حسب الحالة */}
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700 pt-0.5">
                       {item.status === 'OUT_OF_STOCK' || item.status === 'DEFINED_NO_HISTORY' ? (
-                        <span className="font-bold text-slate-800">الرصيد الحالي: 0</span>
+                        <span className="font-bold text-slate-800">{t('tree.balanceZero')}</span>
                       ) : (
                         <>
                           {item.balance.availableRolls > 0 && (
                             <span className="text-emerald-800 font-bold">
-                              متاح: {item.balance.availableRolls} توب ({fmtQtyPair(item.balance.availableMeters, item.balance.availableKg)})
+                              {t('tree.bal.available', { n: item.balance.availableRolls })} ({fmtQtyPair(t, item.balance.availableMeters, item.balance.availableKg)})
                             </span>
                           )}
                           {item.balance.reservedRolls > 0 && (
                             <span className="text-amber-900 font-bold">
-                              محجوز: {item.balance.reservedRolls} توب ({fmtQtyPair(item.balance.reservedMeters, item.balance.reservedKg)})
+                              {t('tree.bal.reserved', { n: item.balance.reservedRolls })} ({fmtQtyPair(t, item.balance.reservedMeters, item.balance.reservedKg)})
                             </span>
                           )}
                           {item.balance.externalJobRolls > 0 && (
                             <span className="text-orange-900 font-bold">
-                              قيد المصنعية: {item.balance.externalJobRolls} توب ({fmtQtyPair(item.balance.externalJobMeters, item.balance.externalJobKg)})
+                              {t('tree.bal.external', { n: item.balance.externalJobRolls })} ({fmtQtyPair(t, item.balance.externalJobMeters, item.balance.externalJobKg)})
                             </span>
                           )}
                           {item.balance.otherUnavailableRolls > 0 && (
                             <span className="text-rose-800 font-bold">
-                              غير متاح/تالف: {item.balance.otherUnavailableRolls} توب ({fmtQtyPair(item.balance.otherUnavailableMeters, item.balance.otherUnavailableKg)})
+                              {t('tree.bal.other', { n: item.balance.otherUnavailableRolls })} ({fmtQtyPair(t, item.balance.otherUnavailableMeters, item.balance.otherUnavailableKg)})
                             </span>
                           )}
                           {item.status === 'FULLY_RESERVED' && (
-                            <span className="text-amber-900">المتاح للبيع: 0</span>
+                            <span className="text-amber-900">{t('tree.availableZero')}</span>
                           )}
                         </>
                       )}
 
                       {item.status === 'OUT_OF_STOCK' && (
                         <span className="text-slate-600">
-                          آخر حركة مخزنية:{' '}
+                          {t('tree.lastStockMove')}{' '}
                           <b className="text-slate-800">
                             {item.history.lastMovementAt
                               ? fmtDateSafe(item.history.lastMovementAt)
                               : lastActivity
-                                ? `${fmtDateSafe(lastActivity)} (آخر نشاط للتوب)`
-                                : 'لا توجد حركة مسجلة'}
+                                ? t('tree.lastActivity', { date: fmtDateSafe(lastActivity) })
+                                : t('tree.noMove')}
                           </b>
                         </span>
                       )}
                       {item.status !== 'OUT_OF_STOCK' && item.history.lastMovementAt && (
                         <span className="text-slate-500">
-                          آخر حركة: {fmtDateSafe(item.history.lastMovementAt)}
+                          {t('tree.lastMove')} {fmtDateSafe(item.history.lastMovementAt)}
                         </span>
                       )}
                     </div>
@@ -456,10 +466,10 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                         className="mt-1.5 rounded-lg border border-amber-300 bg-white/90 px-2.5 py-2 text-xs text-amber-950 space-y-1"
                         data-testid="taxonomy-hidden-reasons"
                       >
-                        {item.hiddenReasons.map((reason, idx) => (
+                        {item.hiddenReasons.map((_, idx) => (
                           <div key={idx} className="flex items-start gap-1.5 min-w-0">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
-                            <span className="break-words">{reason}</span>
+                            <span className="break-words">{hiddenReasonText(t, item, idx)}</span>
                           </div>
                         ))}
                       </div>
@@ -476,7 +486,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                       data-testid="btn-view-in-tree"
                     >
                       <FolderTree className="w-3.5 h-3.5 shrink-0" />
-                      عرض في شجرة التصنيفات
+                      {t('tree.viewTree')}
                     </Link>
                   )}
                   {showMovementsBtn && (
@@ -486,7 +496,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                       data-testid="btn-view-movements-log"
                     >
                       <History className="w-3.5 h-3.5 shrink-0" />
-                      سجل الحركات
+{t('tree.moves')}
                     </Link>
                   )}
                   <button
@@ -497,8 +507,8 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                   >
                     <Palette className="w-3.5 h-3.5 shrink-0 text-slate-500" />
                     <span>
-                      الألوان ({item.colors.length})
-                      {exhaustedColorsCount > 0 ? ` · ${exhaustedColorsCount} منتهي` : ''}
+                      {t('tree.colors', { n: item.colors.length })}
+                      {exhaustedColorsCount > 0 ? ` · ${t('tree.colorsOut', { n: exhaustedColorsCount })}` : ''}
                     </span>
                     {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                   </button>
@@ -512,7 +522,7 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                   data-testid="taxonomy-colors-panel"
                 >
                   {item.colors.length === 0 ? (
-                    <p className="text-xs text-slate-500 px-1">لا توجد ألوان معرّفة لهذه الخامة بعد.</p>
+                    <p className="text-xs text-slate-500 px-1">{t('tree.noColors')}</p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                       {item.colors.map((c, idx) => {
@@ -532,26 +542,26 @@ export const RollTaxonomySearchResults: React.FC<Props> = ({
                               />
                               <div className="min-w-0">
                                 <div className="text-xs font-bold text-slate-800 truncate">
-                                  {c.name || 'لون بلا اسم'}
+                                  {c.name || t('tree.unnamedColor')}
                                 </div>
                                 <div className="text-[11px] font-mono text-slate-500 truncate">
-                                  {c.code || 'بلا كود'}
-                                  {!c.isActive ? ' · معطّل' : ''}
+                                  {c.code || t('tree.noCode')}
+                                  {!c.isActive ? ` · ${t('tree.inactive')}` : ''}
                                 </div>
                               </div>
                             </div>
-                            <div className="text-left shrink-0">
+                            <div className="text-end shrink-0">
                               {exhausted ? (
                                 <span className="inline-block rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700 whitespace-nowrap">
-                                  رصيد 0
+{t('tree.zero')}
                                 </span>
                               ) : (
                                 <div className="space-y-0.5">
                                   <span className="inline-block rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700 whitespace-nowrap">
-                                    {c.rollCount} توب
+                                    {t('main.suggestionRolls', { count: c.rollCount })}
                                   </span>
                                   <div className="text-[10px] text-slate-600 whitespace-nowrap">
-                                    {fmtQtyPair(c.meters, c.kg)}
+                                    {fmtQtyPair(t, c.meters, c.kg)}
                                   </div>
                                 </div>
                               )}

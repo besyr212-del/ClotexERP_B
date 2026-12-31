@@ -95,6 +95,8 @@ export interface RollTaxonomyStatusItem {
     reservedRolls: number;
   };
   hiddenReasons: string[];
+  /** رمز كل سبب بترتيب hiddenReasons: الواجهة تترجمه. */
+  hiddenReasonCodes: HiddenReasonCode[];
   otherAuthorizedWarehouses: RollTaxonomyOtherWarehouse[];
   history: {
     hasHistory: boolean;
@@ -106,6 +108,8 @@ export interface RollTaxonomyStatusItem {
   };
   colors: RollTaxonomyColorDetail[];
 }
+
+export type HiddenReasonCode = 'OTHER_WAREHOUSE' | 'STAGE' | 'SEASON' | 'PATTERN' | 'COLOR' | 'LOT' | 'NOT_SELLABLE' | 'SCOPE' | 'STAGE_NOTE';
 
 export interface RollTaxonomyStatusResponse {
   query: string;
@@ -591,30 +595,32 @@ export async function searchRollsTaxonomyStatus(
     }
 
     const hiddenReasons: string[] = [];
+    const hiddenReasonCodes: HiddenReasonCode[] = [];
+    const hide = (code: HiddenReasonCode, text: string) => { hiddenReasonCodes.push(code); hiddenReasons.push(text); };
     const otherWh = otherWhByItem.get(it.id) ?? [];
     if (totalPhysical > 0 && st.vis_r === 0) {
       if (input.warehouseId && otherWh.length > 0) {
         const desc = otherWh.map((w) => `${w.warehouseName} (${w.rolls} توب${w.meters > 0 ? ` · ${w.meters} م` : ''}${w.kg > 0 ? ` · ${w.kg} كغ` : ''})`).join('، ');
-        hiddenReasons.push(`الرصيد موجود في مستودع آخر ضمن صلاحياتك: ${desc}`);
+        hide('OTHER_WAREHOUSE', `الرصيد موجود في مستودع آخر ضمن صلاحياتك: ${desc}`);
       }
       if (input.stage && it.fabric_stage && input.stage !== it.fabric_stage) {
-        hiddenReasons.push(`مخفية بسبب فلتر المرحلة الحالي (المعروض: ${stageAr(input.stage)}، مرحلة الخامة: ${stageAr(it.fabric_stage)})`);
+        hide('STAGE', `مخفية بسبب فلتر المرحلة الحالي (المعروض: ${stageAr(input.stage)}، مرحلة الخامة: ${stageAr(it.fabric_stage)})`);
       }
       if (input.season && it.season !== input.season) {
-        hiddenReasons.push('مخفية بسبب فلتر الموسم الحالي');
+        hide('SEASON', 'مخفية بسبب فلتر الموسم الحالي');
       }
       if (input.patternId && ((input.patternId === 'none' && it.pattern_id) || (input.patternId !== 'none' && it.pattern_id !== input.patternId))) {
-        hiddenReasons.push('مخفية بسبب فلتر النمط الحالي');
+        hide('PATTERN', 'مخفية بسبب فلتر النمط الحالي');
       }
-      if (input.colorId) hiddenReasons.push('مخفية بسبب فلتر اللون الحالي');
-      if (input.lotNo) hiddenReasons.push('مخفية بسبب فلتر اللوط الحالي');
+      if (input.colorId) hide('COLOR', 'مخفية بسبب فلتر اللون الحالي');
+      if (input.lotNo) hide('LOT', 'مخفية بسبب فلتر اللوط الحالي');
       if (input.scope && input.scope !== 'all' && status === 'UNAVAILABLE_BALANCE') {
-        hiddenReasons.push('غير ظاهرة في نطاق «المتاح للبيع» لأن الرصيد قيد المصنعية الخارجية أو تالف/معلّق');
+        hide('NOT_SELLABLE', 'غير ظاهرة في نطاق «المتاح للبيع» لأن الرصيد قيد المصنعية الخارجية أو تالف/معلّق');
       } else if (input.scope && input.scope !== 'all' && !hiddenReasons.length) {
-        hiddenReasons.push('مخفية بسبب نطاق العرض الحالي (غيّر النطاق إلى «الكل» أو الفلاتر لعرضها)');
+        hide('SCOPE', 'مخفية بسبب نطاق العرض الحالي (غيّر النطاق إلى «الكل» أو الفلاتر لعرضها)');
       }
     } else if (input.stage && it.fabric_stage && input.stage !== it.fabric_stage) {
-      hiddenReasons.push(`تنبيه: فلتر المرحلة الحالي هو «${stageAr(input.stage)}» بينما مرحلة الخامة «${stageAr(it.fabric_stage)}»`);
+      hide('STAGE_NOTE', `تنبيه: فلتر المرحلة الحالي هو «${stageAr(input.stage)}» بينما مرحلة الخامة «${stageAr(it.fabric_stage)}»`);
     }
 
     const catNodeId = itemCategoryMap.get(it.id) ?? null;
@@ -668,6 +674,7 @@ export async function searchRollsTaxonomyStatus(
         reservedRolls: st.vis_res_r,
       },
       hiddenReasons,
+      hiddenReasonCodes,
       otherAuthorizedWarehouses: otherWh,
       history: {
         hasHistory,
@@ -687,8 +694,10 @@ export async function searchRollsTaxonomyStatus(
     const itemName = isL2 ? String(node.parent_name ?? node.name) : node.name;
     const itemCode = isL2 ? String(node.code ?? node.name ?? '') : String(node.code ?? '');
     const hiddenReasons: string[] = [];
+    const hiddenReasonCodes: HiddenReasonCode[] = [];
+    const hide = (code: HiddenReasonCode, text: string) => { hiddenReasonCodes.push(code); hiddenReasons.push(text); };
     if (input.stage && node.fabric_stage && input.stage !== node.fabric_stage) {
-      hiddenReasons.push(`تنبيه: فلتر المرحلة الحالي هو «${stageAr(input.stage)}» بينما مرحلة الخامة «${stageAr(node.fabric_stage)}»`);
+      hide('STAGE_NOTE', `تنبيه: فلتر المرحلة الحالي هو «${stageAr(input.stage)}» بينما مرحلة الخامة «${stageAr(node.fabric_stage)}»`);
     }
     out.push({
       key: `cat:${node.id}`,
@@ -713,6 +722,7 @@ export async function searchRollsTaxonomyStatus(
       },
       visibleUnderFilters: { rolls: 0, availableRolls: 0, reservedRolls: 0 },
       hiddenReasons,
+      hiddenReasonCodes,
       otherAuthorizedWarehouses: [],
       history: { hasHistory: false, movementCount: 0, lastMovementAt: null, lastMovementType: null, lastMovementRefNo: null, lastRollActivityAt: null },
       colors: sortColors(treeColorsByL2.get(node.id) ?? []),

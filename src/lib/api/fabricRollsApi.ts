@@ -548,6 +548,8 @@ export interface RollTaxonomyStatusItem {
     reservedRolls: number;
   };
   hiddenReasons: string[];
+  /** رمز كل سبب بترتيب hiddenReasons، لترجمته. */
+  hiddenReasonCodes?: Array<'OTHER_WAREHOUSE' | 'STAGE' | 'SEASON' | 'PATTERN' | 'COLOR' | 'LOT' | 'NOT_SELLABLE' | 'SCOPE' | 'STAGE_NOTE'>;
   otherAuthorizedWarehouses: RollTaxonomyOtherWarehouse[];
   history: {
     hasHistory: boolean;

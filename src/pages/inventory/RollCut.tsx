@@ -10,6 +10,7 @@ import { entryFieldClass, entryLabelClass, EntrySection, SalesLineSheet, SalesSc
 import { DeliveryLocationField } from '../../components/parties/DeliveryLocationField';
 import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
+import { canSeePath } from '../../lib/permissionNav';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
@@ -47,7 +48,8 @@ export const RollCut: React.FC = () => {
   const nav = useNavigate();
   const scanRef = useRef<HTMLInputElement>(null);
   // التسعير صلاحية (invoices.price): من لا يملكها يحفظ القص فقط وتبقى الفاتورة معلّقة للمحاسب. الخادم يفرض ذلك أيضاً.
-  const { has } = usePermissions();
+  const { has, user } = usePermissions();
+  const canStockCut = canSeePath(user, '/inventory/stock-cut');
   const canPrice = has('invoices.price');
   const [deferPricing, setDeferPricing] = useState(false);
   const priceNow = canPrice && !deferPricing;
@@ -380,7 +382,10 @@ export const RollCut: React.FC = () => {
           <h2 className="text-xl font-bold text-[#242333] sm:text-2xl">{t('title')}</h2>
           <p className="text-sm text-[#68657A]">{t('subtitle')}</p>
         </div>
-        <Link to="/inventory/cut-dispatches" className={`${SECONDARY} shrink-0`}><FileText className="h-4 w-4" /> {t('dispatches')}</Link>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          {canStockCut && <Link to="/inventory/stock-cut" data-testid="open-stock-cut" className={SECONDARY}><Scissors className="h-4 w-4" /> {t('stockCut')}</Link>}
+          <Link to="/inventory/cut-dispatches" className={SECONDARY}><FileText className="h-4 w-4" /> {t('dispatches')}</Link>
+        </div>
       </div>
 
       <SalesScanBox inputRef={scanRef} onScan={scan.enqueue} pending={scan.pending} stockLoading={false} disabled={saving || batchSaving} />

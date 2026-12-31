@@ -30,7 +30,7 @@ export const RollSearchField = ({ inputRef, value, options, open, onOpenChange, 
 
   return (
     <div className="relative min-w-[220px] flex-1">
-      <Search className="pointer-events-none absolute right-2.5 top-2 h-3.5 w-3.5 text-[#7A768F]" />
+      <Search className="pointer-events-none absolute start-2.5 top-2 h-3.5 w-3.5 text-[#7A768F]" />
       <input
         ref={inputRef}
         type="text"
@@ -62,15 +62,15 @@ export const RollSearchField = ({ inputRef, value, options, open, onOpenChange, 
             onOpenChange(false);
           }
         }}
-        placeholder="بحث شامل بالباركود، الخامة، الكود، اللون، اللوط..."
+        placeholder={t('rolls.searchHint')}
         className="h-8 w-full rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] pl-8 pr-8 text-xs text-[#242333] placeholder:text-[#8E8AA3] focus:border-[#54349A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#54349A]/10"
       />
       {value && (
         <button
           type="button"
-          aria-label="مسح البحث"
+          aria-label={t('rolls.clearSearch')}
           onClick={onClear}
-          className="absolute left-2 top-1.5 rounded p-0.5 text-[#7A768F] hover:bg-slate-200/60 hover:text-[#242333]"
+          className="absolute end-2 top-1.5 rounded p-0.5 text-[#7A768F] hover:bg-slate-200/60 hover:text-[#242333]"
         >
           <X className="h-3.5 w-3.5" />
         </button>
