@@ -20,6 +20,7 @@ import { ExternalOrderLinePicker } from '../../components/purchases/ExternalOrde
 import { ExternalReworkPanel } from '../../components/purchases/ExternalReworkPanel';
 import { PreparationTypesModal } from '../../components/purchases/PreparationTypesModal';
 import { SupplierServicesPicker, pickerValid, servicesPayload, type PickerValue } from '../../components/purchases/SupplierServicesPicker';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import { ApiRequestError } from '../../lib/api/client';
 import { createProcessingExternalJob, listPreparationTypes, type ExternalLineReference, type PreparationType } from '../../lib/api/externalJobsApi';
 import type { JobMeta, ReworkKind } from '../../lib/api/externalMfgApi';
@@ -96,6 +97,11 @@ export const ExternalJobProcessingNew = () => {
     void listSuppliers({ status: 'active', pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
     void listWarehouses({ status: 'active' }).then(setWarehouses).catch(() => undefined);
   }, [loadPrepTypes]);
+  // مستودع صُنّف أو مورد أُضيف من تبويب أو جهاز آخر: يُقبل فوراً والأتواب المدخلة كما هي
+  useFreshPickLists(['inventory', 'suppliers'], [
+    pickList({ rows: warehouses, load: () => listWarehouses({ status: 'active' }), apply: setWarehouses, selected: [chosenWarehouseId, rolls[0]?.warehouseId] }),
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ status: 'active', pageSize: 500 })).data, apply: setSuppliers, selected: [supplierId] }),
+  ]);
   useEffect(() => {
     setServices(NO_SERVICES);
     setSupplierServicesCount(0);
@@ -402,10 +408,11 @@ export const ExternalJobProcessingNew = () => {
               <label className="block"><span className={entryLabelClass}>{t('send.fromWarehouse')}</span>
                 <select data-testid="send-warehouse" className={entryFieldClass()} value={chosenWarehouseId} onChange={(e) => setChosenWarehouseId(e.target.value)}>
                   <option value="">{warehouse ? t('send.warehouseAuto', { name: warehouse.name }) : t('send.warehouseFromRolls')}</option>
-                  {warehouses.map((w) => <option key={w.id} value={w.id}>{[w.name, stageName(w.fabric_stage)].filter(Boolean).join(' · ')}</option>)}
+                  {warehouses.map((w) => <option key={w.id} value={w.id}>{[w.name, stageName(w.fabric_stage) || t('send.stageUnclassified')].join(' · ')}</option>)}
                 </select>
               </label>
               {warehouse?.fabric_stage && <p data-testid="send-stage" className="mt-1.5 text-sm font-bold text-[#68657A]">{t('processingNew.stageStepTitle')}: <span className="text-[#242333]">{stageName(warehouse.fabric_stage)}</span></p>}
+              {warehouse && !warehouse.fabric_stage && <p role="alert" data-testid="send-stage-missing" className="mt-1.5 text-sm font-bold text-[#B42318]">{t('send.warehouseUnclassified', { name: warehouse.name })}</p>}
             </section>
           </div>
         </div>

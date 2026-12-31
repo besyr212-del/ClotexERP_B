@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { EntryTotals } from '../../components/inventory/EntryTotals';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, Loader2, Plus, Printer, Trash2, Wand2, X } from 'lucide-react';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import * as api from '../../lib/api/purchaseReceivingApi';
 import type { ReceivingInvoice, ReceivingLine } from '../../lib/api/purchaseReceivingApi';
 import { createCategory, getCategoryTree, type ApiCategory } from '../../lib/api/fabricCategoriesApi';
@@ -69,6 +70,9 @@ export function PurchaseReceiveLine() {
     void listWarehouses({}).then(setWarehouses).catch(() => undefined);
     void getNextRollBarcode().then(setBarcode).catch(() => undefined);
   }, [invoiceId, loadTree]);
+  useFreshPickLists(['inventory'], [
+    pickList({ rows: warehouses, load: () => listWarehouses({}), apply: setWarehouses, selected: [warehouseId] }),
+  ]);
 
   const find = (nodes: ApiCategory[], id: string): ApiCategory | null => { for (const n of nodes) { if (n.id === id) return n; const c = n.children ? find(n.children, id) : null; if (c) return c; } return null; };
   const kids = (parent: string | null): ApiCategory[] => (parent === null ? tree : find(tree, parent)?.children ?? []).filter((c) => c.is_active !== false);

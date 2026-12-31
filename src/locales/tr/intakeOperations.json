@@ -185,6 +185,7 @@
   "slips.editPosted": "Kayıt sonrası düzenle",
   "slips.editSaved": "Değişiklik kaydedildi",
   "slipPricing.intro": "Her kumaş için tek fiyat: hazırlık veya fason ücretidir, kumaş bedeli değildir.",
+  "slipPricing.introPurchase": "Her kumaşın alış fiyatı. Alış faturası buna göre hesaplanır.",
   "slipPricing.suggestedItem": "Kumaşa özel fiyat",
   "slipPricing.suggestedGeneral": "Genel hizmet fiyatı",
   "slipPricing.apply": "Uygula",

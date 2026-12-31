@@ -185,6 +185,7 @@
   "slips.editPosted": "تعديل بعد الترحيل",
   "slips.editSaved": "تم حفظ التعديل",
   "slipPricing.intro": "سعر واحد لكل خامة، وهو أجرة التحضير أو المصنعية وليس قيمة القماش.",
+  "slipPricing.introPurchase": "سعر شراء القماش لكل خامة، ومنه تُحسب فاتورة الشراء.",
   "slipPricing.suggestedItem": "سعر خاص بالخامة",
   "slipPricing.suggestedGeneral": "سعر الخدمة العام",
   "slipPricing.apply": "تطبيق",

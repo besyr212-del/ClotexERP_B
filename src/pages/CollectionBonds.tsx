@@ -1,3 +1,4 @@
+import { pickList, useFreshPickLists } from '../lib/pickLists';
 import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
 import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
@@ -168,6 +169,12 @@ export const CollectionBonds = () => {
       }
     })();
   }, []);
+  // صندوق أو طرف أُضيف من تبويب أو جهاز آخر: تتجدد القوائم وحدها، وأسعار الصرف تبقى كما فُتح بها السند
+  useFreshPickLists(['treasury', 'customers', 'suppliers'], [
+    pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data, apply: setCashboxes, selected: [cashboxId, ...splitLines.map((l) => l.cashboxId)] }),
+    pickList({ rows: customers, load: async () => (await listCustomers({ pageSize: 500 })).data, apply: setCustomers, selected: [partyId] }),
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSuppliers, selected: [partyId] }),
+  ]);
 
   useEffect(() => {
     if (partyKindRef.current === partyKind) return;
@@ -177,17 +184,18 @@ export const CollectionBonds = () => {
     setGlName(''); setGlType(''); setGlOp(''); setGlWho('');
   }, [partyKind]);
 
+  // عملة الصندوق لا القائمة نفسها: تجديد القائمة لا يعيد كتابة سعر صرف أدخله الموظف
+  const cashboxCurrency = selectedCashbox ? selectedCashbox.currency_code || 'USD' : null;
   useEffect(() => {
     if (singleMethod === 'CHECK') return;
-    const box = cashboxes.find((c) => c.id === cashboxId);
-    if (!box) return;
-    const code = String(box.currency_code || 'USD').trim().toUpperCase() as any;
+    if (!cashboxCurrency) return;
+    const code = String(cashboxCurrency).trim().toUpperCase() as any;
     if (code === 'USD' || code === 'SYP' || code === 'TRY' || code === 'EGP') {
       setCurrencyCode(code);
       const rateRow = exchangeRates.find((r) => r.currency_code === code);
       setExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? '1'));
     }
-  }, [cashboxId, cashboxes, exchangeRates, singleMethod]);
+  }, [cashboxId, cashboxCurrency, exchangeRates, singleMethod]);
 
   useEffect(() => {
     if (currencyCode === 'USD') {

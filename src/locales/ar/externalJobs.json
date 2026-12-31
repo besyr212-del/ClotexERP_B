@@ -506,6 +506,7 @@
   "send.titleResend": "إعادة إرسال إلى المصنعية",
   "send.back": "رجوع",
   "send.save": "حفظ وإرسال",
+  "send.stageUnclassified": "غير مصنّف",
   "send.bulkTitle": "إدخال باركودات بالجملة — إرسال للمصنعية",
   "send.needSupplier": "اختر جهة المصنعية",
   "send.needRolls": "أضف توباً واحداً على الأقل",

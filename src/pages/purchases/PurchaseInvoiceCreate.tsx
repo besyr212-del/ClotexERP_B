@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, Plus, Trash2 } from 'lucide-react';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
@@ -80,6 +81,11 @@ export function PurchaseInvoiceCreate() {
     void listCashboxes({ active: true }).then((r) => setCashboxes(r.data.filter((c) => c.account_kind !== 'CHECKS'))).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useFreshPickLists(['treasury', 'inventory', 'suppliers'], [
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSuppliers, selected: [supplierId] }),
+    pickList({ rows: warehouses, load: () => listWarehouses({}), apply: setWarehouses, selected: [warehouseId] }),
+    pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data.filter((c) => c.account_kind !== 'CHECKS'), apply: setCashboxes, selected: [cashboxId] }),
+  ]);
 
   const lineTotal = (l: Line) => r2((Number(l.qty) || 0) * (Number(l.price) || 0));
   const subtotal = useMemo(() => r2(lines.reduce((a, l) => a + lineTotal(l), 0)), [lines]);

@@ -15,6 +15,7 @@ import {
   Settings,
   ShoppingBag,
 } from 'lucide-react';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
@@ -155,6 +156,11 @@ export const IntakeOperationNew: React.FC = () => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useFreshPickLists(['inventory', 'customers', 'suppliers'], [
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ status: 'active', pageSize: 500 })).data, apply: setSuppliers, selected: [supplierId] }),
+    pickList({ rows: warehouses, load: () => listWarehouses({ status: 'active' }), apply: setWarehouses, selected: [warehouseId] }),
+    pickList({ rows: customers, load: async () => (await listCustomers({ status: 'active', pageSize: 500 })).data, apply: setCustomers, selected: [customerId] }),
+  ]);
 
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLocaleLowerCase();

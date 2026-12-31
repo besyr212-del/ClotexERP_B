@@ -45,13 +45,15 @@ const BURST_CHAR_GAP_MS = 45;
 const BURST_SETTLE_MS = 150;
 const BURST_MIN_LENGTH = 4;
 
-export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk }: {
+export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled, onBulk, clearRefusalsOnSuccess }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
   onScan: (raw: string) => Promise<ScanOutcome>;
   pending: number;
   stockLoading: boolean;
   disabled: boolean;
   onBulk?: () => void;
+  /** أول مسح ناجح يُزيل رسائل الرفض السابقة. اللصق الجماعي يُبقي ما رُفض منه. */
+  clearRefusalsOnSuccess?: boolean;
 }) => {
   const { t } = useTranslation('invoices');
   const id = useId();
@@ -67,10 +69,11 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
 
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
 
-  const scan = async (raw: string): Promise<ScanOutcome> => {
+  const scan = async (raw: string, batch = false): Promise<ScanOutcome> => {
     const outcome = await onScan(raw);
     if (!outcome.message) return outcome;
     setLast(outcome);
+    if (outcome.ok && clearRefusalsOnSuccess && !batch) setRefusals([]);
     if (!outcome.ok) {
       refusalSeq.current += 1;
       setRefusals((prev) => [{ key: refusalSeq.current, message: outcome.message }, ...prev]);
@@ -78,7 +81,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     return outcome;
   };
 
-  usePickedRolls(scan, !disabled);
+  usePickedRolls((raw) => scan(raw, true), !disabled);
 
   const submit = (raw: string) => {
     window.clearTimeout(settleTimer.current);
@@ -124,7 +127,7 @@ export const SalesScanBox = ({ inputRef, onScan, pending, stockLoading, disabled
     // قراءة QR التوب نص واحد متعدد الأجزاء، فلا تُقسَّم
     if (unique.length < 2 || /[|{]/.test(text)) return;
     e.preventDefault();
-    unique.forEach((code) => void scan(code));
+    unique.forEach((code) => void scan(code, true));
   };
 
   const idle = pending === 0 && !last?.ok;
@@ -243,7 +246,8 @@ export interface SalesRollRow {
   colorCode: string;
   unit: 'meter' | 'yard' | 'kg';
   quantity: number;
-  weightKg: number;
+  /** null = غير معروف. */
+  weightKg: number | null;
   total: number;
   error: string;
   /** بند مستورد من طلبية ولم يُربط بتوب بعد. */
@@ -327,7 +331,8 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                   </span>
                   <span className="min-w-0 break-words text-sm text-[#68657A]">{colorOf(row)}</span>
                   <span className="text-end text-sm text-[#68657A]">
-                    {row.unit !== 'kg' && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
+                    {row.unit !== 'kg' && row.weightKg == null && t('entry.weightUnknown')}
+                    {row.unit !== 'kg' && row.weightKg != null && row.weightKg > 0 && <><Num>{fmt(row.weightKg)}</Num> {t('entry.unitKgShort')}</>}
                   </span>
                   <span className="text-sm text-[#68657A]">
                     <Num>{row.position}</Num> · <Num>{row.barcode || '—'}</Num>
@@ -379,7 +384,7 @@ export const SalesRollList = ({ rows, latestId, showPrices, onEdit, onRemove, ac
                     <td className="whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5 text-xl font-extrabold"><Num>{fmt(row.quantity)}</Num><UnitBadge unit={row.unit} /></span>
                     </td>
-                    <td className="whitespace-nowrap">{row.unit === 'kg' ? '—' : <Num>{fmt(row.weightKg)}</Num>}</td>
+                    <td className="whitespace-nowrap">{row.unit === 'kg' ? '—' : row.weightKg == null ? <span className="text-[#68657A]">{t('entry.weightUnknown')}</span> : <Num>{fmt(row.weightKg)}</Num>}</td>
                     {showPrices && <td className="whitespace-nowrap font-bold text-[#54349A]"><Num>{fmt(row.total)}</Num></td>}
                     <td className="whitespace-nowrap text-end">
                       {onEdit && (

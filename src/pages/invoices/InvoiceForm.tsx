@@ -3,6 +3,7 @@ import { DateInput } from '../../components/common/DateInput';
 import { DecimalDraftInput } from '../../components/common/DecimalDraftInput';
 import { useServerDraft, DraftSyncUI, DraftOffersMenuButton } from '../../lib/useServerDraft';
 import { BarcodeScanButton } from '../../components/common/BarcodeScanner';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { getDraftPayment, setDraftPayment } from '../../lib/draftPayment';
 import { setLauncherDock } from '../../lib/launcherDock';
@@ -917,6 +918,13 @@ export const InvoiceForm = () => {
       cancelled = true;
     };
   }, []);
+  // الأتواب لا تُعاد هنا: المسح والبحث يسألان الخادم عن التوب مباشرة
+  useFreshPickLists(['treasury', 'inventory', 'customers', 'suppliers'], [
+    pickList({ rows: apiCustomers, load: async () => (await listCustomers({ status: 'active', pageSize: 1000 })).data, apply: setApiCustomers, selected: [partyId] }),
+    pickList({ rows: apiSuppliers, load: async () => (await listSuppliers({ status: 'active', pageSize: 1000 })).data, apply: setApiSuppliers, selected: [partyId] }),
+    pickList({ rows: apiWarehouses, load: () => listWarehouses({ status: 'active' }), apply: setApiWarehouses, selected: [warehouse] }),
+    pickList({ rows: cashboxOptions, load: async () => (await listCashboxes({ active: true })).data.map((b) => ({ id: b.id, name: b.name, code: b.code })), apply: setCashboxOptions, selected: [cashboxId] }),
+  ]);
 
   useEffect(() => {
     if (!isSales || !partyId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(partyId)) {

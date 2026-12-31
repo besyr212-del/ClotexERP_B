@@ -1,5 +1,6 @@
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { useCallback, useEffect, useState } from 'react';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import {
   createYarnJobApi, getYarnJobApi, listSupplierServicesApi, listYarnJobsApi, PROCESS_LABEL, receiveYarnJobApi,
   type SupplierServiceLink, type YarnJobDetail, type YarnJobRow, type YarnProcessKind, type YarnReceiveLine,
@@ -54,6 +55,10 @@ export const ExternalYarnJobs = () => {
 
   const loadJobs = useCallback(async () => { try { setJobs(await listYarnJobsApi()); } catch (e) { setErr(e instanceof Error ? e.message : 'تعذّر التحميل'); } }, []);
   useEffect(() => { void loadJobs(); void listSuppliers({ status: 'active', isProcessingParty: true }).then((r) => setSuppliers(r.data)).catch(() => undefined); void listWarehouses({ status: 'active' }).then(setWhs).catch(() => undefined); }, [loadJobs]);
+  useFreshPickLists(['inventory', 'suppliers'], [
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ status: 'active', isProcessingParty: true })).data, apply: setSuppliers, selected: [supplierId] }),
+    pickList({ rows: whs, load: () => listWarehouses({ status: 'active' }), apply: setWhs, selected: [wh] }),
+  ]);
   useEffect(() => { if (!supplierId) { setSvcs([]); return; } void listSupplierServicesApi(supplierId, true).then((r) => setSvcs(r.filter((s) => s.domain !== 'YARN'))).catch(() => setSvcs([])); setSvcSel(new Set()); }, [supplierId]);
   useEffect(() => {
     if (lotQ.trim().length < 1) { setLotHits([]); return; }

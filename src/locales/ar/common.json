@@ -2,6 +2,7 @@
   "language": "اللغة",
   "language.ar": "العربية",
   "language.tr": "Türkçe",
+  "pickList.gone": "«{{name}}» لم يعد متاحاً. أبقينا اختيارك كما هو، فراجعه قبل الحفظ.",
   "notifications.title": "تنبيهات استلام طلبيات العملاء",
   "notifications.pickupTitle": "قرب استلام طلبيات العملاء",
   "notifications.pickupSubtitle": "جاهزة للتسليم أو موعد توريد خلال 7 أيام",

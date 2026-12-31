@@ -38,12 +38,12 @@ export const metersOf = (item: Pick<ReturnItem, 'quantity' | 'unit'>) =>
 export const availableOf = (line: SourceInvoiceLineForReturn) =>
   round3(line.unit === 'yard' ? line.available_meters / YARD : line.available_meters);
 
-/** وزن المرتجَع: السطر بالكيلو كميته وزنه، وسطر المتر حصته من وزن التوب المباع. */
-export const weightOf = (item: ReturnItem) => {
+/** وزن المرتجَع: السطر بالكيلو كميته وزنه، وسطر المتر حصته من الوزن المباع. null = غير معروف، ولا يُعرض صفراً. */
+export const weightOf = (item: ReturnItem): number | null => {
   if (item.unit === 'kg') return quantityOf(item);
   const sold = Number(item.source?.quantity);
   const weight = Number(item.source?.roll_weight_kg);
-  return weight > 0 && sold > 0 ? weight * Math.min(1, quantityOf(item) / sold) : 0;
+  return weight > 0 && sold > 0 ? weight * Math.min(1, quantityOf(item) / sold) : null;
 };
 
 /** سبب يمنع حفظ السطر، أو null. عدة أسطر قد تخص سطر الفاتورة نفسه، فيُفحص مجموعها. */

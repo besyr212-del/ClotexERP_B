@@ -5,6 +5,7 @@ import { Plus, Search, Loader2, CreditCard, Ban } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar, tr } from 'date-fns/locale';
 import { useTranslation } from 'react-i18next';
+import { pickList, useFreshPickLists } from '../lib/pickLists';
 import {
   cancelOperatingExpense,
   createOperatingExpense,
@@ -89,17 +90,23 @@ export const Expenses = () => {
       }
     })();
   }, [loadExpenses, showToast]);
+  useFreshPickLists(['treasury'], [
+    pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data, apply: setCashboxes, selected: [cashboxId] }),
+    pickList({ rows: categories, load: async () => (await listExpenseCategories()).data, apply: setCategories, selected: [categoryId] }),
+  ]);
 
+  // عملة الصندوق لا القائمة نفسها: تجديد القائمة لا يعيد كتابة سعر صرف أدخله الموظف
+  const selectedBox = cashboxes.find((c) => c.id === cashboxId);
+  const cashboxCurrency = selectedBox ? selectedBox.currency_code || 'USD' : null;
   useEffect(() => {
-    const box = cashboxes.find((c) => c.id === cashboxId);
-    if (!box) return;
-    const code = String(box.currency_code || 'USD').trim().toUpperCase() as typeof currencyCode;
+    if (!cashboxCurrency) return;
+    const code = String(cashboxCurrency).trim().toUpperCase() as typeof currencyCode;
     if (code === 'USD' || code === 'SYP' || code === 'TRY' || code === 'EGP') {
       setCurrencyCode(code);
       const rateRow = exchangeRates.find((r) => r.currency_code === code);
       setExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? '1'));
     }
-  }, [cashboxId, cashboxes, exchangeRates]);
+  }, [cashboxId, cashboxCurrency, exchangeRates]);
 
   const handleSearch = () => {
     void loadExpenses(searchTerm, filterFrom, filterTo).catch(() => {

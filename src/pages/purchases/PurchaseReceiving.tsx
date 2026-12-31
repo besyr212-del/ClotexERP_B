@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fmtDate, fmtDateTime } from '../../lib/dateFormat';
 import { FilePlus2, Link2, Loader2, PackagePlus, RefreshCw, X } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import * as api from '../../lib/api/purchaseReceivingApi';
 import type { LotInput, ReceiptLineInput, ReceiptView, ReceivingInvoice, ReceivingLine, RollInput } from '../../lib/api/purchaseReceivingApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
@@ -44,6 +45,10 @@ export function PurchaseReceiving() {
   useLiveRefresh(['purchases', 'inventory'], () => void load());
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void listWarehouses({}).then(setWh).catch(() => undefined); void listSuppliers({ pageSize: 500 }).then((r) => setSup(r.data)).catch(() => undefined); }, []);
+  useFreshPickLists(['inventory', 'suppliers'], [
+    pickList({ rows: wh, load: () => listWarehouses({}), apply: setWh }),
+    pickList({ rows: sup, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSup }),
+  ]);
   const expand = async (id: string) => { if (open === id) { setOpen(null); return; } setOpen(id); try { setDetail((await api.getReceivingInvoice(id)).receipts); } catch { setDetail([]); } };
 
   return <div className="space-y-4" dir="rtl">

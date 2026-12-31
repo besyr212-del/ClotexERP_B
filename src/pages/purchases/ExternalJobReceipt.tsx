@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams,useSearchParams } from 'react-router-dom';
 import { ShareLocationButton } from '../../components/parties/ShareLocationButton';
 import { ArrowRight, CheckCircle2, Loader2, Lock, Pencil, Printer, XCircle } from 'lucide-react';
+import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import {
   getExternalJob, confirmExternalJob, updateExternalJobDraftRolls, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
   editProcessingExternalJob, voidProcessingExternalJob,
@@ -124,6 +125,9 @@ export const ExternalJobReceipt = () => {
   }, [wantsPricing, job?.id]);
   useEffect(() => { void fetchMe().then(setCurrentUser).catch(() => setCurrentUser(null)); }, []);
   useEffect(() => { listWarehouses({ status: 'active' }).then(setWarehouses).catch(() => {}); }, []);
+  useFreshPickLists(['inventory'], [
+    pickList({ rows: warehouses, load: () => listWarehouses({ status: 'active' }), apply: setWarehouses, selected: [destinationWarehouseId] }),
+  ]);
 
   const handleCreateReceipt = async () => {
     if (!id || !returnedLengthM.trim() || !destinationWarehouseId) return;

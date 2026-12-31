@@ -1,3 +1,4 @@
+import { pickList, useFreshPickLists } from '../lib/pickLists';
 import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
 import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
@@ -220,6 +221,16 @@ export const PaymentBonds = () => {
       }
     })();
   }, []);
+  // صندوق أو طرف أو شيك أُضيف من تبويب أو جهاز آخر: تتجدد القوائم وحدها، وأسعار الصرف تبقى كما فُتح بها السند
+  useFreshPickLists(['treasury', 'customers', 'suppliers'], [
+    pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data, apply: setCashboxes, selected: [cashboxId, ...splitLines.map((l) => l.cashboxId)] }),
+    pickList({ rows: suppliers, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSuppliers, selected: [partyId] }),
+    pickList({ rows: customers, load: async () => (await listCustomers({ pageSize: 500 })).data, apply: setCustomers, selected: [partyId] }),
+    pickList({
+      rows: availableChecks, load: async () => (await listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 })).rows, apply: setAvailableChecks,
+      selected: splitLines.map((l) => l.checkId), label: (c) => c.check_no,
+    }),
+  ]);
 
   // ───── تعديل سند مسودة: /bonds/...?edit=<id> (لا تُعدَّل السندات المعتمدة مباشرة) ─────
   const [editParams] = useSearchParams();
@@ -227,8 +238,13 @@ export const PaymentBonds = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // فتح السند مهيَّأً من شاشة أخرى (مثل سداد مستحق عهدة): ?glAccount=<id>&amount=<n>&currency=<CCY>
+  const glAppliedRef = useRef('');
   useEffect(() => {
     const gl = editParams.get('glAccount'); if (!gl || editId) return;
+    // مرة واحدة بعد وصول الصناديق: تجديد القائمة لاحقاً لا يعيد المبلغ والعملة فوق ما عدّله الموظف
+    const opened = editParams.toString();
+    if (glAppliedRef.current === opened) return;
+    if (cashboxes.length) glAppliedRef.current = opened;
     skipPartyResetRef.current = true; setPartyKind('GL_ACCOUNT'); setPartyId(gl);
     const am = Number(editParams.get('amount')); if (am > 0) setAmount(String(am));
     const qCcy = String(editParams.get('currency') || '').trim().toUpperCase();
@@ -253,16 +269,17 @@ export const PaymentBonds = () => {
     setGlName(''); setGlType(''); setGlOp(''); setGlWho('');
   }, [partyKind]);
 
+  // عملة الصندوق لا القائمة نفسها: تجديد القائمة لا يعيد كتابة سعر صرف أدخله الموظف
+  const cashboxCurrency = selectedCashbox ? selectedCashbox.currency_code || 'USD' : null;
   useEffect(() => {
-    const box = cashboxes.find((c) => c.id === cashboxId);
-    if (!box) return;
-    const code = String(box.currency_code || 'USD').trim().toUpperCase() as any;
+    if (!cashboxCurrency) return;
+    const code = String(cashboxCurrency).trim().toUpperCase() as any;
     if (code === 'USD' || code === 'SYP' || code === 'TRY' || code === 'EGP') {
       setCurrencyCode(code);
       const rateRow = exchangeRates.find((r) => r.currency_code === code);
       setExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? '1'));
     }
-  }, [cashboxId, cashboxes, exchangeRates]);
+  }, [cashboxId, cashboxCurrency, exchangeRates]);
 
   useEffect(() => {
     if (currencyCode === 'USD') {

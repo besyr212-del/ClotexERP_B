@@ -331,6 +331,27 @@ export async function listEligiblePurchaseInvoices(
   return { rows: rows.rows, total };
 }
 
+/**
+ * الوزن المباع في السطر كما حُفظ عند تأكيد البيع، أو محسوباً من وزن التوب وطوله قبله. وزن التوب الآن لا يصلح: بعد البيع هو
+ * الباقي، أو صفر. null = غير معروف. للعرض فقط: ما يعود للمخزون يحسبه تأكيد المرتجع.
+ */
+function soldWeightKg(metadata: unknown): string | null {
+  const meta = (typeof metadata === 'string' ? JSON.parse(metadata || '{}') : metadata ?? {}) as Record<string, unknown>;
+  const inv = (meta.inventory ?? {}) as Record<string, unknown>;
+  const saved = [inv.sold_weight_kg, meta.weight_kg, meta.weight].map(Number).find((n) => n > 0);
+  if (saved) return String(saved);
+  const before = [inv.prev_actual_weight_kg, inv.prev_calculated_weight_kg].map(Number).find((n) => n > 0);
+  return fullWeight(before, inv.prev_length_m, inv.qty_sold_m);
+}
+
+/** وزن كمية كاملة من وزن طول معروف. طول صفر = الوزن محفوظ للكمية كلها (قطعة مقصوصة مباعة). */
+function fullWeight(weight: unknown, length: unknown, wanted: unknown): string | null {
+  const w = Number(weight), len = Number(length), want = Number(wanted);
+  if (!(w > 0)) return null;
+  if (!(len > 0)) return Number.isFinite(len) && len === 0 && length != null ? String(w) : null;
+  return want > 0 ? String(Math.round((w / len) * want * 1000) / 1000) : null;
+}
+
 export async function getSourceSalesInvoiceForReturn(
   client: PoolClient,
   companyId: string,
@@ -363,7 +384,6 @@ export async function getSourceSalesInvoiceForReturn(
     fabric_item_id: string | null;
     metadata: unknown;
     barcode: string | null;
-    roll_weight_kg: string | null;
     roll_warehouse_id: string | null;
     item_name: string | null;
     internal_code: string | null;
@@ -372,14 +392,14 @@ export async function getSourceSalesInvoiceForReturn(
   }>(
     `SELECT sil.id, sil.line_no, sil.description, sil.quantity::text, sil.unit,
             sil.unit_price::text, sil.line_total::text,
-            sil.fabric_roll_id, sil.fabric_item_id, sil.metadata,
-            fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
+            sil.fabric_roll_id, COALESCE(sil.fabric_item_id, fr.item_id) AS fabric_item_id, sil.metadata,
+            fr.barcode,
             COALESCE(sil.warehouse_id, fr.warehouse_id)::text AS roll_warehouse_id,
             COALESCE(NULLIF(btrim(sil.metadata->>'materialName'), ''), fi.name) AS item_name, fi.internal_code, fi.supplier_code,
             COALESCE(NULLIF(btrim(sil.metadata->>'colorName'), ''), fc.name_ar) AS color_name_ar
      FROM sales_invoice_lines sil
      LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
-     LEFT JOIN fabric_items fi ON fi.id = sil.fabric_item_id AND fi.company_id = sil.company_id
+     LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
      WHERE sil.company_id=$1 AND sil.invoice_id=$2
      ORDER BY sil.line_no ASC`,
@@ -400,6 +420,7 @@ export async function getSourceSalesInvoiceForReturn(
       barcode: string;
       item_id: string | null;
       warehouse_id: string | null;
+      length_m: string | null;
       roll_weight_kg: string | null;
       item_name: string | null;
       internal_code: string | null;
@@ -413,13 +434,14 @@ export async function getSourceSalesInvoiceForReturn(
       barcode: string;
       item_id: string | null;
       warehouse_id: string | null;
+      length_m: string | null;
       roll_weight_kg: string | null;
       item_name: string | null;
       internal_code: string | null;
       supplier_code: string | null;
       color_name_ar: string | null;
     }>(
-      `SELECT fr.id, fr.barcode, fr.item_id, fr.warehouse_id::text AS warehouse_id,
+      `SELECT fr.id, fr.barcode, fr.item_id, fr.warehouse_id::text AS warehouse_id, fr.length_m::text AS length_m,
               COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
               fi.name AS item_name, fi.internal_code, fi.supplier_code, fc.name_ar AS color_name_ar
          FROM fabric_rolls fr
@@ -477,7 +499,7 @@ export async function getSourceSalesInvoiceForReturn(
       fabric_roll_id: cut ? cut.cutPieceRollId : ln.fabric_roll_id,
       fabric_item_id: ln.fabric_item_id ?? cp?.item_id ?? null,
       barcode: cut ? (cp?.barcode || cut.cutBarcode) : ln.barcode,
-      roll_weight_kg: cut ? (cp?.roll_weight_kg ?? ln.roll_weight_kg ?? null) : (ln.roll_weight_kg ?? null),
+      roll_weight_kg: soldWeightKg(ln.metadata) ?? (cut ? fullWeight(cp?.roll_weight_kg, cp?.length_m, cut.cutLengthM) : null),
       item_name: ln.item_name ?? cp?.item_name ?? null,
       internal_code: ln.internal_code ?? cp?.internal_code ?? null,
       supplier_code: ln.supplier_code ?? cp?.supplier_code ?? null,
@@ -537,6 +559,7 @@ export async function getSourcePurchaseInvoiceForReturn(
     barcode: string | null;
     roll_weight_kg: string | null;
     roll_status: string | null;
+    roll_length_m: string | null;
     item_name: string | null;
     internal_code: string | null;
     supplier_code: string | null;
@@ -544,13 +567,13 @@ export async function getSourcePurchaseInvoiceForReturn(
   }>(
     `SELECT pil.id, pil.line_no, pil.description, pil.quantity::text, pil.unit,
             pil.unit_cost::text AS unit_price, pil.line_total::text,
-            pil.fabric_roll_id, pil.fabric_item_id,
-            fr.barcode, fr.status AS roll_status, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
+            pil.fabric_roll_id, COALESCE(pil.fabric_item_id, fr.item_id) AS fabric_item_id,
+            fr.barcode, fr.status AS roll_status, fr.length_m::text AS roll_length_m, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS roll_weight_kg,
             fi.name AS item_name, fi.internal_code, fi.supplier_code,
             fc.name_ar AS color_name_ar
      FROM purchase_invoice_lines pil
      LEFT JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
-     LEFT JOIN fabric_items fi ON fi.id = pil.fabric_item_id AND fi.company_id = pil.company_id
+     LEFT JOIN fabric_items fi ON fi.id = COALESCE(pil.fabric_item_id, fr.item_id) AND fi.company_id = pil.company_id
      LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
      WHERE pil.company_id=$1 AND pil.invoice_id=$2
      ORDER BY pil.line_no ASC`,
@@ -586,7 +609,8 @@ export async function getSourcePurchaseInvoiceForReturn(
       fabric_roll_id: ln.fabric_roll_id,
       fabric_item_id: ln.fabric_item_id,
       barcode: ln.barcode,
-      roll_weight_kg: ln.roll_weight_kg ?? null,
+      // وزن الموجود منسوباً إلى الكمية المشتراة: قد يكون بيع من التوب جزء بعد الشراء
+      roll_weight_kg: Number(ln.roll_length_m) > 0 ? fullWeight(ln.roll_weight_kg, ln.roll_length_m, qtyM) : null,
       item_name: ln.item_name,
       internal_code: ln.internal_code,
       supplier_code: ln.supplier_code,

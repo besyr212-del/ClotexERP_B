@@ -32,6 +32,8 @@ test('المتاح والوزن بوحدة السطر', () => {
   assert.equal(availableOf(line({ unit: 'kg', available_meters: 26.4 })), 26.4);
   assert.equal(weightOf(item()), 10);
   assert.equal(weightOf(item({ unit: 'kg', quantity: '26.4' })), 26.4);
+  assert.equal(weightOf(item({ source: line({ roll_weight_kg: null }) })), null);
+  assert.equal(weightOf(item({ source: line({ roll_weight_kg: '0' }) })), null);
 });
 
 test('السطر يُرسل مربوطاً بسطر فاتورته حسب نوع المرتجع', () => {

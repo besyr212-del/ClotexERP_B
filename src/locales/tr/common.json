@@ -2,6 +2,7 @@
   "language": "Dil",
   "language.ar": "العربية",
   "language.tr": "Türkçe",
+  "pickList.gone": "“{{name}}” artık kullanılabilir değil. Seçiminiz korundu, kaydetmeden önce kontrol edin.",
   "notifications.title": "Müşteri sipariş teslim uyarıları",
   "notifications.pickupTitle": "Müşteri sipariş teslimine yakın",
   "notifications.pickupSubtitle": "Teslime hazır veya 7 gün içinde tedarik tarihi",

@@ -467,7 +467,7 @@ export const IntakeDispatchSlips: React.FC = () => {
             <div className="py-6 text-center text-[#68657A]"><Loader2 className="me-2 inline h-5 w-5 animate-spin" />{t('loading')}</div>
           ) : (
             <div className="space-y-3">
-              <p className="text-[13px] text-[#68657A]">{t('slipPricing.intro')}</p>
+              <p className="text-[13px] text-[#68657A]">{t(rows.find((r) => r.id === openSlipId)?.slip_type === 'PURCHASE' ? 'slipPricing.introPurchase' : 'slipPricing.intro')}</p>
               {suggested.length > 0 && (
                 <div className="space-y-2 rounded-xl border border-[#E5E3EB] bg-[#F1EDFA] p-3 text-[13px] text-[#242333]">
                   {suggested.map((sg) => (
