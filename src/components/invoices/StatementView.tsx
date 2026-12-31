@@ -188,6 +188,8 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
     : null);
   /** `rollNo` في سطر الفاتورة يحمل لوط التوب (نفس ما يطبعه القالب في عمود اللوط). */
   const lotOf = (line: Line) => { const no = line.rollNo || line.rollNumber; return no && no !== line.barcode ? <span className="block text-xs text-[#68657A]">{t('view.lot')} <Num>{no}</Num></span> : null; };
+  /** سطر القص: باركود القطعة المباعة هو الرئيسي، والأصل تحته. */
+  const originalOf = (line: Line) => (line.cutOriginalBarcode ? <span className="col-span-2 block text-xs font-normal text-[#68657A]" data-testid="statement-cut-original">{t('view.cutFrom')} <Num>{line.cutOriginalBarcode}</Num></span> : null);
   const noteField = (line: Line) => <LineNote line={line} value={noteOf(line)} onChange={onNote && line.lineId ? (value) => onNote(line, value) : undefined} />;
 
   return (
@@ -218,6 +220,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
                     {noteField(line)}
                     {showAmounts && <Num className="ms-auto font-bold text-[#54349A]">{formatMoney(line.total, currency)}</Num>}
                   </span>
+                  {originalOf(line)}
                   {lotOf(line)}
                 </li>
               ))}
@@ -246,7 +249,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
                 {rows.map((line) => (
                   <tr key={line.lineId ?? numbered.get(line)} data-testid="statement-row" className={`border-t border-[#E5E3EB] [&>td]:px-2 [&>td]:py-1.5 ${isLineReturned(line.returnedQuantity) ? 'bg-rose-50' : 'hover:bg-[#F8F8FA]'}`}>
                     <td className="text-[#68657A]"><Num>{numbered.get(line)}</Num></td>
-                    <td className="font-semibold"><span className="inline-flex items-center gap-0.5 whitespace-nowrap"><Num>{line.barcode || '—'}</Num><CopyBarcodeButton barcode={line.barcode ?? ''} /></span>{lotOf(line)}</td>
+                    <td className="font-semibold"><span className="inline-flex items-center gap-0.5 whitespace-nowrap"><Num>{line.barcode || '—'}</Num><CopyBarcodeButton barcode={line.barcode ?? ''} /></span>{originalOf(line)}{lotOf(line)}</td>
                     <td>{colorOf(line)}</td>
                     <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5 text-xl font-extrabold text-[#242333]"><Num>{formatNumber(soldOf(line))}</Num><UnitBadge unit={unitOf(line)} /></span>{returnedOf(line)}</td>
                     <td className="whitespace-nowrap">{unitOf(line) === 'kg' ? '—' : <Num>{formatNumber(statementQuantity(line).kg)}</Num>}</td>

@@ -30,3 +30,20 @@ test('invoice statement print: a mixed invoice keeps sold units and the price pe
   assert.match(kgOnly, /3\.00 USD \/ kg/);
   assert.doesNotMatch(kgOnly, /المباع:|0\.00 mt/);
 });
+
+test('C-013: cut line prints the sold piece barcode with the original roll under it; ordinary lines are unchanged', async () => {
+  const { mapSalesInvoiceDetailToInvoice } = await import('../invoiceDbMappers');
+  const line = (over: Record<string, unknown>) => ({ id: 'l', fabric_roll_id: 'r', unit: 'meter', quantity: 10, unit_price: 2, line_total: 20, description: 'كتان', metadata: {}, roll_barcode: '0000025', ...over });
+  const invoice = mapSalesInvoiceDetailToInvoice({
+    header: { id: 'x', invoice_no: 'FB0000008', invoice_date: '2026-12-31', currency_code: 'USD', total_amount: 40, subtotal: 40 },
+    lines: [
+      line({ id: 'a', cut_barcode: '0000031', cut_original_barcode: '0000025', metadata: { supplierBarcode: '0000025', printBarcode: '0000025' } }),
+      line({ id: 'b', roll_barcode: '0000040' }),
+    ],
+  });
+  assert.deepEqual(invoice.items!.map((i) => [i.barcode, i.printBarcode, i.cutOriginalBarcode]), [['0000031', '0000031', '0000025'], ['0000040', '', undefined]]);
+  const html = renderInvoiceStatementA4Html({ partyName: 'عميل', invoice });
+  assert.equal(html.match(/<span class="cut-original"/g)?.length, 1);
+  const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  assert.match(text, /0000031 \S+( \S+)* 0000025/, 'مسافة بين الباركودين في Excel');
+});

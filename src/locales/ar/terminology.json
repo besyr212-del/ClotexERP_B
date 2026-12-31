@@ -79,6 +79,7 @@
   "invoiceStatement.soldByUnit": "المباع: {{meters}} م + {{kg}} كغ",
   "invoiceStatement.colKg": "كغ",
   "invoiceStatement.colBarcodeNo": "رقم الباركود",
+  "invoiceStatement.cutFrom": "قُصّت من",
   "invoiceStatement.colLotNo": "رقم اللوط",
   "invoiceStatement.colColorsCount": "عدد الألوان",
   "invoiceStatement.colPricePerMeter": "السعر/م",

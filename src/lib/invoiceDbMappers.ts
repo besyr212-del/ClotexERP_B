@@ -69,8 +69,10 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
   const materialName = stringFromMeta(meta, ['materialName', 'fabricName'], description || String(l.roll_item_name ?? '').trim());
   // اللوط: من بيانات السطر إن وُجد، وإلا من التوب نفسه (يصل من الخادم كـ roll_lot_no)
   const rollNo = stringFromMeta(meta, ['rollNo', 'rollNumber']) || String(l.roll_lot_no ?? '').trim();
-  const supplierBarcode = stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
-  const printBarcode = stringFromMeta(meta, ['printBarcode']);
+  // سطر القص يعرض باركود القطعة المباعة (هو المطلوب مسحه للمرتجع)، والأصل معلومة تحته
+  const cutBarcode = String(l.cut_barcode ?? '').trim();
+  const supplierBarcode = cutBarcode || stringFromMeta(meta, ['supplierBarcode', 'barcode']) || String(l.roll_barcode ?? '').trim();
+  const printBarcode = cutBarcode || stringFromMeta(meta, ['printBarcode']);
   const rawQrPayload = stringFromMeta(meta, ['rawQrPayload']) || undefined;
   const storedDesignCode = stringFromMeta(meta, ['designCode', 'dsamNumber']);
   const supplierMaterialCode =
@@ -99,6 +101,7 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     barcode: supplierBarcode,
     supplierBarcode,
     printBarcode,
+    ...(cutBarcode ? { cutOriginalBarcode: String(l.cut_original_barcode ?? '').trim() || undefined } : {}),
     rollsCount: optionalNumFromDb(meta.rolls ?? meta.rollsCount),
     weightKg: optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg),
     weight: optionalNumFromDb(meta.weight ?? meta.weightKg ?? l.roll_weight_kg),

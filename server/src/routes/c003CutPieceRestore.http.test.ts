@@ -290,6 +290,11 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
       originalRollId: orig4, cutLengthM: 3, customerId: cust1, unitPrice: 12, currencyCode: 'USD',
     })).json().data as { invoice: { id: string; invoiceNo: string }; cutPiece: { id: string; barcode: string } };
 
+    // C-013: كشف الفاتورة يعطي باركود القطعة المباعة ومعه الأصل، ويبقى التوب المربوط بالسطر كما هو
+    const invoiceLine = async (id: string) => (await call('GET', `/api/sales-invoices/${id}`)).json().data.lines[0] as Record<string, unknown>;
+    const line4 = await invoiceLine(cut4.invoice.id);
+    assert.deepEqual([line4.cut_barcode, line4.cut_original_barcode, line4.roll_barcode, line4.fabric_roll_id], [cut4.cutPiece.barcode, orig4Barcode, orig4Barcode, orig4]);
+
     // 4a) Lookup by cut piece barcode finds cut4 invoice
     const eligCut4 = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cut4.cutPiece.barcode)}`);
     assert.equal(eligCut4.statusCode, 200, eligCut4.body);
@@ -548,6 +553,8 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     assert.equal((await getRoll(cutDef.cutPiece.id)).status, 'SOLD');
     // Re-price deferred cut, then return 5m of cut piece → restores cut piece (5m, 1kg), original stays 40m!
     const priceDef2 = (await call('POST', `/api/inventory/rolls/cut/${cutDef.cutLogId}/price`, { unitPrice: 9, currencyCode: 'USD' })).json().data as { invoice: { id: string } };
+    const lineDef = await invoiceLine(priceDef2.invoice.id);
+    assert.deepEqual([lineDef.cut_barcode, lineDef.cut_original_barcode], [cutDef.cutPiece.barcode, (await getRoll(origDef)).barcode], 'C-013: قص مؤجل');
     const eligDef = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cutDef.cutPiece.barcode)}`);
     assert.equal(eligDef.json().total, 1, 'Deferred cut piece barcode lookup must find priced invoice');
     assert.equal(eligDef.json().data[0].id, priceDef2.invoice.id);
@@ -582,6 +589,8 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     const priceDisp2 = (await call('POST', `/api/inventory/rolls/cut-dispatches/${batch.dispatch.id}/price`, {
       currencyCode: 'USD', groups: [{ itemId: itemM, colorId: null, unit: 'meter', unitPrice: 11 }],
     })).json().data as { invoice: { id: string } };
+    const lineDisp = await invoiceLine(priceDisp2.invoice.id);
+    assert.deepEqual([lineDisp.cut_barcode, lineDisp.cut_original_barcode], [dispPiece.barcode, (await getRoll(origDisp)).barcode], 'C-013: إرسالية قص');
     const eligDisp = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(dispPiece.barcode)}`);
     assert.equal(eligDisp.json().total, 1);
     const srcDisp = (await call('GET', `/api/returns/source-invoice/sales/${priceDisp2.invoice.id}`)).json().data as { lines: Array<{ id: string; fabric_roll_id: string }> };

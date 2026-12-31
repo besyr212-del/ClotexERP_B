@@ -160,6 +160,8 @@ export interface InvoiceItem {
   barcode?: string;
   supplierBarcode?: string;
   printBarcode?: string;
+  /** سطر قص: باركود التوب الأصلي الذي قُصّت منه القطعة المباعة (`barcode` هو باركود القطعة) */
+  cutOriginalBarcode?: string;
   lotNumber?: string;
   qualityGrade?: string;
   internalRollId?: string;

@@ -1019,7 +1019,15 @@ export async function getSalesInvoiceById(
      ORDER BY sil.line_no`,
     [id, companyId],
   );
-  return { header: h.rows[0] as Record<string, unknown>, lines: lines.rows as Record<string, unknown>[] };
+  // سطر القص: المباع هو القطعة لا التوب الأصلي. حقلان مستقلان، ويبقى roll_barcode للتوب المربوط بالسطر (نموذج التعديل يعتمد عليه)
+  const cuts = await loadSalesInvoiceCutsMap(db as PoolClient, companyId, id, lines.rows as Array<{ id: string; fabric_roll_id: string | null; metadata: unknown }>);
+  return {
+    header: h.rows[0] as Record<string, unknown>,
+    lines: (lines.rows as Record<string, unknown>[]).map((l) => {
+      const cut = cuts.get(String(l.id));
+      return cut ? { ...l, cut_barcode: cut.cutBarcode, cut_original_barcode: cut.originalBarcode } : l;
+    }),
+  };
 }
 
 export async function createSalesInvoice(

@@ -181,6 +181,8 @@ export function renderInvoiceStatementA4Html(opts: {
     materialName: string;
     designCode: string;
     barcode: string;
+    /** سطر قص: باركود التوب الأصلي تحت باركود القطعة المباعة. */
+    cutOriginalBarcode: string;
     lotNo: string;
     note: string;
     meters: number;
@@ -219,6 +221,7 @@ export function renderInvoiceStatementA4Html(opts: {
         '—',
       ),
       barcode: normalizeBarcodeValue(item),
+      cutOriginalBarcode: normalizeText(item.cutOriginalBarcode, ''),
       note: normalizeText((item as { note?: string }).note, ''),
       lotNo: normalizeText(item.rollNo || item.rollNumber || (item as { lotNumber?: string }).lotNumber || (item as { lotNo?: string }).lotNo, ''),
       meters,
@@ -442,7 +445,7 @@ export function renderInvoiceStatementA4Html(opts: {
           <td class="cell num">${metersCell(line.unit, line.meters)}</td>
           <td class="cell num">${formatAr(line.kg)}${line.returnedKg > 0 ? `<span class="returned-note">-${formatAr(line.returnedKg)} kg</span>` : ''}</td>
           <td class="cell text center">${rollSeq}</td>
-          <td class="cell text center mono">${escapeHtml(line.barcode || '—')}</td>
+          <td class="cell text center mono">${escapeHtml(line.barcode || '—')}${line.cutOriginalBarcode ? ` <span class="cut-original" dir="auto">${escapeHtml(t('invoiceStatement.cutFrom'))} <bdi dir="ltr">${escapeHtml(line.cutOriginalBarcode)}</bdi></span>` : ''}</td>
           <td class="cell text center">${escapeHtml(line.lotNo || '—')}</td>
           ${hasNotes ? `<td class="cell text">${escapeHtml(line.note || '')}</td>` : ''}
         </tr>`,
@@ -846,6 +849,7 @@ export function renderInvoiceStatementA4Html(opts: {
       font-weight: 900;
       color: #b42318;
     }
+    .cut-original { display: block; font-size: 0.8em; font-weight: 400; color: #475569; white-space: nowrap; }
     .returned-note {
       display: block;
       font-size: 7.5px;
