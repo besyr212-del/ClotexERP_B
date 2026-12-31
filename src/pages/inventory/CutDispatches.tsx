@@ -301,7 +301,7 @@ export const CutDispatchDetailPage = () => {
                 <p className="text-[#68657A]">{t('piece')} <bdi dir="ltr" className="font-bold text-[#54349A]">{l.cutBarcode}</bdi><span className="block">{t('originalRoll')} <bdi dir="ltr">{l.originalBarcode}</bdi></span></p>
               </div>
               <div className="shrink-0 text-end"><strong className="text-base font-extrabold text-[#242333]">{nf(l.cutLengthM)} {units[l.unit === 'kg' ? 1 : 0]}</strong><span className="block text-xs text-[#68657A]">{t('remainingLabel')} <bdi dir="ltr">{nf(l.remainingLengthM)}</bdi></span></div>
-              {unpriced && canCancelCut && <button type="button" data-testid="dispatch-cancel-cut" aria-label={`${t('cancelCut')} ${l.cutBarcode}`} title={t('cancelCut')} onClick={() => setCancelling(l)} className={`${SECONDARY} shrink-0 !px-3`}><Trash2 className="h-4 w-4" /></button>}
+              {unpriced && canCancelCut && !l.otherWarehouse && <button type="button" data-testid="dispatch-cancel-cut" aria-label={`${t('cancelCut')} ${l.cutBarcode}`} title={t('cancelCut')} onClick={() => setCancelling(l)} className={`${SECONDARY} shrink-0 !px-3`}><Trash2 className="h-4 w-4" /></button>}
             </li>
           ))}
           {(d.cancelledLines ?? []).map((l) => (

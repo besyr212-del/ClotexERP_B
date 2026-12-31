@@ -35,6 +35,8 @@ export interface RollCutLogItem {
   invoice_status?: string | null;
   original_roll_id: string;
   cut_piece_roll_id: string;
+  /** القطعة خارج مستودعات المستخدم: الخادم يرفض إلغاء قصها. */
+  other_warehouse?: boolean;
   cut_piece_status?: string | null;
   cut_piece_length_m?: string | null;
   returned_qty?: number;
@@ -85,6 +87,7 @@ export interface CutDispatchLine {
   unit?: 'kg' | 'meter';
   pricingStatus: 'PENDING' | 'PRICED' | 'CANCELLED';
   cancelReason?: string | null;
+  otherWarehouse?: boolean;
 }
 
 export interface CutDispatchDetail {

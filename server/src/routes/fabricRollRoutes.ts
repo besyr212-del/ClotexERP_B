@@ -21,7 +21,7 @@ import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, lis
 import type { FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { rolePermissionCodes } from '../services/userPermissionService.js';
-import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
+import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG, rollsOutsideScope } from '../services/warehouseAccess.js';
 import { setDocumentDeliveryLocation } from '../services/documentDeliveryLocation.js';
 import { searchRollsTaxonomyStatus } from '../services/rollSearchTaxonomyStatusService.js';
 import {
@@ -384,7 +384,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const client = await getPool().connect();
     try {
-      return reply.send({ ok: true, data: await getCutDispatch(client, companyId, id) });
+      const data = await getCutDispatch(client, companyId, id);
+      const outside = await rollsOutsideScope(client, companyId, req.user!.warehouseIds, data.lines.map((l) => l.cutPieceRollId));
+      return reply.send({ ok: true, data: { ...data, lines: data.lines.map((l) => ({ ...l, otherWarehouse: outside.has(l.cutPieceRollId) })) } });
     } catch (e: unknown) {
       const err = e as { code?: string; message?: string };
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
@@ -489,7 +491,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         search: q.search,
         limit: q.limit ? parseInt(q.limit, 10) : undefined,
       });
-      return reply.send({ ok: true, data: rows });
+      const outside = await rollsOutsideScope(client, companyId, req.user!.warehouseIds, rows.map((r) => r.cut_piece_roll_id));
+      return reply.send({ ok: true, data: rows.map((r) => ({ ...r, other_warehouse: outside.has(r.cut_piece_roll_id) })) });
     } finally {
       client.release();
     }

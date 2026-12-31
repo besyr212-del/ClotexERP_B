@@ -37,7 +37,7 @@
   "invoiceStatement.pricePerM": "سعر المتر",
   "invoiceStatement.subtotalRow": "المجموع الفرعي",
   "invoiceStatement.grandTotals": "الإجمالي العام",
-  "invoiceStatement.invoicePackingSummary": "ملخص الأشعار",
+  "invoiceStatement.invoicePackingSummary": "ملخص الخامات",
   "invoiceStatement.noInvoiceLines": "لا توجد بنود في الفاتورة",
   "invoiceStatement.preparedBy": "أعدّها",
   "invoiceStatement.deliveredBy": "سلّمها",

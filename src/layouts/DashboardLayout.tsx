@@ -1,7 +1,7 @@
 import { EntryConflictDialog } from '../components/common/EntryConflictDialog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { startLiveSync, useLiveRefresh } from '../lib/liveSync';
+import { startLiveSync, useLiveRefreshWithOwn } from '../lib/liveSync';
 import { ChatWidget } from '../components/ChatWidget';
 import { AiAssistantLauncher } from '../components/ai/AiAssistantLauncher';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -38,7 +38,7 @@ import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canAccessRoute } from '../lib/permissionNav';
 import { getCheckDueSummary, type CheckDueItem } from '../lib/api/checksApi';
 import { MixedQty } from '../components/inventory/Qty';
-import { fetchPricingQueue, isSalePricing, type PricingQueueItem } from '../lib/api/pricingQueueApi';
+import { bellPricingItems, fetchPricingQueue, isSalePricing, type PricingQueueItem } from '../lib/api/pricingQueueApi';
 import { pendingEditRequests, decideEditRequestApi, entityPath, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canApproveUser } from '../lib/priceAccess';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
@@ -220,13 +220,17 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
   useEffect(() => {
     if (!mayPrice) { setPricingQueue([]); return; }
     let active = true;
-    const load = () => fetchPricingQueue().then((r) => { if (active) setPricingQueue(r.items); }).catch(() => undefined);
+    let latest = 0; // ردّ أقدم يصل متأخراً لا يستبدل الأحدث
+    const load = () => { const turn = ++latest; return fetchPricingQueue().then((r) => { if (active && turn === latest) setPricingQueue(r.items); }).catch(() => undefined); };
     void load();
     const id = window.setInterval(load, 2 * 60 * 1000);
     window.addEventListener('clotex:pricing-queue-changed', load);
     return () => { active = false; window.clearInterval(id); window.removeEventListener('clotex:pricing-queue-changed', load); };
   }, [mayPrice, location.pathname]);
   const pricingCount = pricingQueue.length;
+  const [allPricing, setAllPricing] = useState(false);
+  useEffect(() => { if (!notifyOpen) setAllPricing(false); }, [notifyOpen]);
+  const pricingShown = allPricing ? pricingQueue : bellPricingItems(pricingQueue);
   useEffect(() => { usePricingCount.setState({ count: pricingQueue.filter(isSalePricing).length }); }, [pricingQueue]);
 
   const [reservationUnread, setReservationUnread] = useState(0);
@@ -246,7 +250,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
   }, [loadApprovals, location.pathname]);
 
   useEffect(() => { startLiveSync(); }, []);
-  useLiveRefresh(['pricing', 'sales', 'reservations', 'notifications', 'purchases'], () => {
+  useLiveRefreshWithOwn(['pricing', 'sales', 'reservations', 'notifications', 'purchases'], () => {
     window.dispatchEvent(new Event('clotex:pricing-queue-changed'));
     void listReservationNotices().then((r) => setReservationUnread(r.unread)).catch(() => undefined);
     void loadApprovals();
@@ -766,8 +770,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 <div className="border-b border-[#EFEDF4] bg-amber-50/35 px-4 py-3">
                   <p className="mb-1.5 text-xs font-bold text-amber-900">{t('shell.needsPricing')} ({pricingCount})</p>
                   <ul className="space-y-1">
-                    {pricingQueue.slice(0, 8).map((q) => (
-                      <li key={`${q.kind}:${q.id}`}>
+                    {pricingShown.map((q) => (
+                      <li key={`${q.kind}:${q.docKey ?? q.id}`}>
                         <Link
                           to={q.href ?? (q.kind === 'SALES' ? `/invoices/sales/${q.id}/edit` : q.kind === 'EXTERNAL' ? `/purchases/external-jobs/${q.id}?tab=pricing` : `/invoices/purchases/${q.id}/edit`)}
                           onClick={() => setNotifyOpen(false)}
@@ -782,6 +786,11 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                       </li>
                     ))}
                   </ul>
+                  {pricingShown.length < pricingCount && (
+                    <button type="button" data-testid="bell-pricing-all" onClick={() => setAllPricing(true)} className="mt-1 min-h-[36px] w-full rounded-[8px] text-xs font-bold text-[#54349A] hover:bg-amber-100/50">
+                      {t('shell.showAllPricing', { count: pricingCount })}
+                    </button>
+                  )}
                 </div>
               )}
 

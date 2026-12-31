@@ -55,3 +55,12 @@ export async function saveUserWarehouses(client: PoolClient, input: { companyId:
   }
   return ids;
 }
+
+/** الأتواب التي تقع خارج مستودعات المستخدم من بين المعطاة: لإخفاء إجراء سيرفضه الخادم أصلاً. */
+export async function rollsOutsideScope(db: Db, companyId: string, scope: WarehouseScope | undefined, rollIds: string[]): Promise<Set<string>> {
+  if (!scope || !rollIds.length) return new Set();
+  const r = await db.query<{ id: string }>(
+    'SELECT id FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[]) AND warehouse_id = ANY($3::uuid[])', [companyId, rollIds, scope]);
+  const inside = new Set(r.rows.map((x) => x.id));
+  return new Set(rollIds.filter((id) => !inside.has(id)));
+}

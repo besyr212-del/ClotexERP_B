@@ -113,6 +113,11 @@ test('realtime stream + server drafts', { skip: process.env.CLOTEX_MANUFACTURING
     assert.equal((await (await fetch(`${base}/api/entry-drafts`, { headers: hdr('a') })).json()).data.length, 0);
     assert.equal((await q("SELECT count(*)::int n FROM fabric_rolls WHERE company_id=$1", [co1]))[0].n, 0, 'المسودة لا تمسّ المخزون');
     assert.equal((await q("SELECT count(*)::int n FROM journal_entries WHERE company_id=$1", [co1]))[0].n, 0, 'ولا المحاسبة');
+
+    // إيقاف الخادم ونافذة ما زالت متصلة بالبث: يُغلق فوراً ولا ينتظر المتصفح
+    await open('a', 'win-A9'); await sleep(100);
+    const closed = await Promise.race([app.close().then(() => true), sleep(4000).then(() => false)]);
+    assert.equal(closed, true, 'الإيقاف لا يعلق على اتصال بث مفتوح');
   } finally {
     await app?.close().catch(() => undefined);
     setPoolOverrideForTests(null as never);

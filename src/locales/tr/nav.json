@@ -147,6 +147,7 @@
   "shell.editRequests": "Düzenleme izni talepleri",
   "shell.approve": "Onayla",
   "shell.reject": "Reddet",
+  "shell.showAllPricing": "Tümünü göster ({{count}})",
   "shell.needsPricing": "Fiyat bekleyen faturalar",
   "shell.nearPickup": "Teslimi yaklaşan siparişler",
   "shell.resetShort": "Varsayılan",

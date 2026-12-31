@@ -145,6 +145,8 @@ test('C-016: إلغاء قص قبل تسعيره يعيد القطعة ببار�
       for (const token of inside) {
         const c = await cut(await roll());
         for (const no of outside) assert.match((await cancel(c.cutLogId, 'سبب واضح', 403, no)).message, /هذا المستودع غير مخصّص/);
+        const flag = async (as: string) => (await call('GET', `/api/inventory/rolls/cut-log?search=${c.cutPiece.barcode}`, undefined, 200, as)).data[0].other_warehouse;
+        assert.deepEqual([await flag(outside[0]), await flag(token)], [true, false], 'الزر يختفي عمّن سيُرفض فقط');
         assert.equal((await row(c.cutPiece.id)).status, 'SOLD');
         const done = await cancel(c.cutLogId, 'قص بالغلط', 200, token);
         assert.deepEqual(Object.keys(done.data).sort(), ['cutId', 'dispatchCancelled', 'piece']);

@@ -37,3 +37,15 @@ export async function fetchPricingQueue(): Promise<Queue> {
 
 /** ما يظهر ضمن «مطلوب تسعيرها» في فواتير البيع: الفواتير والقص بلا سعر. */
 export const isSalePricing = (item: Pick<PricingQueueItem, 'kind'>): boolean => item.kind === 'SALES' || item.kind === 'CUT' || item.kind === 'CUT_DISPATCH';
+
+/**
+ * أول ما يعرضه الجرس من قائمة أطول: من كل نوع بالتناوب. القائمة مرتبة بالأنواع والأحدث أولاً داخل كل نوع،
+ * فأخذ أولها كما هي كان يدفن القص الجديد خلف مسودات المرتجعات.
+ */
+export function bellPricingItems<T extends Pick<PricingQueueItem, 'kind'>>(items: T[], limit = 8): T[] {
+  if (items.length <= limit) return items;
+  const rank = new Map<string, number>();
+  const turn = new Map(items.map((it) => { const n = rank.get(it.kind) ?? 0; rank.set(it.kind, n + 1); return [it, n]; }));
+  const picked = new Set([...items].sort((a, b) => turn.get(a)! - turn.get(b)!).slice(0, limit));
+  return items.filter((it) => picked.has(it));
+}

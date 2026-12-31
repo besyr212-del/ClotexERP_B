@@ -147,6 +147,7 @@
   "shell.editRequests": "طلبات إذن تعديل",
   "shell.approve": "موافقة",
   "shell.reject": "رفض",
+  "shell.showAllPricing": "عرض الكل ({{count}})",
   "shell.needsPricing": "فواتير بحاجة إلى تسعير",
   "shell.nearPickup": "طلبيات قريبة من التسليم",
   "shell.resetShort": "افتراضي",

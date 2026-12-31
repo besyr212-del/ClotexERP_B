@@ -102,10 +102,20 @@ export function startLiveSync() {
 
 /** يصل حدث العملية بعدها بلحظات؛ خلالها قد يكون المستخدم انتقل إلى تبويب آخر في النافذة نفسها. */
 const OWN_CHANGE_WINDOW_MS = 10_000;
+/** مهلة قصيرة تدمج عمليات حفظ متتالية من النافذة نفسها في جلب واحد. */
+const OWN_REFRESH_MS = 300;
 
 /** تُعيد استدعاء cb عند تغيّر أي موضوع من topics (مع حدّ أدنى بين استدعاءين كي لا تتراكم الطلبات). */
 export function useLiveRefresh(topics: string[], cb: () => void, minGapMs = 6000) {
   useLive(topics, cb, minGapMs, false);
+}
+
+/**
+ * لما هو خارج الشاشات (الجرس وعدّادات الشريط): الشاشة التي حفظت لا تحدّثه، فيصله أيضاً ما كتبته هذه النافذة نفسها،
+ * ومباشرة بعد الحفظ لا بعد مهلة التحديثات القادمة من الأجهزة الأخرى.
+ */
+export function useLiveRefreshWithOwn(topics: string[], cb: () => void, minGapMs = 6000) {
+  useLive(topics, cb, minGapMs, false, true);
 }
 
 /**
@@ -117,7 +127,7 @@ export function useLiveRefreshUnlessEditing(topics: string[], cb: () => void): (
   return useLive(topics, cb, 6000, true);
 }
 
-function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEditing: boolean): () => void {
+function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEditing: boolean, withOwn = false): () => void {
   const cbRef = useRef(cb); cbRef.current = cb;
   const key = topics.join(',');
   // تبويب عمل مخفي لا يجلب شيئاً؛ يُحدَّث مرة واحدة عند العودة إليه إن فاته تغيير
@@ -146,6 +156,11 @@ function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEd
       const { topics: got, own } = (e as CustomEvent<{ topics: string[]; own?: boolean }>).detail;
       if (!got.includes('*') && !got.some((t) => topics.includes(t))) return;
       if (!activeRef.current) { missed.current = true; return; }
+      if (own && withOwn) {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => { timer = undefined; last = Date.now(); cbRef.current(); }, OWN_REFRESH_MS);
+        return;
+      }
       // عملية من هذه النافذة: الشاشة التي نفّذتها حدّثت نفسها، إلا إذا انتقل إليها المستخدم للتو بعد الحفظ في تبويب آخر
       if (own && Date.now() - activatedAt.current > OWN_CHANGE_WINDOW_MS) { editing.current = false; return; }
       if (editing.current) return;
@@ -157,6 +172,6 @@ function useLive(topics: string[], cb: () => void, minGapMs: number, holdWhileEd
     window.addEventListener('clotex:live', h);
     return () => { window.removeEventListener('clotex:live', h); window.clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, minGapMs]);
+  }, [key, minGapMs, withOwn]);
   return useRef(() => { editing.current = true; }).current;
 }

@@ -120,8 +120,9 @@ export async function assertFreshVersion(db: Pick<PoolClient, 'query'>, table: s
 
 // ───────────────────────── تسجيل الخطاطيف والمسار ─────────────────────────
 export function registerRealtime(app: FastifyInstance) {
-  // إيقاف الخادم بسلاسة: إنهاء كل اتصالات البث (المتصفحات تعيد الاتصال تلقائياً وتجلب ما فاتها)
-  app.addHook('onClose', async () => { for (const set of clients.values()) for (const c of set) c.end(); clients.clear(); });
+  // إيقاف الخادم بسلاسة: إنهاء كل اتصالات البث (المتصفحات تعيد الاتصال تلقائياً وتجلب ما فاتها).
+  // preClose لا onClose: الثاني لا يعمل إلا بعد انتهاء كل الاتصالات، والبث لا ينتهي وحده فيعلق الإيقاف.
+  app.addHook('preClose', async () => { for (const set of clients.values()) for (const c of set) c.end(); clients.clear(); });
   // النسخة التي رآها العميل (ترويسة X-Expected-Version) تُحمَل لطبقة الخدمات عبر AsyncLocalStorage
   app.addHook('onRequest', (request, _reply, done) => {
     const t = request.method === 'GET' ? null : versionedTarget(request.url);

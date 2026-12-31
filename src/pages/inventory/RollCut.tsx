@@ -578,7 +578,7 @@ export const RollCut: React.FC = () => {
                   {item.dispatch_id && item.dispatch_no && <Link to={`/inventory/cut-dispatches/${item.dispatch_id}`} className="basis-full text-xs font-bold text-[#54349A] underline"><bdi dir="ltr">{item.dispatch_no}</bdi></Link>}
                 </span>
                 {item.pricing_status === 'PENDING' && canPrice && !item.dispatch_id && <button type="button" onClick={() => { setPricing(item); setPricingValue(''); }} className={PRIMARY}>{t('priceNow')}</button>}
-                {item.pricing_status === 'PENDING' && canCancelCut && <button type="button" data-testid="cut-log-cancel" aria-label={t('cancelCut')} title={t('cancelCut')} onClick={() => setCancelling(item)} className={`${SECONDARY} !px-3`}><Trash2 className="h-4 w-4" /></button>}
+                {item.pricing_status === 'PENDING' && canCancelCut && !item.other_warehouse && <button type="button" data-testid="cut-log-cancel" aria-label={t('cancelCut')} title={t('cancelCut')} onClick={() => setCancelling(item)} className={`${SECONDARY} !px-3`}><Trash2 className="h-4 w-4" /></button>}
                 <button type="button" aria-label={t('reprint')} title={t('reprint')} onClick={() => void reprint(item)} className={`${SECONDARY} !px-3`}><Printer className="h-4 w-4" /></button>
               </div>
             </li>
