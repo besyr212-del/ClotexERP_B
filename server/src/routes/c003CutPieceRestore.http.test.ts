@@ -294,6 +294,7 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     const invoiceLine = async (id: string) => (await call('GET', `/api/sales-invoices/${id}`)).json().data.lines[0] as Record<string, unknown>;
     const line4 = await invoiceLine(cut4.invoice.id);
     assert.deepEqual([line4.cut_barcode, line4.cut_original_barcode, line4.roll_barcode, line4.fabric_roll_id], [cut4.cutPiece.barcode, orig4Barcode, orig4Barcode, orig4]);
+    assert.equal(Number(line4.cut_weight_kg), 0.6, 'C-015: وزن القطعة (3 من 20 م بوزن 4 كغ) لا الباقي على الأصل 3.4');
 
     // 4a) Lookup by cut piece barcode finds cut4 invoice
     const eligCut4 = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cut4.cutPiece.barcode)}`);
@@ -555,6 +556,7 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     const priceDef2 = (await call('POST', `/api/inventory/rolls/cut/${cutDef.cutLogId}/price`, { unitPrice: 9, currencyCode: 'USD' })).json().data as { invoice: { id: string } };
     const lineDef = await invoiceLine(priceDef2.invoice.id);
     assert.deepEqual([lineDef.cut_barcode, lineDef.cut_original_barcode], [cutDef.cutPiece.barcode, (await getRoll(origDef)).barcode], 'C-013: قص مؤجل');
+    assert.equal(Number(lineDef.cut_weight_kg), 2, 'C-015: قص مؤجل');
     const eligDef = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(cutDef.cutPiece.barcode)}`);
     assert.equal(eligDef.json().total, 1, 'Deferred cut piece barcode lookup must find priced invoice');
     assert.equal(eligDef.json().data[0].id, priceDef2.invoice.id);
@@ -569,6 +571,7 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     assert.equal(Number((await getRoll(origDef)).length_m), 40);
     assert.equal(Number((await getRoll(cutDef.cutPiece.id)).length_m), 5);
     assert.equal(Number((await getRoll(cutDef.cutPiece.id)).actual_weight_kg), 1, 'Deferred cut return restores proportional weight 1kg');
+    assert.equal(Number((await invoiceLine(priceDef2.invoice.id)).cut_weight_kg), 2, 'C-015: مرتجع جزئي لا يغيّر الوزن المباع بالفاتورة');
     // Voiding deferred invoice with confirmed return must be rejected
     assert.equal((await call('POST', `/api/sales-invoices/${priceDef2.invoice.id}/void`, {})).statusCode, 400);
 
@@ -591,6 +594,7 @@ test('C-003: cut piece void, return, edit, label, log, report, kg, deferred, dis
     })).json().data as { invoice: { id: string } };
     const lineDisp = await invoiceLine(priceDisp2.invoice.id);
     assert.deepEqual([lineDisp.cut_barcode, lineDisp.cut_original_barcode], [dispPiece.barcode, (await getRoll(origDisp)).barcode], 'C-013: إرسالية قص');
+    assert.equal(Number(lineDisp.cut_weight_kg), 2, 'C-015: إرسالية قص');
     const eligDisp = await call('GET', `/api/returns/eligible-sales-invoices?search=${encodeURIComponent(dispPiece.barcode)}`);
     assert.equal(eligDisp.json().total, 1);
     const srcDisp = (await call('GET', `/api/returns/source-invoice/sales/${priceDisp2.invoice.id}`)).json().data as { lines: Array<{ id: string; fabric_roll_id: string }> };

@@ -335,7 +335,7 @@ export async function listEligiblePurchaseInvoices(
  * الوزن المباع في السطر كما حُفظ عند تأكيد البيع، أو محسوباً من وزن التوب وطوله قبله. وزن التوب الآن لا يصلح: بعد البيع هو
  * الباقي، أو صفر. null = غير معروف. للعرض فقط: ما يعود للمخزون يحسبه تأكيد المرتجع.
  */
-function soldWeightKg(metadata: unknown): string | null {
+export function soldWeightKg(metadata: unknown): string | null {
   const meta = (typeof metadata === 'string' ? JSON.parse(metadata || '{}') : metadata ?? {}) as Record<string, unknown>;
   const inv = (meta.inventory ?? {}) as Record<string, unknown>;
   const saved = [inv.sold_weight_kg, meta.weight_kg, meta.weight].map(Number).find((n) => n > 0);
@@ -345,7 +345,7 @@ function soldWeightKg(metadata: unknown): string | null {
 }
 
 /** وزن كمية كاملة من وزن طول معروف. طول صفر = الوزن محفوظ للكمية كلها (قطعة مقصوصة مباعة). */
-function fullWeight(weight: unknown, length: unknown, wanted: unknown): string | null {
+export function fullWeight(weight: unknown, length: unknown, wanted: unknown): string | null {
   const w = Number(weight), len = Number(length), want = Number(wanted);
   if (!(w > 0)) return null;
   if (!(len > 0)) return Number.isFinite(len) && len === 0 && length != null ? String(w) : null;

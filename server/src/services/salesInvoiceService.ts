@@ -1,6 +1,7 @@
 import { normalizeItemUnit, lineSaleUnit, draftRollSale } from '../utils/saleUnit.js';
 import { SALES_AWAITING_APPROVAL_SQL, SALES_NEEDS_PRICING_SQL, SALES_PRICING_STATE_SQL, SALES_WORKFLOW_STATE_SQL } from './pricingQueueService.js';
 import { assertFreshVersion } from './realtimeSync.js';
+import { fullWeight, soldWeightKg } from './returnInvoiceEligibilityService.js';
 import { listPendingCutPricing, type PendingCutPricing } from './cutPricingQueueService.js';
 import { lockInvoiceReservation, onSalesInvoiceConfirmedForReservation, onSalesInvoiceDraftDeletedForReservation, onSalesInvoiceVoidedForReservation } from './stockReservationInvoiceHooks.js';
 import {reserveRoll,releaseRollReservation,getRollReservation,assertReservationForInvoice,consumeRollReservation} from './rollReservationService.js';
@@ -1029,11 +1030,21 @@ export async function getSalesInvoiceById(
   );
   // سطر القص: المباع هو القطعة لا التوب الأصلي. حقلان مستقلان، ويبقى roll_barcode للتوب المربوط بالسطر (نموذج التعديل يعتمد عليه)
   const cuts = await loadSalesInvoiceCutsMap(db as PoolClient, companyId, id, lines.rows as Array<{ id: string; fabric_roll_id: string | null; metadata: unknown }>);
+  // وزن القطعة نفسها لا الباقي على الأصل؛ بنفس حساب المرتجع
+  const pieces = new Map(cuts.size === 0 ? [] : (await db.query(
+    'SELECT id, length_m, COALESCE(actual_weight_kg, calculated_weight_kg) AS weight_kg FROM fabric_rolls WHERE company_id=$1 AND id = ANY($2::uuid[])',
+    [companyId, [...cuts.values()].map((c) => c.cutPieceRollId)],
+  )).rows.map((r) => [String(r.id), r as { length_m: unknown; weight_kg: unknown }] as const));
+  const cutWeight = (l: Record<string, unknown>, cut: SalesLineCutLink) => {
+    if (l.unit === 'kg') return l.quantity;
+    const piece = pieces.get(cut.cutPieceRollId);
+    return soldWeightKg(l.metadata) ?? fullWeight(piece?.weight_kg, piece?.length_m, cut.cutLengthM);
+  };
   return {
     header: h.rows[0] as Record<string, unknown>,
     lines: (lines.rows as Record<string, unknown>[]).map((l) => {
       const cut = cuts.get(String(l.id));
-      return cut ? { ...l, cut_barcode: cut.cutBarcode, cut_original_barcode: cut.originalBarcode } : l;
+      return cut ? { ...l, cut_barcode: cut.cutBarcode, cut_original_barcode: cut.originalBarcode, cut_weight_kg: cutWeight(l, cut) } : l;
     }),
   };
 }

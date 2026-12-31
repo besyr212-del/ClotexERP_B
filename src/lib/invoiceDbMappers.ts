@@ -103,8 +103,8 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     printBarcode,
     ...(cutBarcode ? { cutOriginalBarcode: String(l.cut_original_barcode ?? '').trim() || undefined } : {}),
     rollsCount: optionalNumFromDb(meta.rolls ?? meta.rollsCount),
-    weightKg: optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg),
-    weight: optionalNumFromDb(meta.weight ?? meta.weightKg ?? l.roll_weight_kg),
+    weightKg: lineWeightKg(l, meta),
+    weight: lineWeightKg(l, meta),
     widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm),
     gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm),
     internalRollId: rollId,
@@ -116,6 +116,12 @@ function mapLineToInvoiceItem(l: Record<string, unknown>): InvoiceItem {
     statementImport: meta.statementImport === true,
     returnedQuantity: optionalNumFromDb(l.returned_quantity),
   };
+}
+
+/** وزن السطر. سطر القص: وزن القطعة المباعة، ووزن التوب المربوط به هو الباقي على الأصل فلا يُعرض. */
+function lineWeightKg(l: Record<string, unknown>, meta: Record<string, unknown>): number | undefined {
+  if (l.cut_barcode) return optionalNumFromDb(l.cut_weight_kg);
+  return optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg);
 }
 
 function normalizeDocumentStatus(value: unknown): Invoice['documentStatus'] | undefined {
@@ -189,9 +195,7 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
       widthCm: optionalNumFromDb(meta.widthCm ?? l.roll_width_cm) != null ? String(meta.widthCm ?? l.roll_width_cm) : '',
       gsm: optionalNumFromDb(meta.gsm ?? l.roll_gsm) != null ? String(meta.gsm ?? l.roll_gsm) : '',
       weight:
-        optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg) != null
-          ? String(optionalNumFromDb(meta.weightKg ?? meta.weight ?? l.roll_weight_kg))
-          : '',
+        lineWeightKg(l, meta) != null ? String(lineWeightKg(l, meta)) : '',
       price: priceNum > 0 ? String(priceNum) : '',
       note: stringFromMeta(meta, ['note']) || '',
       supplierBarcode,

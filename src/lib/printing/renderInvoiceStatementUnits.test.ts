@@ -47,3 +47,16 @@ test('C-013: cut line prints the sold piece barcode with the original roll under
   const text = html.replace(/<style[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
   assert.match(text, /0000031 \S+( \S+)* 0000025/, 'مسافة بين الباركودين في Excel');
 });
+
+test('C-015: cut line weight is the sold piece, never the weight left on the original roll', async () => {
+  const { mapSalesInvoiceDetailToInvoice, buildInvoiceFormLineDraftsFromDbLines } = await import('../invoiceDbMappers');
+  const base = { unit: 'meter', quantity: 10, unit_price: 2, line_total: 20, metadata: {}, roll_weight_kg: '7.600' };
+  const lines = [
+    { ...base, id: 'a', cut_barcode: '31', cut_weight_kg: '2.000', metadata: { weightKg: 7.6 } },
+    { ...base, id: 'b', cut_barcode: '32', cut_weight_kg: null },
+    { ...base, id: 'c' },
+  ];
+  const invoice = mapSalesInvoiceDetailToInvoice({ header: { id: 'x', invoice_no: 'F', invoice_date: '2026-12-31', currency_code: 'USD' }, lines });
+  assert.deepEqual(invoice.items!.map((i) => i.weightKg), [2, undefined, 7.6]);
+  assert.deepEqual(buildInvoiceFormLineDraftsFromDbLines(lines).map((l) => l.weight), ['2', '', '7.6']);
+});
