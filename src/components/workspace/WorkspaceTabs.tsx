@@ -98,12 +98,12 @@ export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) =>
                 data-testid="ws-tab"
                 data-tab-id={tab.id}
                 onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } }}
-                className={`flex h-[33px] shrink-0 items-center rounded-t-[9px] border border-b-0 text-[13px] ${isShown(tab) ? 'min-w-0' : 'invisible absolute start-0 top-0'} ${active ? 'border-[#D9CEF0] bg-white font-bold text-[#54349A]' : 'border-transparent font-semibold text-[#4C495E] hover:bg-white/70 hover:text-[#242333]'}`}
+                className={`flex h-[33px] shrink-0 items-center rounded-t-[9px] border border-b-0 text-[0.8125rem] ${isShown(tab) ? 'min-w-0' : 'invisible absolute start-0 top-0'} ${active ? 'border-[#D9CEF0] bg-white font-bold text-[#54349A]' : 'border-transparent font-semibold text-[#4C495E] hover:bg-white/70 hover:text-[#242333]'}`}
               >
                 <button type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={label} onClick={() => workspace.activate(tab.id)} className={`flex h-full min-w-0 items-center gap-1.5 ${home ? 'px-3' : 'ps-3 pe-1'}`}>
                   {isTabDirty(tab.id) && <DirtyDot label={t('unsaved')} />}
                   {home && <Home className="h-3.5 w-3.5 shrink-0" />}
-                  <span className="max-w-[13rem] truncate">{label}</span>
+                  <span className="max-w-[24rem] truncate">{label}</span>
                 </button>
                 {!home && (
                   <button type="button" data-testid="ws-tab-close" onClick={() => closeTab(tab.id)} aria-label={t('close', { title: label })} className="me-1.5 rounded p-1 text-[#68657A] hover:bg-[#EAE3F6] hover:text-[#54349A]"><X className="h-3.5 w-3.5" /></button>
@@ -125,7 +125,7 @@ export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) =>
                     <div key={tab.id} className="flex items-center rounded-[9px] hover:bg-[#F4F1FA]">
                       <button type="button" onClick={() => { setMoreOpen(false); workspace.activate(tab.id); }} className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-3 text-start text-sm font-semibold text-[#242333]">
                         {isTabDirty(tab.id) && <DirtyDot label={t('unsaved')} />}
-                        <span className="truncate">{tabLabel(tab)}</span>
+                        <span className="min-w-0 break-words py-1.5">{tabLabel(tab)}</span>
                       </button>
                       <button type="button" onClick={() => closeTab(tab.id)} aria-label={t('close', { title: tabLabel(tab) })} className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-[#68657A] hover:text-[#54349A]"><X className="h-4 w-4" /></button>
                     </div>
