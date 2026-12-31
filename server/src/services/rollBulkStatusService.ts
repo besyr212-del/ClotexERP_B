@@ -139,7 +139,7 @@ const FK_REASON_LABELS: Record<string, string> = {
   fabric_rolls: 'توب أصل لقطعة مقصوصة',
 };
 
-const MOVEMENT_LABELS: Record<string, string> = {
+export const MOVEMENT_LABELS: Record<string, string> = {
   SALE: 'بيع',
   RESERVE: 'حجز',
   RELEASE_RESERVATION: 'فك حجز',
@@ -159,7 +159,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
   STATUS_CHANGE: 'تغيير حالة سابق',
 };
 
-const REACTIVATE_BLOCKING_MOVEMENTS = new Set([
+export const REACTIVATE_BLOCKING_MOVEMENTS = new Set([
   'SALE',
   'CUT',
   'DAMAGE',
@@ -177,9 +177,10 @@ function fkLabel(tableName: string): string {
 }
 
 /** يمنع تعطيل توب مرتبط بأي جدول تشغيلي أو مالي بخلاف سجل الاستيراد والطباعة. */
-async function scanDynamicFkRefs(
+export async function scanDynamicFkRefs(
   db: Db,
   rollIds: string[],
+  ignoreTables: ReadonlySet<string> = new Set(),
 ): Promise<Map<string, Set<string>>> {
   const refsByRoll = new Map<string, Set<string>>();
   if (!rollIds.length) return refsByRoll;
@@ -202,7 +203,7 @@ async function scanDynamicFkRefs(
   );
 
   for (const fk of fkColsQ.rows) {
-    if (EXEMPT_FK_TABLES.has(fk.table_name)) continue;
+    if (EXEMPT_FK_TABLES.has(fk.table_name) || ignoreTables.has(fk.table_name)) continue;
     // نتحقق من صحة أسماء المعرّفات حرفياً قبل التضمين (قادمة من information_schema)
     if (!/^[a-z0-9_]+$/i.test(fk.table_schema) || !/^[a-z0-9_]+$/i.test(fk.table_name) || !/^[a-z0-9_]+$/i.test(fk.column_name)) continue;
     const hitQ = await db.query<{ roll_id: string }>(

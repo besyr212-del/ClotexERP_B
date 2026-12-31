@@ -64,10 +64,10 @@ export const Effects = ({ rows = [], note, testId }: { rows?: EffectRow[]; note?
 };
 
 /** نافذة إدخال: وسط الشاشة على الكمبيوتر، وورقة سفلية على الموبايل. تعمل فوق الدرج الجانبي. */
-export const FormDialog = ({ title, testId, onClose, onSubmit, submitLabel, submitTestId, danger, busy, disabled, secondary, error, wide, children }: {
+export const FormDialog = ({ title, testId, onClose, onSubmit, submitLabel, submitTestId, danger, busy, disabled, secondary, error, wide, cancelLabel, children }: {
   title: string; testId: string; onClose: () => void; onSubmit: () => void; submitLabel: string; submitTestId?: string;
   danger?: boolean; busy?: boolean; disabled?: boolean; secondary?: { label: string; onClick: () => void; testId?: string };
-  error?: string | null; wide?: boolean; children: React.ReactNode;
+  error?: string | null; wide?: boolean; cancelLabel?: string; children: React.ReactNode;
 }) => {
   const { t } = useTranslation('safes');
   const panel = useRef<HTMLFormElement>(null);
@@ -104,7 +104,7 @@ export const FormDialog = ({ title, testId, onClose, onSubmit, submitLabel, subm
         <div className="flex gap-2 border-t border-[#E5E3EB] px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-3">
           <button type="submit" disabled={busy || disabled} data-testid={submitTestId} className={`${danger ? BTN_DANGER : BTN_PRIMARY} min-h-[50px] flex-[2] text-base`}>{busy ? t('saving') : submitLabel}</button>
           {secondary && <button type="button" disabled={busy} data-testid={secondary.testId} onClick={secondary.onClick} className={`${BTN_PLAIN} min-h-[50px] flex-1`}>{secondary.label}</button>}
-          <button type="button" onClick={onClose} className={`${BTN_PLAIN} min-h-[50px] flex-1`}>{t('cancel')}</button>
+          <button type="button" onClick={onClose} className={`${BTN_PLAIN} min-h-[50px] flex-1`}>{cancelLabel ?? t('cancel')}</button>
         </div>
       </form>
     </div>,

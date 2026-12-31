@@ -63,6 +63,8 @@ export function rollReasonText(reason: string): string {
   if (m) return `Önceki hareketlerle çakışıyor: ${movements(m[1])}`;
   m = /^حالة التوب الحالية «(.+)» — يسمح بتعطيل الأتواب المتاحة فقط$/.exec(reason);
   if (m) return `Topun mevcut durumu «${STATUSES[m[1]] ?? m[1]}» — yalnızca müsait toplar pasife alınabilir`;
+  m = /^حالته «(.+)»$/.exec(reason);
+  if (m) return `durumu «${STATUSES[m[1]] ?? m[1]}»`;
   m = /^مرتبط بسجل نظام \((.+)\)$/.exec(reason);
   if (m) return `Sistem kaydına bağlı (${m[1]})`;
   return reason;
@@ -147,6 +149,14 @@ export const cashboxNameText = (name: string): string => (isTr() && name ? name.
 export const cashboxNoteText = (note: string): string => (isTr() && note === 'أُنشئت تلقائياً عند أول استلام شيك بسند قبض' ? 'Tahsilat makbuzuyla ilk çek alındığında otomatik oluşturuldu' : note);
 
 const ERROR_TEXTS: Record<string, string> = {
+  'سبب إلغاء الإرسالية إلزامي (3 أحرف على الأقل)': 'İrsaliye iptal nedeni zorunludur (en az 3 karakter)',
+  'سبب إلغاء الإرسالية طويل جداً': 'İrsaliye iptal nedeni çok uzun',
+  'تم ترحيل هذه الإرسالية لفاتورة شراء حقيقية — ألغِ الفاتورة من قسم المشتريات إن لزم': 'Bu irsaliye alış faturasına aktarılmış — gerekiyorsa faturayı Alışlar bölümünden iptal edin',
+  'إرسالية مصنعية: لا تُلغى من هنا؛ تُدار من مهمة المصنعية': 'Fason irsaliyesi buradan iptal edilemez; fason işinden yönetilir',
+  'الإرسالية ملغاة مسبقاً': 'İrsaliye zaten iptal edilmiş',
+  'بدأ تسعير أسطر هذه الإرسالية — لا يمكن إلغاؤها بعد بدء التسعير': 'Bu irsaliyenin fiyatlandırması başlamış — artık iptal edilemez',
+  'نتجت عن هذا الإدخال فاتورة بيع — لا يمكن إلغاء الإرسالية': 'Bu girişten satış faturası oluşmuş — irsaliye iptal edilemez',
+  'هذا المستودع غير مخصّص لحسابك': 'Bu depo hesabınıza tanımlı değil',
   'تعذر تجهيز ملف PDF: متصفح الطباعة لا يعمل على الخادم. أبلغ مسؤول النظام.': 'PDF hazırlanamadı: sunucudaki yazdırma tarayıcısı çalışmıyor. Sistem yöneticisine bildirin.',
   'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة': 'Aynı anda aynı belgede başka bir işlem yapıldı — hiçbir şey kaydedilmedi, ekranı yenileyip yeniden deneyin',
   'البضاعة محجوزة للفحص': 'Mal kalite kontrol için bekletiliyor',
@@ -235,10 +245,20 @@ const STAGE_MISMATCH = /^نوع القماش المختار \((خام|جاهز)\
 const stage = (s: string) => (s === 'خام' ? 'ham' : 'mamul');
 
 /** رسالة رفض من الخادم بلغة الشاشة. أسماء الألوان والمستودعات تبقى كما كُتبت، وغير المعروف يُعرض كما وصل. */
+const SLIP_ROLLS_USED = /^لا يمكن إلغاء الإرسالية (\S+)، أتواب منها استُعملت بعد الإدخال: (.+)$/s;
+
 export function serverErrorText(message: string): string {
   if (!isTr() || !message) return message;
   if (ERROR_TEXTS[message]) return ERROR_TEXTS[message];
   for (const [re, out] of ERROR_PATTERNS) if (re.test(message)) return message.replace(re, out);
+  const used = SLIP_ROLLS_USED.exec(message);
+  if (used) {
+    const list = used[2].split(' | ').map((part) => {
+      const roll = /^(\S+) \((.+)\)$/.exec(part);
+      return roll ? `${roll[1]} (${roll[2].split('؛ ').map(rollReasonText).join('; ')})` : part.replace('وغيرها:', 've diğerleri:');
+    });
+    return `${used[1]} irsaliyesi iptal edilemez, bazı topları girişten sonra kullanılmış: ${list.join(' | ')}`;
+  }
   const m = STAGE_MISMATCH.exec(message);
   if (m) return `Seçilen kumaş türü (${stage(m[1])}), «${m[2]}» deposunun türünden (${stage(m[3])}) farklı — işlemi tamamlamak için değişikliği açıkça onaylayın`;
   return message;

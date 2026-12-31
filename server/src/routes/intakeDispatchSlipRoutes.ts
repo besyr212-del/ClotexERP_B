@@ -124,10 +124,12 @@ export const intakeDispatchSlipRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      await voidIntakeDispatchSlip(client, companyId, id);
-      await insertAuditLog(client, { companyId, userId: req.user!.sub, action: 'INTAKE_SLIP_VOIDED', entityType: 'intake_slip', entityId: id, details: { reason: (req.body as { reason?: string } | null)?.reason ?? null } });
+      const data = await voidIntakeDispatchSlip(client, companyId, id, {
+        userId: req.user!.sub, reason: (req.body as { reason?: unknown } | null)?.reason, warehouseScope: req.user!.warehouseIds,
+      });
+      await insertAuditLog(client, { companyId, userId: req.user!.sub, action: 'INTAKE_SLIP_VOIDED', entityType: 'intake_slip', entityId: id, details: { ...data } });
       await client.query('COMMIT');
-      return reply.send({ ok: true });
+      return reply.send({ ok: true, data });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       return handleServiceError(reply, e);

@@ -10,6 +10,8 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
 import { resolveEntryStage, StageMismatchError } from '../utils/fabricStageResolve.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
+import { MOVEMENT_LABELS, REACTIVATE_BLOCKING_MOVEMENTS, scanDynamicFkRefs } from './rollBulkStatusService.js';
+import { assertWarehouseAllowed, type WarehouseScope } from './warehouseAccess.js';
 
 export type IntakeDispatchSlipRow = {
   id: string;
@@ -320,56 +322,106 @@ export async function updateDispatchSlipLinePrices(
   }
 }
 
+const VOID_STATUS_LABELS: Record<string, string> = {
+  RESERVED: 'محجوز', SOLD: 'مباع', DAMAGED: 'تالف', TRANSFERRED: 'محوّل', AT_EXTERNAL_JOB: 'قيد المصنعية الخارجية',
+};
+/** ارتباطات لا تعني أن التوب استُعمل: سطر الإرسالية نفسها ومسح الجرد. */
+const VOID_IGNORED_REFS = new Set(['intake_dispatch_slip_lines', 'stocktake_scans']);
+const VOID_LISTED_ROLLS = 30;
+
+export interface VoidIntakeSlipResult { slipNo: string; reason: string; rollCount: number; meters: number; kg: number; barcodes: string[] }
+
 /**
- * إلغاء ورقي بالكامل — يُعلِّم عملية الإدخال (intake_operations) ملغاة
- * فقط. الأتواب التي أُنشئت بهذه العملية كانت "متوفّرة" بالمستودع منذ
- * لحظة إنشائها (الإرسالية مجرد سجل تسعير فوقها، لا تحجزها ولا تغيّر
- * حالتها بأي شكل) — فلا حذف ولا تغيير حالة لأي توب هنا، خلافاً لإلغاء
- * مهمة خارجية (voidExternalJob) حيث كانت الأتواب فعلاً بحالة محجوزة
- * يلزم التراجع عنها.
+ * إلغاء إرسالية إدخال (C-041): كل أتوابها تخرج من المخزون (INACTIVE بحركة ADJUSTMENT مرجعها الإرسالية، كإزالة توب من الإرسالية)
+ * ثم تُعلَّم العملية ملغاة. لا حذف لأي توب أو سطر أو حركة. إن استُعمل أي توب بعد الإدخال (بيع/حجز/قص/نقل…) يُرفض الإلغاء كله.
+ * يعمل داخل معاملة المستدعي. الإرساليات التي أُلغيت قبل هذا السلوك لا تُمس (تُرفض كملغاة مسبقاً).
  */
 export async function voidIntakeDispatchSlip(
   client: PoolClient,
   companyId: string,
   slipId: string,
-): Promise<void> {
-  const slipRow = await client.query<{ intake_operation_id: string; purchase_invoice_id: string | null }>(
-    `SELECT intake_operation_id, purchase_invoice_id FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2 FOR UPDATE`,
-    [slipId, companyId],
-  );
-  if (!slipRow.rows.length) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
-  if (slipRow.rows[0].purchase_invoice_id) {
-    throw Object.assign(
-      new Error('تم ترحيل هذه الإرسالية لفاتورة شراء حقيقية — ألغِ الفاتورة من قسم المشتريات إن لزم'),
-      { code: 'INVALID_STATE' },
-    );
-  }
-  const opId = slipRow.rows[0].intake_operation_id;
-  if (!opId) {
-    throw Object.assign(new Error('إرسالية مصنعية: لا تُلغى من هنا؛ تُدار من مهمة المصنعية'), { code: 'INVALID_STATE' });
-  }
+  input: { userId: string; reason: unknown; warehouseScope?: WarehouseScope },
+): Promise<VoidIntakeSlipResult> {
+  const fail = (m: string, code = 'INVALID_STATE'): never => { throw Object.assign(new Error(m), { code }); };
+  const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+  if (reason.length < 3) fail('سبب إلغاء الإرسالية إلزامي (3 أحرف على الأقل)', 'VALIDATION');
+  if (reason.length > 500) fail('سبب إلغاء الإرسالية طويل جداً', 'VALIDATION');
 
-  const opRow = await client.query<{ status: string }>(
-    `SELECT status FROM intake_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+  const slip = (await client.query<{ intake_operation_id: string | null; purchase_invoice_id: string | null; slip_no: string; warehouse_id: string; movement_date: string }>(
+    `SELECT intake_operation_id, purchase_invoice_id, slip_no, warehouse_id, movement_date::text AS movement_date
+       FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+    [slipId, companyId],
+  )).rows[0];
+  if (!slip) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
+  if (slip.purchase_invoice_id) fail('تم ترحيل هذه الإرسالية لفاتورة شراء حقيقية — ألغِ الفاتورة من قسم المشتريات إن لزم');
+  const opId = slip.intake_operation_id;
+  if (!opId) fail('إرسالية مصنعية: لا تُلغى من هنا؛ تُدار من مهمة المصنعية');
+
+  const op = (await client.query<{ status: string; result_sales_invoice_id: string | null }>(
+    `SELECT status, result_sales_invoice_id FROM intake_operations WHERE id=$1 AND company_id=$2 FOR UPDATE`,
     [opId, companyId],
-  );
-  if (!opRow.rows.length) throw Object.assign(new Error('عملية الإدخال غير موجودة'), { code: 'NOT_FOUND' });
-  if (opRow.rows[0].status === 'VOID') {
-    throw Object.assign(new Error('الإرسالية ملغاة مسبقاً'), { code: 'INVALID_STATE' });
-  }
+  )).rows[0];
+  if (!op) throw Object.assign(new Error('عملية الإدخال غير موجودة'), { code: 'NOT_FOUND' });
+  if (op.status === 'VOID') fail('الإرسالية ملغاة مسبقاً');
 
   const pricedCheck = await client.query(
     `SELECT 1 FROM intake_dispatch_slip_lines WHERE slip_id=$1 AND unit_price IS NOT NULL LIMIT 1`,
     [slipId],
   );
-  if (pricedCheck.rows.length) {
-    throw Object.assign(
-      new Error('بدأ تسعير أسطر هذه الإرسالية — لا يمكن إلغاؤها بعد بدء التسعير'),
-      { code: 'INVALID_STATE' },
-    );
+  if (pricedCheck.rows.length) fail('بدأ تسعير أسطر هذه الإرسالية — لا يمكن إلغاؤها بعد بدء التسعير');
+  if (op.result_sales_invoice_id) fail('نتجت عن هذا الإدخال فاتورة بيع — لا يمكن إلغاء الإرسالية');
+  await assertPeriodOpen(client, companyId, slip.movement_date);
+  assertWarehouseAllowed(input.warehouseScope, slip.warehouse_id);
+
+  // أتواب الإرسالية + كل توب أنشأته عملية الإدخال نفسها (ومنها ما أُزيل من الإرسالية سابقاً)
+  const rolls = (await client.query<{ id: string; barcode: string; status: string; entry_basis: string; length_m: string; kg: string | null; warehouse_id: string | null }>(
+    `SELECT id, barcode, status, entry_basis, length_m::text AS length_m, COALESCE(actual_weight_kg, calculated_weight_kg)::text AS kg, warehouse_id
+       FROM fabric_rolls
+      WHERE company_id=$1
+        AND (intake_operation_id=$2 OR id IN (SELECT fabric_roll_id FROM intake_dispatch_slip_lines WHERE slip_id=$3))
+      ORDER BY id FOR UPDATE`,
+    [companyId, opId, slipId],
+  )).rows;
+  const ids = rolls.map((r) => r.id);
+  const later = new Map<string, Set<string>>();
+  for (const m of (await client.query<{ roll_id: string; movement_type: string }>(
+    `SELECT DISTINCT roll_id, movement_type FROM inventory_movements
+      WHERE company_id=$1 AND roll_id = ANY($2::uuid[]) AND movement_type NOT IN ('MANUAL_CREATE','EXTERNAL_JOB_RETURNED')
+        AND NOT (COALESCE(reference_type,'')='INTAKE_SLIP' AND reference_id::text=$3)
+        AND NOT (COALESCE(reference_type,'')='INTAKE_OPERATION' AND reference_id::text=$4)
+      ORDER BY roll_id, movement_type`,
+    [companyId, ids, slipId, opId],
+  )).rows) later.set(m.roll_id, (later.get(m.roll_id) ?? new Set<string>()).add(m.movement_type));
+  const refs = await scanDynamicFkRefs(client, ids, VOID_IGNORED_REFS);
+
+  const blocked: string[] = [];
+  for (const r of rolls) {
+    const inactive = r.status === 'INACTIVE';
+    // توب معطَّل أصلاً خارج المخزون: يمنع الإلغاء فقط إن استُهلك فعلاً (قص/بيع…)
+    const moves = [...(later.get(r.id) ?? [])].filter((m) => !inactive || REACTIVATE_BLOCKING_MOVEMENTS.has(m));
+    const why = !inactive && r.status !== 'AVAILABLE' ? [`حالته «${VOID_STATUS_LABELS[r.status] ?? r.status}»`]
+      : [...(moves.length ? [`عليه حركات تشغيلية: ${moves.map((m) => MOVEMENT_LABELS[m] ?? m).join('، ')}`] : []), ...(refs.get(r.id) ?? [])];
+    if (why.length) blocked.push(`${r.barcode} (${why.join('؛ ')})`);
+  }
+  if (blocked.length) {
+    blocked.sort();
+    const more = blocked.length - VOID_LISTED_ROLLS;
+    fail(`لا يمكن إلغاء الإرسالية ${slip.slip_no}، أتواب منها استُعملت بعد الإدخال: ${blocked.slice(0, VOID_LISTED_ROLLS).join(' | ')}${more > 0 ? ` | وغيرها: ${more}` : ''}`);
   }
 
-  await client.query(`UPDATE intake_operations SET status='VOID', updated_at=now() WHERE id=$1`, [opId]);
+  const out = rolls.filter((r) => r.status === 'AVAILABLE');
+  for (const r of out) assertWarehouseAllowed(input.warehouseScope, r.warehouse_id);
+  const outIds = out.map((r) => r.id);
+  await client.query(`UPDATE fabric_rolls SET status='INACTIVE', updated_at=now() WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, outIds]);
+  await client.query(
+    `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, reference_type, reference_id, reference_no, notes, created_by_user_id)
+     SELECT $1, x, 'ADJUSTMENT', 'AVAILABLE', 'INACTIVE', 'INTAKE_SLIP', $3, $4, $5, $6 FROM unnest($2::uuid[]) AS x`,
+    [companyId, outIds, slipId, slip.slip_no, `إلغاء إرسالية الإدخال. السبب: ${reason}`, input.userId]);
+  await client.query(`UPDATE intake_operations SET status='VOID', updated_at=now() WHERE id=$1 AND company_id=$2`, [opId, companyId]);
+
+  const total = (weight: boolean) => Math.round(out.filter((r) => (r.entry_basis === 'WEIGHT') === weight)
+    .reduce((n, r) => n + Number(weight ? r.kg ?? r.length_m : r.length_m), 0) * 1000) / 1000;
+  return { slipNo: slip.slip_no, reason, rollCount: out.length, meters: total(false), kg: total(true), barcodes: out.map((r) => r.barcode).sort() };
 }
 
 type SlipInvoiceSourceLine = {

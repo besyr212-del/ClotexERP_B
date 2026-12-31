@@ -74,9 +74,13 @@ export async function updateIntakeDispatchSlipLinePrices(
   });
 }
 
-/** إلغاء ورقي بالكامل — الأتواب التي أُنشئت بهذه العملية تبقى بالمخزون كما هي. */
-export async function voidIntakeDispatchSlip(id: string): Promise<void> {
-  await apiFetch(`/api/intake-dispatch-slips/${id}/void`, { method: 'POST' });
+/** إلغاء الإرسالية: أتوابها تخرج من المخزون، والسبب إلزامي. يُرفض كله إن استُعمل أي توب منها. */
+export async function voidIntakeDispatchSlip(id: string, reason: string): Promise<{ rollCount: number; meters: number; kg: number }> {
+  const res = await apiFetch<{ ok: boolean; data: { rollCount: number; meters: number; kg: number } }>(`/api/intake-dispatch-slips/${id}/void`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  return res.data;
 }
 
 /** يُرحِّل إرسالية شراء مُسعَّرة بالكامل إلى فاتورة شراء حقيقية مؤكَّدة —

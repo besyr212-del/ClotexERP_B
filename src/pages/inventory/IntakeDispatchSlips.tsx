@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Ban, CheckCircle2, Eye, FileCheck2, Loader2, Pencil, Printer, Tag } from 'lucide-react';
 import { OperationHistoryModal } from '../../components/common/OperationHistoryModal';
 import { IntakeSlipEditModal } from '../../components/inventory/IntakeSlipEditModal';
+import { VoidIntakeSlipDialog } from '../../components/inventory/VoidIntakeSlipDialog';
 import { SlipStickersModal } from '../../components/inventory/SlipStickersModal';
 import { IntakeSlipPreviewModal } from '../../components/inventory/IntakeSlipPreviewModal';
 import {
@@ -16,7 +17,6 @@ import {
   getIntakeDispatchSlip,
   listIntakeDispatchSlips,
   updateIntakeDispatchSlipLinePrices,
-  voidIntakeDispatchSlip,
   type ApiIntakeDispatchSlip,
   type SuggestedSlipPrice,
   type SlipLastPrice,
@@ -71,7 +71,7 @@ export const IntakeDispatchSlips: React.FC = () => {
   const [stickerSlip, setStickerSlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [historySlip, setHistorySlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [preview, setPreview] = useState<{ html: string; title: string } | null>(null);
-  const [voidingId, setVoidingId] = useState<string | null>(null);
+  const [voidSlip, setVoidSlip] = useState<ApiIntakeDispatchSlip | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
   const [typeFilter, setTypeFilter] = useState<SlipTypeFilter>('');
   const [dateFrom, setDateFrom] = useState('');
@@ -238,20 +238,6 @@ export const IntakeDispatchSlips: React.FC = () => {
       showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('loadFailed') });
     } finally {
       setPrintingId(null);
-    }
-  };
-
-  const handleVoid = async (row: ApiIntakeDispatchSlip) => {
-    if (!window.confirm(t('void.confirm', { slipNo: row.slip_no }))) return;
-    setVoidingId(row.id);
-    try {
-      await voidIntakeDispatchSlip(row.id);
-      showToast({ type: 'success', message: t('void.success') });
-      await load();
-    } catch (e) {
-      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('void.failed') });
-    } finally {
-      setVoidingId(null);
     }
   };
 
@@ -436,14 +422,14 @@ export const IntakeDispatchSlips: React.FC = () => {
                         {t('postInvoice.button')}
                       </button>
                     )}
-                    {row.slip_type !== 'RETURN' && !isVoid && !isPosted && (
+                    {row.slip_type !== 'RETURN' && row.intake_operation_id && !isVoid && !isPosted && (
                       <button
                         type="button"
-                        disabled={voidingId === row.id}
-                        onClick={() => void handleVoid(row)}
+                        data-testid={`void-slip-${row.slip_no}`}
+                        onClick={() => setVoidSlip(row)}
                         className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                       >
-                        {voidingId === row.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+                        <Ban className="w-3.5 h-3.5" />
                         {t('void.button')}
                       </button>
                     )}
@@ -603,7 +589,14 @@ export const IntakeDispatchSlips: React.FC = () => {
           )}
         </SalesLineSheet>
       )}
-    {historySlip && <OperationHistoryModal title={`${t('slips.history')} ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
+      {voidSlip && (
+        <VoidIntakeSlipDialog
+          slip={voidSlip}
+          onClose={() => setVoidSlip(null)}
+          onVoided={() => { setVoidSlip(null); showToast({ type: 'success', message: t('void.success') }); void load(); }}
+        />
+      )}
+      {historySlip && <OperationHistoryModal title={`${t('slips.history')} ${historySlip.slip_no}`} load={() => getIntakeSlipHistory(historySlip.id)} onClose={() => setHistorySlip(null)} />}
     {stickerSlip && <SlipStickersModal slip={stickerSlip} onClose={() => setStickerSlip(null)} />}
     {editSlip && <IntakeSlipEditModal slip={editSlip} onClose={() => setEditSlip(null)} onSaved={() => { setSavedFromJob(jobId && editSlip.id === focusSlipId ? editSlip.slip_no : ''); setEditSlip(null); void load(); showToast({ type: 'success', message: t('slips.editSaved') }); }} />}
     {preview && <IntakeSlipPreviewModal html={preview.html} title={preview.title} onClose={() => setPreview(null)} />}
