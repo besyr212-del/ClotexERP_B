@@ -53,32 +53,32 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     return id;
   };
   app.post('/alerts/action', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     const parsed = z.object({ key: z.string().min(1).max(200), action: z.enum(['ack', 'snooze', 'assign', 'reopen', 'note']), until: z.string().optional(), assigneeUserId: z.string().uuid().nullable().optional(), note: z.string().max(1000).optional() }).strict().safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'بيانات الإجراء غير صالحة', 'VALIDATION');
     try { await actOnAlert(getPool(), id, req.user!.sub, parsed.data); return { ok: true }; } catch (e) { return handle(reply, e); }
   });
   app.get('/alert-settings', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     return { ok: true, data: { settings: await getAlertSettings(getPool(), id), types: ALERT_TYPES } };
   });
   app.put('/alert-settings', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     const parsed = z.object({ inactiveCustomerDays: z.number().int().optional(), slowStockDays: z.number().int().optional(), externalLateDays: z.number().int().optional(), draftAgeDays: z.number().int().optional(), chequeDueSoonDays: z.number().int().optional(), disabledTypes: z.array(z.string()).max(30).optional(), enabledOptionalTypes: z.array(z.string()).max(30).optional() }).strict().safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     try { return { ok: true, data: await saveAlertSettings(getPool(), id, req.user!.sub, parsed.data) }; } catch (e) { return handle(reply, e); }
   });
   app.get('/branch-users', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     return { ok: true, data: (await getPool().query('SELECT id, COALESCE(full_name, username) AS name FROM users WHERE company_id=$1 AND is_active ORDER BY 2', [id])).rows };
   });
   app.get('/summary', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     const kind = (['daily', 'weekly', 'monthly'] as const).find((k) => k === (req.query as Record<string, string>).kind) ?? 'daily';
     try { return { ok: true, data: await branchSummary(getPool(), id, kind) }; } catch (e) { return handle(reply, e); }
   });
   app.get('/analytics', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOfOwner(req, reply); if (!id) return;
+    const id = await branchOfOwner(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     try { return { ok: true, data: await getBranchAnalytics(getPool(), id, resolvePeriod((q.period as 'month') || 'month', { from: q.from, to: q.to })) }; } catch (e) { return handle(reply, e); }
   });
@@ -109,7 +109,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
 
   // كشوف العملاء التاريخية المستوردة مقابل حركات البرنامج لفرع محدد (للمالك، قراءة فقط)
   app.get('/statement-history', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     try {
       const q = req.query as Record<string, string>;
       const p = periodFromQuery(q);
@@ -119,30 +119,30 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
   });
 
   app.get('/admin-cost/groups', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     return { ok: true, data: await listCostGroups(getPool(), id, { onlyMissing: q.onlyMissing === 'true', search: q.search }) };
   });
   app.get('/admin-cost/rolls', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     if (!z.string().uuid().safeParse(q.itemId).success) return sendError(reply, 400, 'الخامة مطلوبة', 'VALIDATION');
     return { ok: true, data: await listCostRolls(getPool(), id, { itemId: q.itemId, colorId: z.string().uuid().safeParse(q.colorId).success ? q.colorId : null, onlyMissing: q.onlyMissing === 'true' }) };
   });
   app.get('/admin-cost/history', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     const ok = (v: string | undefined) => (z.string().uuid().safeParse(v).success ? v : undefined);
     return { ok: true, data: await rateHistory(getPool(), id, { itemId: ok(q.itemId), rollId: ok(q.rollId) }) };
   });
   app.put('/admin-cost/rates', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const parsed = z.object({ rates: z.array(z.object({ scope: z.enum(['ITEM', 'ITEM_COLOR', 'ROLL']), itemId: z.string().uuid().nullable().optional(), colorId: z.string().uuid().nullable().optional(), rollId: z.string().uuid().nullable().optional(), unitCostPerMeter: z.number().positive(), basis: z.enum(['METER', 'KG']).optional(), currency: z.string().min(2).max(8), note: z.string().max(300).nullable().optional() }).strict()).min(1).max(500) }).strict().safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'بيانات التكلفة غير صالحة', 'VALIDATION');
     try { return { ok: true, data: { saved: await setRates(getPool(), id, req.user!.sub, parsed.data.rates) } }; } catch (e) { return handle(reply, e); }
   });
   app.get('/admin-cost/profitability', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     let p; try { p = periodFromQuery(req.query as Record<string, string>); } catch (e) { return handle(reply, e); }
     const by = (['item', 'color', 'roll', 'customer', 'invoice', 'creator'] as const).find((d) => d === (req.query as Record<string, string>).by) ?? 'item';
     return { ok: true, data: await profitability(getPool(), id, p.from, p.to, by as ProfitDimension) };
@@ -156,13 +156,13 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     stage: q.stage === 'RAW' || q.stage === 'FINISHED' ? (q.stage as 'RAW' | 'FINISHED') : null,
   });
   app.get('/admin-cost/stock', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     const status = (['all', 'unpriced', 'priced', 'partial'] as const).find((x) => x === q.status) ?? 'all';
     try { return { ok: true, data: await stockCostTable(getPool(), id, { ...stockFilters(q), status: status as PricingStatus }, (await effectiveFx(getPool(), id, q.fx)).rates) }; } catch (e) { return handle(reply, e); }
   });
   app.get('/admin-cost/valuation', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const q = req.query as Record<string, string>;
     try { return { ok: true, data: await stockValuation(getPool(), id, q.fx, stockFilters(q), Number(q.stagnantDays) || 90) }; } catch (e) { return handle(reply, e); }
   });
@@ -175,12 +175,12 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), setAsDefault: z.object({ level: z.enum(['COLOR', 'ITEM']), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() }).strict().nullable().optional(), note: z.string().max(300).nullable().optional(),
   }).strict();
   app.post('/admin-cost/bulk-preview', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = bulkBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات التسعير الجماعي غير صالحة', 'VALIDATION');
     try { return { ok: true, data: await previewBulkCost(getPool(), id, p.data) }; } catch (e) { return handle(reply, e); }
   });
   app.post('/admin-cost/bulk-apply', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = bulkBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات التسعير الجماعي غير صالحة', 'VALIDATION');
     const client = await getPool().connect();
     try {
@@ -191,7 +191,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     } catch (e) { await client.query('ROLLBACK'); return handle(reply, e); } finally { client.release(); }
   });
   app.put('/admin-cost/selling-prices', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = z.object({ items: z.array(z.object({ itemId: uuid, price: z.number().positive().max(1e9) })).min(1).max(1000), note: z.string().max(300).nullable().optional() }).strict().safeParse(req.body);
     if (!p.success) return sendError(reply, 400, 'بيانات أسعار البيع غير صالحة', 'VALIDATION');
     const client = await getPool().connect();
@@ -204,7 +204,7 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
   });
   // تكلفة افتراضية للأتواب الجديدة فقط (لا تغيّر أي توب موجود)
   app.put('/admin-cost/defaults', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = z.object({
       groups: z.array(z.object({ itemId: uuid, colorId: uuid.nullable() })).min(1).max(3000), cost: z.number().positive().max(1e9), basis: z.enum(['METER', 'KG']), currency: z.string().regex(/^[A-Za-z]{2,8}$/),
       level: z.enum(['COLOR', 'ITEM']), effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), note: z.string().max(300).nullable().optional(),
@@ -224,12 +224,12 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     target: z.enum(['EXISTING', 'DEFAULT', 'BOTH']), mode: z.enum(['MISSING_ONLY', 'ALL']).default('MISSING_ONLY'), defaultFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   }).strict();
   app.post('/admin-cost/import-preview', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = importBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة (حتى 5000 صف)', 'VALIDATION');
     try { return { ok: true, data: await previewCostImport(getPool(), id, p.data.rows, p.data) }; } catch (e) { return handle(reply, e); }
   });
   app.post('/admin-cost/import-apply', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = importBody.safeParse(req.body); if (!p.success) return sendError(reply, 400, 'بيانات الاستيراد غير صالحة (حتى 5000 صف)', 'VALIDATION');
     const client = await getPool().connect();
     try {
@@ -241,11 +241,11 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
   });
   // سعر الصرف التحليلي (للتحليل الإداري فقط؛ يُسجَّل بتاريخه ومستخدمه ولا يمسّ المحاسبة)
   app.get('/admin-cost/analysis-fx', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     return { ok: true, data: await getAnalysisFx(getPool(), id) };
   });
   app.put('/admin-cost/analysis-fx', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const p = z.object({ rates: z.record(z.string().regex(/^[A-Za-z]{2,8}$/), z.number().positive().max(1e9)) }).strict().safeParse(req.body);
     if (!p.success) return sendError(reply, 400, 'أسعار الصرف غير صالحة', 'VALIDATION');
     try { return { ok: true, data: { saved: await setAnalysisFx(getPool(), id, req.user!.sub, p.data.rates) } }; } catch (e) { return handle(reply, e); }
@@ -255,15 +255,15 @@ export const platformRoutes: FastifyPluginAsync = async (app) => {
     return { ok: true, data: await branchesValuation(getPool()) };
   });
   app.get('/admin-cost/batches', { preHandler: costGuard }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     return { ok: true, data: await listCostBatches(getPool(), id) };
   });
   app.get('/admin-cost/delegates', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     return { ok: true, data: await listDelegates(getPool(), id) };
   });
   app.put('/admin-cost/delegates', { preHandler: ownerOnly }, async (req, reply) => {
-    const id = await branchOf(req, reply); if (!id) return;
+    const id = await branchOf(req, reply); if (!id) return reply;
     const parsed = z.object({ userIds: z.array(z.string().uuid()).max(20) }).strict().safeParse(req.body);
     if (!parsed.success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
     try { await setDelegates(getPool(), id, req.user!.sub, parsed.data.userIds); return { ok: true }; } catch (e) { return handle(reply, e); }

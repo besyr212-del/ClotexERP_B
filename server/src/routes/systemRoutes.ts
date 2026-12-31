@@ -379,7 +379,7 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     return row;
   };
   app.post('/users/:id/block', { preHandler: authenticateRequest }, async (req, reply) => {
-    const row = await guardTarget(req, reply); if (!row) return;
+    const row = await guardTarget(req, reply); if (!row) return reply;
     const parsed = z.object({ reason: z.string().trim().max(300).optional() }).strict().safeParse(req.body ?? {});
     if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     await getPool().query('UPDATE users SET blocked_at=now(), blocked_by_user_id=$2, block_reason=$3, updated_at=now() WHERE id=$1', [row.id, req.user!.sub, parsed.data.reason || null]);
@@ -388,20 +388,20 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true });
   });
   app.post('/users/:id/unblock', { preHandler: authenticateRequest }, async (req, reply) => {
-    const row = await guardTarget(req, reply); if (!row) return;
+    const row = await guardTarget(req, reply); if (!row) return reply;
     await getPool().query('UPDATE users SET blocked_at=NULL, blocked_by_user_id=NULL, block_reason=NULL, updated_at=now() WHERE id=$1', [row.id]);
     return reply.send({ ok: true });
   });
   // «حذف» = حذف منطقي: يخفي المستخدم ويمنع دخوله ويحفظ كل تاريخه (فواتير/سندات/سجلات) سليماً، ويمكن استعادته.
   app.delete('/users/:id', { preHandler: authenticateRequest }, async (req, reply) => {
-    const row = await guardTarget(req, reply); if (!row) return;
+    const row = await guardTarget(req, reply); if (!row) return reply;
     await getPool().query('UPDATE users SET deleted_at=now(), deleted_by_user_id=$2, is_active=false, updated_at=now() WHERE id=$1', [row.id, req.user!.sub]);
     revokeUserSessions(row.id, row.company_id);
     await endUserSessions(getPool(), row.company_id, row.id, 'DELETED');
     return reply.send({ ok: true });
   });
   app.post('/users/:id/restore', { preHandler: authenticateRequest }, async (req, reply) => {
-    const row = await guardTarget(req, reply); if (!row) return;
+    const row = await guardTarget(req, reply); if (!row) return reply;
     if (!row.deleted_at) return sendError(reply, 400, 'المستخدم غير محذوف', 'VALIDATION');
     const clash = await getPool().query('SELECT 1 FROM users u WHERE u.deleted_at IS NULL AND u.username = (SELECT username FROM users WHERE id=$1)', [row.id]);
     if (clash.rows.length) return sendError(reply, 409, 'اسم المستخدم صار مستخدماً لحساب آخر؛ غيّره أولاً', 'DUPLICATE');

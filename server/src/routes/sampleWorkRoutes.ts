@@ -104,28 +104,28 @@ export const sampleWorkRoutes: FastifyPluginAsync = async (app) => {
   app.post('/samples/:id/studies', async (req, reply) => {
     const b = studyBody.safeParse(req.body ?? {});
     if (!ok(sid(req)) || !b.success) return bad(reply);
-    if (!costGuard(req, reply)) return;
+    if (!costGuard(req, reply)) return reply;
     return run(reply, (db) => saveDraftStudy(db, req.user!, sid(req), b.data));
   });
   app.put('/samples/:id/studies/:sid', async (req, reply) => {
     const { sid: stid } = req.params as { sid: string };
     const b = studyBody.safeParse(req.body ?? {});
     if (!ok(sid(req)) || !ok(stid) || !b.success) return bad(reply);
-    if (!costGuard(req, reply)) return;
+    if (!costGuard(req, reply)) return reply;
     return run(reply, (db) => saveDraftStudy(db, req.user!, sid(req), b.data, stid));
   });
   app.post('/samples/:id/studies/:sid/approve', async (req, reply) => {
     const { sid: stid } = req.params as { sid: string };
     const b = studyBody.safeParse(req.body ?? {});
     if (!ok(sid(req)) || !ok(stid) || !b.success) return bad(reply);
-    if (!costGuard(req, reply)) return;
+    if (!costGuard(req, reply)) return reply;
     return run(reply, (db) => approveStudy(db, req.user!, sid(req), stid, b.data));
   });
   app.post('/samples/:id/studies/:sid/reprice', async (req, reply) => {
     const { sid: stid } = req.params as { sid: string };
     const b = z.object({ reason: z.string().min(1).max(1000) }).strict().safeParse(req.body ?? {});
     if (!ok(sid(req)) || !ok(stid) || !b.success) return bad(reply);
-    if (!costGuard(req, reply)) return;
+    if (!costGuard(req, reply)) return reply;
     return run(reply, (db) => repriceStudy(db, req.user!, sid(req), stid, b.data.reason));
   });
 
