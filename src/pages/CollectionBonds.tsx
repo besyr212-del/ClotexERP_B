@@ -163,7 +163,7 @@ export const CollectionBonds = () => {
         setCustomers(cust.data);
         setSuppliers(sup.data);
         setExchangeRates(r.data);
-        if (c.data.length && !cashboxId) setCashboxId(c.data[0].id);
+        if (c.data.length) setCashboxId((cur) => cur || c.data[0].id);
       } catch {
         showToast({ type: 'error', message: t('errors.loadMetaFailed') });
       } finally {

@@ -219,7 +219,7 @@ export const PaymentBonds = () => {
         setCustomers(cust.data);
         setExchangeRates(r.data);
         setAvailableChecks(chk.rows);
-        if (c.data.length && !cashboxId) setCashboxId(c.data[0].id);
+        if (c.data.length) setCashboxId((cur) => cur || c.data[0].id);
       } catch {
         showToast({ type: 'error', message: t('errors.loadFailed') });
       } finally {
