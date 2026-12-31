@@ -17,7 +17,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { postOpeningRollToGl } from '../services/glPostingService.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
-import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, priceRollCut } from '../services/rollCutService.js';
+import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, cancelRollCut, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { warehouseAllowed, WAREHOUSE_FORBIDDEN_MSG } from '../services/warehouseAccess.js';
@@ -434,6 +434,28 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const result = await priceRollCut(client, companyId, userId, { ...(req.body as object), cutId: id });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: result });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      const err = e as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
+  // إلغاء قص قبل تسعيره: يعيد بضاعة للمخزون، فللمدير وحده وبسبب مكتوب.
+  app.post('/cut/:id/cancel', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (req.user!.role !== 'admin') return sendError(reply, 403, 'إلغاء القص للمدير فقط', 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await cancelRollCut(client, companyId, userId, { ...(req.body as object), cutId: id });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: result });
     } catch (e: unknown) {

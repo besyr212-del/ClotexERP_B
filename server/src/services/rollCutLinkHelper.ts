@@ -163,8 +163,10 @@ export type LockedCutPieceRow = {
 export async function checkCutPieceSafeToRestoreOnVoid(
   client: PoolClient,
   companyId: string,
-  cut: SalesLineCutLink,
+  cut: Pick<SalesLineCutLink, 'cutPieceRollId' | 'cutBarcode'>,
+  /** مستند حركة القص الأولى: الفاتورة للقص الفوري، وسجل القص للقص بلا سعر. */
   invoiceId: string,
+  originType: 'SALES_INVOICE' | 'ROLL_CUT' = 'SALES_INVOICE',
 ): Promise<{ ok: true; piece: LockedCutPieceRow } | { ok: false; barcode: string; reason: string }> {
   const pr = await client.query<LockedCutPieceRow>(
     `SELECT id, barcode, length_m::text AS length_m, status, entry_basis,
@@ -224,7 +226,7 @@ export async function checkCutPieceSafeToRestoreOnVoid(
         AND im.roll_id=$2
         AND NOT (
           im.movement_type = 'CUT'
-          AND im.reference_type = 'SALES_INVOICE'
+          AND im.reference_type = $4
           AND im.reference_id = $3
         )
         AND NOT (
@@ -238,7 +240,7 @@ export async function checkCutPieceSafeToRestoreOnVoid(
         )
       ORDER BY im.created_at DESC
       LIMIT 1`,
-    [companyId, piece.id, invoiceId],
+    [companyId, piece.id, invoiceId, originType],
   );
   if (extraMove.rows.length) {
     return {
