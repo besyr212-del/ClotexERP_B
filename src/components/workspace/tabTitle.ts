@@ -3,7 +3,7 @@ import { SCREEN_CATALOG } from '../../lib/quickAccessCatalog';
 import type { WsLocation, WsTab } from '../../lib/workspace/workspaceStore';
 import { tabLocation } from '../../lib/workspace/workspaceStore';
 
-const clean = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 48);
+const clean = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 /** عنوان الشاشة كما تكتبه هي (`hidden` لتبويب محمّل غير ظاهر)؛ `data-ws-title` لمن يريد عنواناً أدق (رقم المستند مثلاً). */
 export function screenTitle(pane: HTMLElement | null, location: WsLocation, hidden = false): string {
@@ -11,7 +11,10 @@ export function screenTitle(pane: HTMLElement | null, location: WsLocation, hidd
   const own = pane?.querySelector<HTMLElement>('[data-ws-title]')?.dataset.wsTitle;
   if (own) return clean(own);
   const heading = [...(pane?.querySelectorAll<HTMLElement>('h1, h2') ?? [])].find((h) => (hidden || h.offsetParent !== null) && clean(h.textContent));
-  return clean(hidden ? heading?.textContent : heading?.innerText);
+  // شارة الحالة (مؤكدة، مسودة) تطيل الاسم وتتغير بعد حفظه، والمستند يُعرف بنوعه ورقمه
+  const status = clean(heading?.querySelector('[data-testid$="-status"]')?.textContent);
+  const title = clean(hidden ? heading?.textContent : heading?.innerText);
+  return status && title.endsWith(status) ? title.slice(0, -status.length).trim() : title;
 }
 
 /** أسماء بعض الشاشات في الدليل عربية فقط؛ بلغة أخرى يُستعمل اسمها في القائمة، وإلا عنوان الشاشة المترجم. */

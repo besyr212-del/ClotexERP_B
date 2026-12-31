@@ -9,8 +9,17 @@ const run = (css: string) => postcss([linkCssToPreferences() as postcss.Plugin])
 test('fixed colours and pixel text sizes follow the appearance settings, with the original as fallback', () => {
   assert.equal(run('.a{color:#54349a}'), '.a{color:var(--ui-accent, #54349a)}');
   assert.equal(run('.a{background:color-mix(in oklab, #54349A 15%, transparent)}'), '.a{background:color-mix(in oklab, var(--ui-accent, #54349A) 15%, transparent)}');
-  assert.equal(run('.a{font-size:11px}'), '.a{font-size:calc(11px * var(--ui-text-scale, 1))}');
+  assert.equal(run('.a{font-size:11px}'), '.a{font-size:calc((11px + 1.5px * var(--ui-detail-boost, 0)) * var(--ui-text-scale, 1))}');
   assert.equal(run(':root{--color-indigo-600:#54349A}'), ':root{--color-indigo-600:var(--ui-accent, #54349A)}');
+});
+
+test('only small text grows and only grey text gets darker', () => {
+  assert.equal(run('.a{font-size:15px}'), '.a{font-size:calc(15px * var(--ui-text-scale, 1))}');
+  assert.equal(run('.a{font-size:var(--text-xs)}'), '.a{font-size:calc(var(--text-xs) + 1.5px * var(--ui-detail-boost, 0) * var(--ui-text-scale, 1))}');
+  assert.equal(run('.a{color:#68657a}'), '.a{color:var(--text-detail, #68657a)}');
+  assert.equal(run('.a{color:var(--color-slate-400)}'), '.a{color:var(--text-detail-soft, var(--color-slate-400))}');
+  assert.equal(run('.a{background-color:#68657A}'), '.a{background-color:var(--text-muted, #68657A)}');
+  assert.equal(run('.a{background-color:var(--color-slate-400)}'), '.a{background-color:var(--color-slate-400)}');
 });
 
 test('theme definitions, other colours, box sizes and print rules stay as written', () => {

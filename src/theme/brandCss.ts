@@ -30,6 +30,25 @@ export const BRAND_HEX_VARS: Record<string, string> = {
   '#B1ACC2': '--icon-fainter',
 };
 
+/**
+ * نص التفاصيل (باركود، كميات، تسميات) كان رمادياً فاتحاً: كلون نص فقط يأخذ درجة أغمق من القالب،
+ * وتبقى الخلفيات والحدود بالرماديات نفسها.
+ */
+const DETAIL_TEXT_COLORS: Record<string, string> = {
+  '#68657A': '--text-detail',
+  '#7A768F': '--text-detail-soft',
+  '#8E8A9E': '--text-detail-soft',
+  'var(--color-slate-500)': '--text-detail',
+  'var(--color-slate-400)': '--text-detail-soft',
+};
+
+/** النص الصغير وحده يكبر (`--ui-detail-boost`: 1 على الشاشة، 0 في الطباعة)؛ 14px فما فوق كما هو. */
+const detailBoost = (px: number) => (px > 13 ? 0 : px === 13 ? 1 : 1.5);
+const boosted = (size: string, px: number) => {
+  const boost = detailBoost(px);
+  return boost ? `(${size} + ${boost}px * var(--ui-detail-boost, 0))` : size;
+};
+
 /** متغيرات تعرّفها القوالب نفسها: ربطها بنفسها يجعلها دائرية. ألوان Tailwind (--color-*) تُربط. */
 const isThemeVar = (prop: string) => prop.startsWith('--') && !/^--(color|tw)-/.test(prop);
 /** ما كان احتياطاً داخل var() مربوط أصلاً. */
@@ -39,8 +58,14 @@ const PX = /(?<![\w.-])(\d*\.?\d+)px\b/g;
 /** قيمة CSS بعد ربطها بمتغيرات المظهر. */
 export function linkCssValue(prop: string, value: string): string {
   if (isThemeVar(prop)) return value;
+  if (prop === 'color') {
+    const detail = DETAIL_TEXT_COLORS[value.startsWith('#') ? value.toUpperCase() : value];
+    if (detail) return `var(${detail}, ${value})`;
+  }
+  // text-xs بوحدة rem، فتكبر أصلاً مع حجم الخط المختار؛ الزيادة وحدها تُضرب به
+  if (prop === 'font-size' && value === 'var(--text-xs)') return `calc(${value} + ${detailBoost(12)}px * var(--ui-detail-boost, 0) * var(--ui-text-scale, 1))`;
   let next = value;
-  if (prop === 'font-size' && !value.includes('--ui-text-scale')) next = next.replace(PX, (px) => `calc(${px} * var(--ui-text-scale, 1))`);
+  if (prop === 'font-size' && !value.includes('--ui-text-scale')) next = next.replace(PX, (px, size) => `calc(${boosted(px, Number(size))} * var(--ui-text-scale, 1))`);
   return next.replace(HEX, (hex) => {
     const token = BRAND_HEX_VARS[hex.toUpperCase()];
     return token ? `var(${token}, ${hex})` : hex;

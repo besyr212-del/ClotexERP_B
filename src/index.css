@@ -27,12 +27,15 @@
   --page-bg: #F8F8FA;
   --text-primary: #242333;
   --text-muted: #68657A;
+  --text-detail: #4F4C60;
+  --text-detail-soft: #5F5B72;
   --text-heading: #242333;
   --scrollbar-track: #F1EFF6;
   --scrollbar-thumb: #C9C4D6;
   --radius-card: 12px;
   --radius-btn: 9px;
   --ui-text-scale: 1;
+  --ui-detail-boost: 1;
   --ui-font-family: "Cairo", ui-sans-serif, system-ui, sans-serif;
   --ui-font-weight: 450;
   --ui-letter-spacing: 0em;
@@ -108,6 +111,7 @@
 @media print {
   :root {
     --ui-text-scale: 1 !important;
+    --ui-detail-boost: 0 !important;
     font-size: 100% !important;
   }
 }
