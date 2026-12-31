@@ -49,6 +49,7 @@
     "registered": "#{{no}} fişi kasaya başarıyla işlendi"
   },
   "errors": {
+    "noEditPermission": "{{no}} taslağı kaydedildi, ancak düzenleme yetkiniz yok. Kaydettiğiniz haliyle kasaya işleyin veya yeni fiş başlatın.",
     "loadFailed": "Kasalar veya taraflar yüklenemedi",
     "currencyMismatch": "Fiş para birimi seçilen kasanın para birimiyle eşleşmelidir",
     "invalidRate": "Lütfen geçerli bir kur girin",

@@ -1,5 +1,6 @@
 import { useWorkspaceTabActive } from '../../lib/workspace/tabContext';
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -34,7 +35,7 @@ import {
 import { isRollInDraftSalesInvoice } from '../../lib/inventory/rollAvailability';
 import { fmtDateTime } from '../../lib/dateFormat';
 import { StageBadge } from '../common/StageBadge';
-import { rollMovementTypeLabelAr } from '../common/NumberExplainModal';
+import { rollMovementTypeLabel } from '../common/NumberExplainModal';
 
 export interface RollDisplayStatusMeta {
   key: 'AVAILABLE' | 'RESERVED' | 'AT_EXTERNAL_JOB' | 'INSPECTION' | 'DAMAGED' | 'SOLD' | 'TRANSFERRED' | 'INACTIVE';
@@ -226,6 +227,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
   onPrintLabel,
   onDeactivate,
 }) => {
+  const { t } = useTranslation('inventory');
   const [movements, setMovements] = useState<InventoryMovementDto[]>([]);
   const [loadingMoves, setLoadingMoves] = useState(false);
   const [movesErr, setMovesErr] = useState('');
@@ -259,7 +261,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
     void getFabricRollMovements(roll.id)
       .then((rows) => { if (!cancelled) setMovements(rows); })
       .catch((e: unknown) => {
-        if (!cancelled) setMovesErr((e as { message?: string }).message ?? 'تعذّر تحميل حركات التوب');
+        if (!cancelled) setMovesErr((e as { message?: string }).message ?? t('rolls.movementsFailed'));
       })
       .finally(() => { if (!cancelled) setLoadingMoves(false); });
     return () => { cancelled = true; };
@@ -286,14 +288,13 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
       className="fixed inset-0 z-[1200] flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
-      aria-label={`تفاصيل التوب ${roll.barcode}`}
+      aria-label={t('drawer.aria', { barcode: roll.barcode })}
       onClick={onClose}
-      dir="rtl"
     >
       <aside
         data-testid="roll-detail-drawer"
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col border-r border-[#E5E3EB] bg-white shadow-2xl"
+        className="flex h-full w-full max-w-md flex-col border-s border-[#E5E3EB] bg-white shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-[#E5E3EB] bg-[#F8F8FA] px-4 py-3.5">
@@ -304,7 +305,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               </span>
               <CopyBarcodeButton barcode={roll.barcode} className="-my-2 h-10 w-10" />
               <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${statusMeta.className}`}>
-                {statusMeta.label}
+                {statusMeta.key === 'INSPECTION' ? t('rolls.stInspection') : statusMeta.label}
               </span>
               <StageBadge stage={roll.item_fabric_stage} />
             </div>
@@ -317,7 +318,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
             type="button"
             data-testid="roll-detail-drawer-close"
             onClick={onClose}
-            aria-label="إغلاق"
+            aria-label={t('common.close')}
             className="shrink-0 rounded-lg border border-[#E5E3EB] bg-white p-1.5 text-slate-500 transition hover:bg-slate-100 hover:text-[#242333]"
           >
             <X className="h-4 w-4" />
@@ -332,27 +333,27 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               {roll.inspection_hold_ref && (
                 <div className="flex items-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-xs font-bold text-orange-900">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-700" />
-                  <span>معلّق بفحص الجودة · مرجع <bdi dir="ltr">{roll.inspection_hold_ref}</bdi></span>
+                  <span>{t('drawer.inspection')} <bdi dir="ltr">{roll.inspection_hold_ref}</bdi></span>
                 </div>
               )}
               {roll.reservation_no && (
                 <div className="flex items-center gap-2 rounded-lg border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-2 text-xs font-bold text-[#54349A]">
                   <Lock className="h-3.5 w-3.5 shrink-0" />
                   <span>
-                    محجوز: <bdi dir="ltr">{roll.reservation_no}</bdi>
+                    {t('rolls.reservedCount')} <bdi dir="ltr">{roll.reservation_no}</bdi>
                     {roll.reservation_customer_name ? ` — ${roll.reservation_customer_name}` : ''}
                   </span>
                 </div>
               )}
               {inDraftSale && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
-                  <span>مرتبط بمسودة فاتورة بيع{roll.draft_sales_invoice_no ? ` (${roll.draft_sales_invoice_no})` : ''}</span>
+                  <span>{t('drawer.draftSale')}{roll.draft_sales_invoice_no ? ` (${roll.draft_sales_invoice_no})` : ''}</span>
                   {roll.draft_sales_invoice_id && (
                     <Link
                       to={`/invoices/sales/${roll.draft_sales_invoice_id}/edit`}
                       className="underline hover:text-amber-950"
                     >
-                      فتح
+                      {t('rolls.colOpen')}
                     </Link>
                   )}
                 </div>
@@ -365,7 +366,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#5A5670]">
                 {unitInfo.unit === 'kg' ? <Scale className="h-3.5 w-3.5 text-[#54349A]" /> : <Ruler className="h-3.5 w-3.5 text-[#54349A]" />}
-                <span>وحدة البيع المثبتة للخامة</span>
+                <span>{t('drawer.saleUnit')}</span>
               </div>
               <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold ${
                 unitInfo.unit === 'kg'
@@ -374,7 +375,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                     ? 'bg-[#EDE9F7] text-[#54349A]'
                     : 'bg-rose-100 text-rose-800'
               }`}>
-                {unitInfo.unitLabel}
+                {t(`rolls.unit.${unitInfo.unit ?? 'none'}`)}
               </span>
             </div>
 
@@ -382,7 +383,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               <span className="text-2xl font-black text-[#242333] tabular-nums">
                 <bdi dir="ltr">{unitInfo.qtyFormatted}</bdi>
               </span>
-              <span className="text-sm font-bold text-[#5A5670]">{unitInfo.unitShort}</span>
+              <span className="text-sm font-bold text-[#5A5670]">{unitInfo.unit === 'kg' ? t('main.kgUnitSuffix') : unitInfo.unit === 'meter' ? t('main.metersUnitSuffix') : '—'}</span>
             </div>
 
             {unitInfo.warning && (
@@ -394,30 +395,30 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
 
             <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#E5E3EB] pt-2.5 text-center">
               <div className="rounded-lg bg-white px-2 py-1.5 border border-[#ECEAF2]">
-                <p className="text-[10px] font-bold text-[#7A768F]">الوزن الفعلي</p>
+                <p className="text-[10px] font-bold text-[#7A768F]">{t('drawer.actualWeight')}</p>
                 <p className="mt-0.5 text-xs font-black text-[#242333] tabular-nums">
                   {unitInfo.displayWeightKg !== null ? (
                     <>
-                      <bdi dir="ltr">{unitInfo.displayWeightKg.toFixed(2)}</bdi> كغ
+                      <bdi dir="ltr">{unitInfo.displayWeightKg.toFixed(2)}</bdi>{t('main.kgUnitSuffix')}
                     </>
                   ) : '—'}
                 </p>
                 {unitInfo.weightIsEstimated && (
-                  <p className="text-[9px] font-bold text-amber-700">محسوب</p>
+                  <p className="text-[9px] font-bold text-amber-700">{t('rolls.estimated')}</p>
                 )}
               </div>
               <div className="rounded-lg bg-white px-2 py-1.5 border border-[#ECEAF2]">
-                <p className="text-[10px] font-bold text-[#7A768F]">GSM (مستقل)</p>
+                <p className="text-[10px] font-bold text-[#7A768F]">{t('drawer.gsm')}</p>
                 <p className="mt-0.5 text-xs font-black text-[#242333] tabular-nums">
                   {unitInfo.gsm !== null ? <bdi dir="ltr">{unitInfo.gsm}</bdi> : '—'}
                 </p>
               </div>
               <div className="rounded-lg bg-white px-2 py-1.5 border border-[#ECEAF2]">
-                <p className="text-[10px] font-bold text-[#7A768F]">العرض</p>
+                <p className="text-[10px] font-bold text-[#7A768F]">{t('drawer.width')}</p>
                 <p className="mt-0.5 text-xs font-black text-[#242333] tabular-nums">
                   {unitInfo.widthCm !== null ? (
                     <>
-                      <bdi dir="ltr">{unitInfo.widthCm}</bdi> سم
+                      <bdi dir="ltr">{unitInfo.widthCm}</bdi> {t('drawer.cm')}
                     </>
                   ) : '—'}
                 </p>
@@ -426,7 +427,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
 
             {roll.entry_basis === 'WEIGHT' && roll.original_weight_kg && (
               <p className="mt-2 text-[11px] text-[#5A5670] tabular-nums">
-                الوزن الأصلي عند الإدخال: <bdi dir="ltr">{(parseFloat(roll.original_weight_kg) || 0).toFixed(2)}</bdi> كغ
+                {t('drawer.originalWeight')} <bdi dir="ltr">{(parseFloat(roll.original_weight_kg) || 0).toFixed(2)}</bdi>{t('main.kgUnitSuffix')}
               </p>
             )}
           </div>
@@ -434,7 +435,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
           {/* Identity details */}
           <div className="rounded-xl border border-[#E5E3EB] bg-white divide-y divide-[#F0EEF5] text-xs">
             <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="text-[#7A768F]">اللون</span>
+              <span className="text-[#7A768F]">{t('main.colColor')}</span>
               <span className="inline-flex items-center gap-1.5 font-bold text-[#242333]">
                 {swatch && <span className="h-3 w-3 rounded-full border border-slate-300" style={{ backgroundColor: swatch }} />}
                 <span>{colorName || '—'}</span>
@@ -442,31 +443,31 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="text-[#7A768F]">المستودع / الموقع</span>
+              <span className="text-[#7A768F]">{t('drawer.whLoc')}</span>
               <span className="font-bold text-[#242333]">
                 {roll.warehouse_name ?? '—'}
                 {roll.location_name ? ` · ${roll.location_name}` : ''}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="text-[#7A768F]">اللوط</span>
+              <span className="text-[#7A768F]">{t('main.colLot')}</span>
               <span className="font-mono font-bold text-[#242333]" dir="ltr">{roll.lot_no || '—'}</span>
             </div>
             {roll.batch_no && (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <span className="text-[#7A768F]">الدفعة / الباتش</span>
+                <span className="text-[#7A768F]">{t('drawer.batch')}</span>
                 <span className="font-mono font-bold text-[#242333]" dir="ltr">{roll.batch_no}</span>
               </div>
             )}
             {roll.supplier_name && (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <span className="text-[#7A768F]">المورد</span>
+                <span className="text-[#7A768F]">{t('drawer.supplier')}</span>
                 <span className="font-bold text-[#242333]">{roll.supplier_name}</span>
               </div>
             )}
             {roll.notes && (
               <div className="px-3 py-2">
-                <p className="text-[#7A768F]">ملاحظات</p>
+                <p className="text-[#7A768F]">{t('drawer.notes')}</p>
                 <p className="mt-0.5 text-[#242333]">{roll.notes}</p>
               </div>
             )}
@@ -476,23 +477,23 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
           {canSeeCost && (
             <div className="rounded-xl border border-[#E5E3EB] bg-white p-3 text-xs" data-testid="drawer-cost-section">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-[#5A5670]">التكلفة التقديرية</span>
+                <span className="font-bold text-[#5A5670]">{t('drawer.costTitle')}</span>
                 {missingCost && (
                   <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
                     <AlertTriangle className="h-3 w-3 text-amber-700" />
-                    بلا تكلفة
+                    {t('rolls.noCost')}
                   </span>
                 )}
               </div>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <div className="rounded-lg bg-[#F8F8FA] px-2.5 py-2 border border-[#ECEAF2]">
-                  <p className="text-[10px] text-[#7A768F]">تكلفة الوحدة ({unitInfo.unitLabel})</p>
+                  <p className="text-[10px] text-[#7A768F]">{t('drawer.unitCost')} ({t(`rolls.unit.${unitInfo.unit ?? 'none'}`)})</p>
                   <p className="mt-0.5 font-mono text-xs font-black text-[#242333] tabular-nums" dir="ltr">
                     {!missingCost && unitCostNum !== null ? `${unitCostNum.toFixed(4)} ${currency}`.trim() : '—'}
                   </p>
                 </div>
                 <div className="rounded-lg bg-[#F8F8FA] px-2.5 py-2 border border-[#ECEAF2]">
-                  <p className="text-[10px] text-[#7A768F]">القيمة التقديرية</p>
+                  <p className="text-[10px] text-[#7A768F]">{t('drawer.estValue')}</p>
                   <p className="mt-0.5 font-mono text-xs font-black text-[#54349A] tabular-nums" dir="ltr">
                     {estValue !== null ? `${estValue.toFixed(2)} ${currency}`.trim() : '—'}
                   </p>
@@ -509,7 +510,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#54349A] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#442880]"
             >
               <Printer className="h-3.5 w-3.5" />
-              طباعة الملصق
+              {t('drawer.printLabel')}
             </button>
             {canEdit ? (
               <button
@@ -518,7 +519,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
               >
                 <MoveRight className="h-3.5 w-3.5" />
-                نقل لمستودع
+                {t('drawer.move')}
               </button>
             ) : (
               <button
@@ -527,7 +528,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
               >
                 <HelpCircle className="h-3.5 w-3.5" />
-                تفسير الرقم
+                {t('rolls.explain')}
               </button>
             )}
             {canEdit && (
@@ -538,7 +539,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                  تعديل
+                  {t('main.editTooltip')}
                 </button>
                 <button
                   type="button"
@@ -546,7 +547,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
                 >
                   <ToggleLeft className="h-3.5 w-3.5" />
-                  تغيير الحالة
+                  {t('main.statusChangeTooltip')}
                 </button>
                 <button
                   type="button"
@@ -554,7 +555,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
                 >
                   <HelpCircle className="h-3.5 w-3.5" />
-                  تفسير الرقم
+                  {t('rolls.explain')}
                 </button>
                 {roll.status !== 'INACTIVE' && (
                   <button
@@ -563,7 +564,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
                   >
                     <PowerOff className="h-3.5 w-3.5" />
-                    تعطيل التوب
+                    {t('drawer.deactivate')}
                   </button>
                 )}
               </>
@@ -574,20 +575,20 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
           <div className="rounded-xl border border-[#E5E3EB] bg-white">
             <div className="flex items-center gap-1.5 border-b border-[#F0EEF5] px-3 py-2 text-xs font-bold text-[#242333]">
               <History className="h-3.5 w-3.5 text-[#54349A]" />
-              <span>آخر حركات التوب</span>
+              <span>{t('drawer.lastMoves')}</span>
             </div>
             <div className="max-h-60 overflow-y-auto px-3 py-2">
               {loadingMoves && (
                 <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-400">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  جاري التحميل...
+                  {t('main.loading')}
                 </div>
               )}
               {!loadingMoves && movesErr && (
                 <p className="py-3 text-center text-xs font-bold text-rose-600">{movesErr}</p>
               )}
               {!loadingMoves && !movesErr && movements.length === 0 && (
-                <p className="py-4 text-center text-xs text-slate-400">لا توجد حركات مسجّلة</p>
+                <p className="py-4 text-center text-xs text-slate-400">{t('drawer.noMoves')}</p>
               )}
               {!loadingMoves && !movesErr && movements.length > 0 && (
                 <ul className="divide-y divide-[#F3F1F7]">
@@ -599,14 +600,14 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
                     return (
                       <li key={mv.id} className="py-2 text-xs">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[#242333]">{rollMovementTypeLabelAr(mv.movement_type)}</span>
+                          <span className="font-bold text-[#242333]">{rollMovementTypeLabel(t, mv.movement_type)}</span>
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#54349A] tabular-nums">
                             {showLen && (
-                              <span><bdi dir="ltr">{ld > 0 ? '+' : ''}{ld.toFixed(2)}</bdi> م</span>
+                              <span><bdi dir="ltr">{ld > 0 ? '+' : ''}{ld.toFixed(2)}</bdi>{t('main.metersUnitSuffix')}</span>
                             )}
                             {showLen && showWt && <span className="text-[#C8C3D9]">·</span>}
                             {showWt && (
-                              <span><bdi dir="ltr">{wd > 0 ? '+' : ''}{wd.toFixed(2)}</bdi> كغ</span>
+                              <span><bdi dir="ltr">{wd > 0 ? '+' : ''}{wd.toFixed(2)}</bdi>{t('main.kgUnitSuffix')}</span>
                             )}
                             {!showLen && !showWt && <span>—</span>}
                           </span>
@@ -632,7 +633,7 @@ export const RollDetailDrawer: React.FC<RollDetailDrawerProps> = ({
             className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-3 py-2 text-xs font-bold text-[#242333] transition hover:bg-slate-50"
           >
             <ExternalLink className="h-3.5 w-3.5" />
-            فتح صفحة التوب الكاملة
+            {t('drawer.openPage')}
           </Link>
         </div>
       </aside>

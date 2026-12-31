@@ -1,4 +1,6 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Link } from 'react-router-dom';
 import { Calculator, ExternalLink, History, Info, Loader2, Lock } from 'lucide-react';
 import { ClotexModal } from './ClotexModal';
@@ -44,47 +46,10 @@ export interface NumberExplainModalProps {
   testId?: string;
 }
 
-export const ROLL_MOVEMENT_TYPE_LABELS_AR: Record<string, string> = {
-  OPENING: 'رصيد افتتاحي',
-  OPENING_BALANCE: 'رصيد افتتاحي',
-  PURCHASE_RECEIPT: 'استلام شراء',
-  MANUAL_CREATE: 'إدخال يدوي',
-  IN: 'إدخال مخزني',
-  INBOUND: 'إدخال مخزني',
-  RECEIPT: 'استلام',
-  OUT: 'إخراج مخزني',
-  OUTBOUND: 'إخراج مخزني',
-  TRANSFER_OUT: 'مناقلة صادرة',
-  TRANSFER_IN: 'مناقلة واردة',
-  TRANSFER: 'مناقلة مستودع',
-  LOCATION_MOVE: 'نقل موقع',
-  MOVE: 'نقل موقع',
-  RESERVE: 'حجز بضاعة',
-  RELEASE_RESERVATION: 'فك حجز',
-  UNRESERVE: 'فك حجز',
-  SALE: 'بيع',
-  CUT: 'قص',
-  RETURN: 'مرتجع',
-  SALE_RETURN: 'مرتجع مبيعات',
-  PURCHASE_RETURN: 'مرتجع مشتريات',
-  ADJUSTMENT: 'تسوية مخزون',
-  ADJUST: 'تسوية مخزون',
-  DAMAGE: 'تالف / إهلاك',
-  WASTE: 'إهلاك / تالف',
-  SCRAP: 'إهلاك / تالف',
-  STATUS_CHANGE: 'تغيير حالة',
-  EXTERNAL_JOB_SENT: 'إرسال مصنعية خارجية',
-  EXTERNAL_JOB_RETURNED: 'استلام مصنعية خارجية',
-  EXTERNAL_SEND: 'إرسال مصنعية خارجية',
-  EXTERNAL_RECEIVE: 'استلام مصنعية خارجية',
-  INTERNAL_PRODUCTION: 'إنتاج داخلي',
-  EDIT: 'تعديل بيانات التوب',
-};
-
-export function rollMovementTypeLabelAr(type: string | null | undefined): string {
+/** اسم حركة التوب بلغة الواجهة؛ النوع غير المعروف يظهر برمزه. */
+export function rollMovementTypeLabel(t: TFunction<'inventory'>, type: string | null | undefined): string {
   const key = String(type ?? '').trim().toUpperCase();
-  if (!key) return 'حركة مخزنية';
-  return ROLL_MOVEMENT_TYPE_LABELS_AR[key] ?? key;
+  return key ? t(`moveType.${key}`, { defaultValue: key }) : t('moveType.DEFAULT');
 }
 
 const VALUE_TONE_CLASS: Record<NonNullable<NumberExplainBreakdownItem['emphasis']>, string> = {
@@ -119,6 +84,7 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
   actionLink,
   testId = 'number-explain-modal',
 }) => {
+  const { t } = useTranslation('inventory');
   if (!open) return null;
 
   const hasHiddenSensitive = !canSeeCost && breakdown.some((b) => b.sensitive);
@@ -137,7 +103,7 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
             onClick={onClose}
             className="rounded-xl border border-[#E5E3EB] bg-white px-4 py-2 text-sm font-bold text-[#242333] hover:bg-[#F8F8FA]"
           >
-            إغلاق النافذة
+            {t('explain.close')}
           </button>
           {actionLink && (
             <Link
@@ -152,7 +118,7 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
         </>
       }
     >
-      <div className="space-y-4 text-right" dir="rtl">
+      <div className="space-y-4 text-start">
         {/* Highlight card */}
         <div className="rounded-2xl border border-[#E5E3EB] bg-[#F8F8FA] p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -178,13 +144,13 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
         <div className="space-y-2 rounded-xl border border-[#E5E3EB] bg-white p-3.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-[#54349A]">
             <Info className="h-4 w-4 shrink-0" />
-            <span>مصدر الرقم</span>
+            <span>{t('explain.source')}</span>
           </div>
           <p className="text-sm font-medium leading-6 text-[#242333]">{sourceLabel}</p>
           <div className="mt-2 rounded-lg border border-[#EFEDF4] bg-[#F8F8FA] px-3 py-2">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#68657A]">
               <Calculator className="h-3.5 w-3.5 text-[#54349A]" />
-              <span>المعادلة</span>
+              <span>{t('explain.formula')}</span>
             </div>
             <p className="mt-1 font-mono text-xs font-bold text-[#242333] leading-6">{formula}</p>
           </div>
@@ -194,7 +160,7 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
         {visibleBreakdown.length > 0 && (
           <div className="overflow-hidden rounded-xl border border-[#E5E3EB] bg-white">
             <div className="border-b border-[#EFEDF4] bg-[#F8F8FA] px-3.5 py-2 text-xs font-bold text-[#242333]">
-              تفصيل المكونات
+              {t('explain.parts')}
             </div>
             <dl className="divide-y divide-[#EFEDF4]">
               {visibleBreakdown.map((item, idx) => (
@@ -222,7 +188,7 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
             className="flex items-center gap-2 rounded-xl border border-[#E5E3EB] bg-[#F8F8FA] px-3.5 py-2.5 text-xs font-medium text-[#68657A]"
           >
             <Lock className="h-4 w-4 shrink-0 text-[#68657A]" />
-            <span>تفاصيل التكلفة والهامش مخفية حسب صلاحيات الدور.</span>
+            <span>{t('explain.costHidden')}</span>
           </div>
         )}
 
@@ -232,24 +198,24 @@ export const NumberExplainModal: React.FC<NumberExplainModalProps> = ({
             <div className="flex items-center justify-between border-b border-[#EFEDF4] bg-[#F8F8FA] px-3.5 py-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#242333]">
                 <History className="h-3.5 w-3.5 text-[#54349A]" />
-                <span>الحركات المرتبطة</span>
+                <span>{t('explain.moves')}</span>
               </span>
               {!loadingMovements && (
                 <span className="text-[11px] font-semibold text-[#68657A] tabular-nums">
-                  {movements.length} حركة
+                  {t('explain.moveCount', { n: movements.length })}
                 </span>
               )}
             </div>
             {loadingMovements ? (
               <div className="flex items-center justify-center gap-2 py-6 text-xs text-[#68657A]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#54349A]" />
-                <span>جارٍ تحميل الحركات…</span>
+                <span>{t('explain.loading')}</span>
               </div>
             ) : movementsError ? (
               <div className="px-3.5 py-4 text-xs font-bold text-rose-700">{movementsError}</div>
             ) : movements.length === 0 ? (
               <div className="px-3.5 py-5 text-center text-xs text-[#68657A]">
-                لا توجد حركات مسجّلة لهذا السجل.
+                {t('explain.noMoves')}
               </div>
             ) : (
               <ul className="max-h-56 divide-y divide-[#EFEDF4] overflow-y-auto">
