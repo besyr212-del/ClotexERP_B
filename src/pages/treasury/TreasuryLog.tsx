@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLiveRefresh } from '../../lib/liveSync';
+import { cashboxMovementText, cashboxNameText } from '../../lib/serverTextTr';
 import { fmtDate } from '../../lib/dateFormat';
 import { useTranslation } from 'react-i18next';
 import { Search, Filter, ArrowUpRight, ArrowDownRight, Loader2 } from 'lucide-react';
@@ -189,7 +190,7 @@ export const TreasuryLog = () => {
                         <div className="text-xs text-slate-400 mt-0.5">{partyTypeLabel(log.party_type)}</div>
                       ) : null}
                     </td>
-                    <td className="px-5 py-4 text-slate-900 font-semibold">{log.cashbox_name || '—'}</td>
+                    <td className="px-5 py-4 text-slate-900 font-semibold">{cashboxNameText(log.cashbox_name || '—')}</td>
                     <td className="px-5 py-4 text-slate-600">
                       <div>{isExpenseMovement(log.source_type) ? t('expenseLabel') : movementTypeLabel(log.movement_type)}</div>
                       {isExpenseMovement(log.source_type) ? (
@@ -216,8 +217,8 @@ export const TreasuryLog = () => {
                     <td className="px-5 py-4 font-mono text-slate-900 whitespace-nowrap">
                       {log.amount_usd ? `${Number(log.amount_usd).toLocaleString(undefined, { maximumFractionDigits: 2 })} USD` : '—'}
                     </td>
-                    <td className="px-5 py-4 text-slate-600 max-w-xs truncate" title={log.description}>
-                      {log.description}
+                    <td className="px-5 py-4 text-slate-600 max-w-xs truncate" title={cashboxMovementText(log.description)}>
+                      {cashboxMovementText(log.description)}
                     </td>
                   </tr>
                 ))

@@ -9,6 +9,7 @@ import { savePreferredCurrency, useDefaultCurrency } from '../../hooks/useDefaul
 import { todayYmd } from '../../lib/businessDate';
 import { fmtDate } from '../../lib/dateFormat';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
+import { cashboxNameText } from '../../lib/serverTextTr';
 import { DateInput } from '../common/DateInput';
 import { useToast } from '../NonBlockingToast';
 import { CheckImageInput } from './CheckEntryFields';
@@ -21,7 +22,7 @@ import { amountOf, Effects, Field, FIELD, FormDialog, LABEL, LINK, Money, type E
 interface ActionProps { check: CheckDto; boxes: CashboxDto[]; onClose: () => void; onDone: () => void; onStale: () => void }
 
 const balance = (b: CashboxDto) => Number(b.current_balance) || 0;
-const change = (b: CashboxDto, delta: number): EffectRow => ({ key: b.id, label: b.name, before: balance(b), after: balance(b) + delta, currency: b.currency_code });
+const change = (b: CashboxDto, delta: number): EffectRow => ({ key: b.id, label: cashboxNameText(b.name), before: balance(b), after: balance(b) + delta, currency: b.currency_code });
 
 export const partyLabel = (c: CheckDto) => c.party_name || c.account_holder_name || '—';
 

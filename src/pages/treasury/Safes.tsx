@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeftRight, Ban, Loader2, Plus } from 'lucide-react';
 import { useLiveRefresh } from '../../lib/liveSync';
 import { fmtDate } from '../../lib/dateFormat';
-import { cashboxMovementText } from '../../lib/serverTextTr';
+import { cashboxMovementText, cashboxNameText } from '../../lib/serverTextTr';
 import { normalizeSearch } from '../../lib/searchNormalize';
 import { roundMoney2 } from '../../lib/statements/moneyRound';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
@@ -151,7 +151,7 @@ export const Safes = () => {
                     <button key={b.id} type="button" data-testid={`box-card-${b.code}`} onClick={() => setOpenId(b.id)}
                       className={`grid min-w-0 content-start gap-0.5 rounded-xl border border-[#E5E3EB] p-3.5 text-start transition hover:border-[#B9A9DC] focus-visible:outline-2 focus-visible:outline-[#54349A] max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center ${b.is_active ? 'bg-white' : 'bg-transparent'}`}>
                       <span className="flex min-w-0 items-start justify-between gap-2 max-sm:block">
-                        <b className="min-w-0 break-words text-base"><bdi>{b.name}</bdi></b> <Tag kind={b.is_active ? b.account_kind : undefined}>{b.is_active ? t(`kindShort.${b.account_kind}`) : t('suspended')}</Tag>
+                        <b className="min-w-0 break-words text-base"><bdi>{cashboxNameText(b.name)}</bdi></b> <Tag kind={b.is_active ? b.account_kind : undefined}>{b.is_active ? t(`kindShort.${b.account_kind}`) : t('suspended')}</Tag>
                       </span>
                       <span className={`text-[26px] font-extrabold leading-snug max-sm:text-end max-sm:text-[21px] ${Number(b.current_balance) < 0 ? 'text-rose-700' : b.is_active ? '' : 'text-[#68657A]'}`}><Money value={b.current_balance} currency={b.currency_code} /></span>
                       {last && (m || last.complete) && (
