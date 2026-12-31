@@ -9,7 +9,7 @@ import { createReturnedRoll } from './externalReturnRoll.js';
 import { collectBarcodeConflicts, barcodeConflictError } from '../utils/rollHelpers.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { insertAuditLog } from './auditLogService.js';
-import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl } from './glPostingService.js';
+import { postExternalServiceInvoiceToGl, reverseExternalServiceInvoiceGl, reverseJournalBySource } from './glPostingService.js';
 import { reverseInvoiceRevisions } from './externalServiceInvoiceRevision.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 
@@ -980,7 +980,7 @@ export async function voidServiceInvoice(db: PoolClient, companyId: string, user
   if (!inv) fail('الفاتورة غير موجودة', 'NOT_FOUND');
   if (inv.status === 'VOIDED') fail('الفاتورة ملغاة مسبقاً', 'INVALID_STATE');
   const loads = (await db.query(
-    `SELECT l.id, l.roll_id, l.delta_per_m::float AS delta, l.remaining_len_m::float AS rem, l.capitalized_amount::float AS cap, r.status, r.length_m::float AS cur_len
+    `SELECT l.id, l.roll_id, l.reclassified_at, l.delta_per_m::float AS delta, l.remaining_len_m::float AS rem, l.capitalized_amount::float AS cap, r.status, r.length_m::float AS cur_len
        FROM external_service_cost_loads l JOIN fabric_rolls r ON r.id=l.roll_id WHERE l.company_id=$1 AND l.invoice_id=$2 AND l.reversed_at IS NULL FOR UPDATE OF r`, [companyId, invoiceId])).rows;
   for (const l of loads) if (l.cap > 0 && (!CAP_STATUSES.includes(l.status) || Math.abs(l.cur_len - l.rem) > 0.0005)) fail('بيع أو تغيّر جزء من البضاعة المحمَّل عليها بعد تحميل التكلفة؛ لا يمكن إلغاء الفاتورة تلقائياً (استخدم تسوية يدوية)', 'INVALID_STATE');
   await reverseExternalServiceInvoiceGl(db, { companyId, invoiceId, invoiceNo: inv.invoice_no, userId });
@@ -988,6 +988,8 @@ export async function voidServiceInvoice(db: PoolClient, companyId: string, user
   await reverseInvoiceRevisions(db, companyId, userId, invoiceId, inv.invoice_no);
   for (const l of loads) {
     if (l.cap > 0 && l.delta > 0) await db.query('UPDATE fabric_rolls SET unit_cost=GREATEST(0, unit_cost-$3), updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, l.delta]);
+    if (l.reclassified_at) await reverseJournalBySource(db, { companyId, originalSourceType: 'EXTERNAL_JOB_FEE_ADJUSTMENT', originalSourceId: l.id, reversalSourceType: 'EXTERNAL_JOB_FEE_REVERSAL', reversalSourceId: l.id,
+      description: `عكس تحميل أجرة مصنعية بعد تسعير الخامة — ${inv.invoice_no}`, userId });
     await db.query('UPDATE external_service_cost_loads SET reversed_at=now() WHERE id=$1', [l.id]);
   }
   await db.query(`UPDATE external_service_invoices SET status='VOIDED', voided_by=$3, voided_at=now() WHERE id=$1 AND company_id=$2`, [invoiceId, companyId, userId]);

@@ -1678,6 +1678,12 @@ async function clearAndRepostSalesInvoiceGl(
        AND source_id IN (SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2)`,
     [companyId, invoiceId],
   );
+  // وكذلك فروق تعديل السعر: السطر المعدَّل يأخذ تكلفة التوب الحالية كاملة
+  await client.query(
+    `WITH gone AS (DELETE FROM sales_cost_adjustments WHERE company_id=$1 AND sales_invoice_line_id IN (SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id=$2) RETURNING id)
+     DELETE FROM journal_entries WHERE company_id=$1 AND source_type IN ('COST_ADJUSTMENT', 'COST_ADJUSTMENT_REVERSAL') AND source_id IN (SELECT id FROM gone)`,
+    [companyId, invoiceId],
+  );
 }
 
 export async function updateSalesInvoiceConfirmed(

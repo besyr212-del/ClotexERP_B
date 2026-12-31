@@ -222,6 +222,13 @@ export async function getEntrySource(db: Db, companyId: string, entryId: string)
           FROM inventory_movements m JOIN return_invoices i ON i.id=m.reference_id AND i.company_id=m.company_id WHERE m.id=$1 AND m.company_id=$2 AND m.reference_type='RETURN_INVOICE'`);
       if (r) summary = { docNo: r.doc_no, date: d10(r.doc_date), party: null, amount: r.amount == null ? null : Number(r.amount), currency: r.amount == null ? null : 'USD', status: r.status,
         description: 'تكلفة وصلت بعد اعتماد تكلفة الإنتاج', openPath: r.invoice_id ? `/invoices/sales/${r.invoice_id}/edit` : '/invoices/returns' };
+    } else if (st === 'COST_ADJUSTMENT' || st === 'COST_ADJUSTMENT_REVERSAL') {
+      const r = await one(`SELECT i.id AS invoice_id, COALESCE(i.invoice_no,x.return_no) AS doc_no, COALESCE(i.invoice_date,x.return_date) AS doc_date, a.amount_usd AS amount, COALESCE(i.document_status,x.status) AS status, a.reason, a.snapshot_updated
+          FROM sales_cost_adjustments a LEFT JOIN sales_invoice_lines l ON l.id=a.sales_invoice_line_id LEFT JOIN sales_invoices i ON i.id=l.invoice_id
+          LEFT JOIN inventory_movements m ON m.id=a.return_movement_id LEFT JOIN return_invoices x ON x.id=m.reference_id WHERE a.id=$1 AND a.company_id=$2`);
+      if (r) summary = { docNo: r.doc_no, date: d10(r.doc_date), party: null, amount: Number(r.amount), currency: 'USD', status: r.status,
+        description: `${r.reason === 'GENERAL_PRICE' ? 'تعديل السعر العام للخامة بعد البيع' : r.reason === 'PRODUCTION_COST' ? 'تكلفة الإنتاج الفعلية حلّت محل السعر المؤقت' : 'سعر حقيقي حلّ محل السعر العام'}${r.snapshot_updated ? '' : ' — الفاتورة بشهر مقفل'}`,
+        openPath: r.invoice_id ? `/invoices/sales/${r.invoice_id}/edit` : '/invoices/returns' };
     } else if (st === 'SALES_INVOICE' || st === 'SALES_INVOICE_REVERSAL') {
       summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/sales/${sid}/edit` };
     } else if (st === 'PURCHASE_INVOICE' || st === 'PURCHASE_INVOICE_REVERSAL') {

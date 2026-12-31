@@ -67,5 +67,7 @@
   "sourceType.payrollReversal": "Maaş Ters Kaydı",
   "sourceType.manual": "Manuel Kayıt",
   "sourceType.opening": "Açılış",
-  "sourceType.system": "Sistem"
+  "sourceType.system": "Sistem",
+  "sourceType.costAdjustment": "Fiyat değişikliği sonrası maliyet farkı",
+  "sourceType.costAdjustmentReversal": "Maliyet farkı iptali"
 }

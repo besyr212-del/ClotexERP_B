@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { convertCost, releaseGeneralCost } from './generalFabricCostService.js';
 
 const YARD = 0.9144;
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -46,6 +47,16 @@ export function legacyCosts(current: number | null, linePrice: number, lineCost:
   return near(linePrice, lineCost) ? [] : [linePrice];
 }
 
+/** سعر الفاتورة يحل محل السعر العام على التوب، ويبقى ما حُمّل عليه من أجرة مصنعية (C-046). لا أثر على توب بلا سعر عام. */
+export async function replaceGeneralBase(client: PoolClient, companyId: string, rollId: string, price: number, currency: string, userId: string | null = null): Promise<boolean> {
+  const r = (await client.query<{ unit: number | null; base: number; ccy: string | null }>(
+    'SELECT unit_cost::float AS unit, general_cost_base::float AS base, currency_code AS ccy FROM fabric_rolls WHERE id=$1 AND company_id=$2 AND general_cost_item_id IS NOT NULL FOR UPDATE', [rollId, companyId])).rows[0];
+  if (!r || !(price > 0)) return false;
+  const fees = Math.max(0, (r.unit ?? 0) - r.base);
+  await releaseGeneralCost(client, companyId, userId, [{ rollId, newUnit: price + (await convertCost(client, companyId, fees, r.ccy, currency)), currency }]);
+  return true;
+}
+
 type PriceEdit = { at?: string; from?: number; to?: number; rollCost?: boolean };
 
 /** أسعار سابقة لم يصل تعديلها إلى تكلفة التوب: تعديلات المسودة، أو تعديل قبل إصلاح الربط. تتوقف عند آخر تعديل وصل. */
@@ -83,14 +94,14 @@ export async function syncPurchaseLineRollCost(
     await client.query(
       `UPDATE purchase_invoice_lines SET metadata = jsonb_set(metadata, '{priceEdits,-1,rollCost}', 'true'::jsonb, true) WHERE id=$1 AND company_id=$2`, [lineId, companyId]);
   }
-  const rolls = (await client.query<RollMeasure & { id: string; unit_cost: string | null; currency_code: string | null; loaded: boolean }>(
+  const rolls = (await client.query<RollMeasure & { id: string; unit_cost: string | null; currency_code: string | null; general_base: number | null; loaded: boolean }>(
     `WITH RECURSIVE linked AS (
        (SELECT $3::uuid AS id WHERE $3::uuid IS NOT NULL
         UNION SELECT id FROM fabric_rolls WHERE company_id=$1 AND purchase_invoice_line_id=$2
         UNION SELECT unnest(rl.roll_ids) FROM purchase_receipt_lines rl WHERE rl.company_id=$1 AND rl.invoice_line_id=$2)
        UNION
        SELECT child.id FROM fabric_rolls child JOIN linked ON child.cut_from_roll_id=linked.id WHERE child.company_id=$1)
-     SELECT fr.id, fr.entry_basis, fr.length_m::text, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code,
+     SELECT fr.id, fr.entry_basis, fr.length_m::text, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::float AS general_base,
             ${rollCostLoadedSql('fr')} AS loaded
        FROM fabric_rolls fr JOIN linked ON linked.id=fr.id WHERE fr.company_id=$1 ORDER BY fr.id FOR UPDATE OF fr`,
     [companyId, lineId, line.fabric_roll_id])).rows;
@@ -98,6 +109,10 @@ export async function syncPurchaseLineRollCost(
     if (opts.cutPiecesOnly && r.id === line.fabric_roll_id) continue;
     const now = rollUnitCostFromLinePrice(r, line.unit, price);
     if (now == null) continue;
+    if (r.general_base != null) {
+      if (now > 0) await replaceGeneralBase(client, companyId, r.id, now, currency);
+      continue;
+    }
     const current = r.unit_cost == null ? null : Number(r.unit_cost);
     const at = (p: number, unit: string) => rollUnitCostFromLinePrice(r, unit, p) ?? 0;
     const editedFrom = from ? at(from.price, from.unit) : null;

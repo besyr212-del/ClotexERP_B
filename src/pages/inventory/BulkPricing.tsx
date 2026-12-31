@@ -14,6 +14,7 @@ import {
   Square,
 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { GeneralFabricCosts } from './GeneralFabricCosts';
 import {
   finalizeBulkPurchaseAfterPricing,
   listFabricPricingGroups,
@@ -45,7 +46,31 @@ const fmtPriceOrDash = (value: string | number | null | undefined, digits = 4) =
   return n > 0 ? fmt(n, digits) : '—';
 };
 
+/** تبويبان: السعر العام للخامة (C-046)، والتسعير الجماعي للأتواب الموجودة. متابعة الاستيراد تفتح الثاني مباشرة. */
 export const BulkPricing = () => {
+  const { t } = useTranslation('bulkPricing');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const importMode = searchParams.get('mode') === 'import';
+  const general = !importMode && searchParams.get('tab') === 'general';
+  const open = (tab: string) => setSearchParams((current) => { const next = new URLSearchParams(current); next.set('tab', tab); return next; }, { replace: true });
+  return (
+    <div className="space-y-4">
+      {!importMode && (
+        <div role="tablist" className="max-w-7xl mx-auto flex gap-2">
+          {([['rolls', t('general.tabRolls'), !general], ['general', t('general.tabGeneral'), general]] as const).map(([tab, label, active]) => (
+            <button key={tab} type="button" role="tab" aria-selected={active} onClick={() => open(tab)}
+              className={`px-4 py-2 rounded-lg text-sm font-bold border ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {general ? <div className="max-w-7xl mx-auto"><GeneralFabricCosts /></div> : <RollBulkPricing />}
+    </div>
+  );
+};
+
+const RollBulkPricing = () => {
   const { defaultCurrency } = useDefaultCurrency();
   const { t } = useTranslation('bulkPricing');
   const [searchParams] = useSearchParams();

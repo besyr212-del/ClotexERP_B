@@ -96,5 +96,7 @@
   "sourceType.inventoryWaste": "إهلاك وتوالف مخزون",
   "sourceType.inventoryWasteReversal": "عكس إهلاك مخزون",
   "sourceType.inventoryOpening": "إدخال مخزون افتتاحي",
-  "sourceType.inventoryOpeningReversal": "عكس مخزون افتتاحي"
+  "sourceType.inventoryOpeningReversal": "عكس مخزون افتتاحي",
+  "sourceType.costAdjustment": "فرق تكلفة بعد تعديل السعر",
+  "sourceType.costAdjustmentReversal": "عكس فرق تكلفة"
 }

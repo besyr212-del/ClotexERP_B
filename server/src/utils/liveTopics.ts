@@ -15,6 +15,7 @@ export function topicsForWrite(method: string, url: string): string[] {
   else if (has('stock-reservations')) add('reservations', 'sales', 'inventory', 'pricing');
   // القص يبيع: بسعر ينشئ فاتورة، وبلا سعر يدخل قائمة التسعير
   else if (has('inventory/rolls/cut')) add('inventory', 'sales', 'pricing', 'customers', 'accounts', 'treasury');
+  else if (has('inventory/rolls/general-costs')) add('inventory', 'sales', 'accounts', 'external', 'pricing');
   else if (has('customer-orders')) add('orders', 'reservations', 'inventory', 'customers');
   else if (has('samples', 'sample-work', 'direct-mfg')) add('samples', 'orders', 'production', 'inventory');
   else if (has('supplier-external', 'external-jobs', 'external-billing', 'external-job-matching', 'intake-operations', 'intake-dispatch-slips', 'stock-cuts', 'inspection', 'inventory-movements-log', 'manufacturing')) add('external', 'inventory', 'suppliers', 'accounts', 'production', 'pricing');

@@ -17,6 +17,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { postOpeningRollToGl } from '../services/glPostingService.js';
 import { confirmPurchaseInvoice, createPurchaseInvoice } from '../services/purchaseInvoiceService.js';
 import { repairRollStuckAfterVoidedSale } from '../services/salesInvoiceService.js';
+import { generalFabricCostHistory, listGeneralFabricCosts, releaseGeneralCost, setGeneralFabricCost } from '../services/generalFabricCostService.js';
 import { cutAndSellBatch, cutAndSellRoll, getCutDispatch, listCutDispatches, listRollCuts, priceCutDispatch, cancelRollCut, priceRollCut } from '../services/rollCutService.js';
 import type { FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
@@ -991,6 +992,39 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
+  // C-046: السعر العام للخامة، لمن يرى التكاليف فقط
+  app.get('/general-costs', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
+    const q = z.object({ search: z.string().max(120).optional().default(''), missing: z.enum(['0', '1']).optional() }).safeParse(req.query);
+    if (!q.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await listGeneralFabricCosts(getPool(), req.user!.companyId, q.data.search, q.data.missing === '1') });
+  });
+  app.get('/general-costs/:itemId/history', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية عرض التكاليف', 'FORBIDDEN');
+    const p = z.object({ itemId: z.string().uuid() }).safeParse(req.params);
+    if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    return reply.send({ ok: true, data: await generalFabricCostHistory(getPool(), req.user!.companyId, p.data.itemId) });
+  });
+  app.post('/general-costs', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeInventoryCost(req.user)) return sendError(reply, 403, 'لا تملك صلاحية تعديل التكاليف', 'FORBIDDEN');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const data = await setGeneralFabricCost(client, req.user!.companyId, req.user!.sub, req.body);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      if (e instanceof z.ZodError) return sendError(reply, 400, e.errors[0]?.message || ArabicErrors.validation, 'VALIDATION');
+      const code = (e as { code?: string }).code;
+      if (code === 'NOT_FOUND') return sendError(reply, 404, (e as Error).message, code);
+      if (code === 'VALIDATION') return sendError(reply, 400, (e as Error).message, code);
+      throw e;
+    } finally {
+      client.release();
+    }
+  });
+
   app.patch('/bulk-pricing', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub: userId } = req.user!;
     const parsed = bulkPricingSchema.safeParse(req.body);
@@ -1058,6 +1092,12 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
           }
         }
 
+        // توب يحمل السعر العام: السعر المُدخل هنا يصير سعره الخاص، والفرق يصل إلى ما بيع منه
+        if (unitCost > 0) {
+          const general = (await client.query<{ id: string }>(`SELECT fr.id FROM fabric_rolls fr WHERE ${filterWhere} AND fr.general_cost_item_id IS NOT NULL`, filterParams)).rows;
+          await releaseGeneralCost(client, companyId, userId, general.map((r) => ({ rollId: r.id, newUnit: unitCost, currency: null })));
+        } else filterConds.push('fr.general_cost_item_id IS NULL');
+
         // Append unitCost as the last placeholder for the UPDATE.
         const updateParams = [...filterParams, unitCost];
         const unitCostPlaceholder = `$${p}::numeric`;
@@ -1065,7 +1105,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         const rollResult = await client.query(
           `UPDATE fabric_rolls fr
            SET unit_cost = ${unitCostPlaceholder}, updated_at = now()
-           WHERE ${filterWhere}
+           WHERE ${filterConds.join(' AND ')}
            RETURNING fr.id`,
           updateParams,
         );
@@ -1338,7 +1378,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         unit_cost: string | null;
       }>(
         `SELECT fr.id, fr.item_id, fr.warehouse_id, w.name AS warehouse_name,
-                fi.name AS item_name, fr.length_m, fr.unit_cost
+                fi.name AS item_name, fr.length_m,
+                -- السعر العام للخامة ليس سعر المورد: لا تُنشأ منه فاتورة شراء
+                CASE WHEN fr.general_cost_item_id IS NULL THEN fr.unit_cost END AS unit_cost
          FROM fabric_rolls fr
          INNER JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
          LEFT JOIN warehouses w ON w.id = fr.warehouse_id
@@ -2080,6 +2122,14 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      // تكلفة كُتبت يدوياً على توب يحمل السعر العام: تصير تكلفته الخاصة. النموذج يعيد الرقم نفسه أحياناً، فلا يُعدّ ذلك تسعيراً.
+      if (d.unitCost != null) {
+        const g = (await client.query<{ unit: number | null }>('SELECT unit_cost::float AS unit FROM fabric_rolls WHERE id=$1 AND company_id=$2 AND general_cost_item_id IS NOT NULL FOR UPDATE', [id, companyId])).rows[0];
+        if (g && Math.abs((g.unit ?? 0) - d.unitCost) <= 0.00005) { d.currencyCode = undefined; d.unitCost = undefined; }
+        else if (g && d.unitCost > 0) await releaseGeneralCost(client, companyId, userId, [{ rollId: id, newUnit: d.unitCost, currency: d.currencyCode ?? null }]);
+        else if (g) d.unitCost = undefined;
+      }
 
       const rollRow = await client.query(
         `UPDATE fabric_rolls SET

@@ -1,6 +1,7 @@
 import {payrollCostBasis,payrollAllocationSnapshot} from './manufacturingFinancialSourcesService.js';
 import { productionOrdersOfRolls } from './uncostedProductionService.js';
 import { applyLateProductionCost } from './lateManufacturingCostService.js';
+import { releaseGeneralCost } from './generalFabricCostService.js';
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -266,6 +267,10 @@ export async function finalizeManufacturingCost(db: Db, company: string, user: s
         fail('كمية الناتج أو إجمالي التكلفة غير صالح');
     // Freeze original breakdown and allocate the entire amount, including waste, exactly once.
     await db.query(`INSERT INTO manufacturing_cost_closures(company_id,work_order_id,total_usd,accepted_length_m,unit_cost_usd,breakdown,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)`, [company, order, report.totalUsd, report.acceptedLengthM, report.unitCostUsd, JSON.stringify(report.breakdown), user]);
+    // السعر العام للخامة كان مؤقتاً: تحل محله التكلفة الفعلية، والفرق يصل إلى ما بيع به
+    const costedM = new Map(report.rolls.map(r => [String(r.id), Number(r.costed_m)]));
+    const temporary = await releaseGeneralCost(db as PoolClient, company, user, family.map(id => ({ rollId: id, currency: 'USD',
+        newUnit: costedM.has(id) ? Number(report.totalUsd) / Number(report.acceptedLengthM) : Number(report.unitCostUsd) })), 'PRODUCTION_COST');
     let allocated = 0;
     for (const [i, roll] of report.rolls.entries()) {
         const amount = i === report.rolls.length - 1 ? money(report.totalUsd - allocated) : money(report.totalUsd * Number(roll.costed_m) / report.acceptedLengthM);
@@ -277,7 +282,7 @@ export async function finalizeManufacturingCost(db: Db, company: string, user: s
     await db.query(`UPDATE fabric_rolls r SET unit_cost=$3,currency_code='USD',updated_at=now() WHERE r.company_id=$1 AND r.id=ANY($2::uuid[]) AND r.status IN ('AVAILABLE','RESERVED','SOLD')
       AND NOT EXISTS(SELECT 1 FROM manufacturing_cost_allocations a WHERE a.company_id=$1 AND a.work_order_id=$4 AND a.roll_id=r.id)`, [company, family, report.unitCostUsd, order]);
     // ما بيع أو أُرجع قبل الاعتماد يأخذ تكلفته وقيده الآن، مرة واحدة.
-    await applyLateProductionCost(db as PoolClient, { companyId: company, userId: user, rollIds: family });
+    await applyLateProductionCost(db as PoolClient, { companyId: company, userId: user, rollIds: family, skipReturns: temporary });
     return { totalUsd: report.totalUsd, acceptedLengthM: report.acceptedLengthM, unitCostUsd: report.unitCostUsd };
 }
 

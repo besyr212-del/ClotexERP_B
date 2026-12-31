@@ -11,6 +11,7 @@ import { findOrCreateColor } from './purchaseInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { assertNoQualityHold } from './externalJobQualityHold.js';
 import { createReturnedRoll } from './externalReturnRoll.js';
+import { inheritGeneralCost } from './generalFabricCostService.js';
 import { assertBranchPricingCurrency, assertNoServiceBilling, insertJobServices, jobServiceInput, listSupplierServices, normalizeJobServices, syncBillingLines } from './externalMfgService.js';
 import {
   AUTO_RECEIPT_EXCESS_PREFIX,
@@ -500,6 +501,7 @@ export async function editManufacturingReceiptRolls(db: Db, companyId: string, u
         source: { lineId: source.id, rollId: source.roll_id, barcode: source.sent_barcode } });
       await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, made.returnLineId]);
       for (const sl of slices) await db.query('INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)', [companyId, o.jobId, made.returnLineId, sl.line.id, sl.milli / 1000]);
+      await inheritGeneralCost(db, companyId, made.rollId, slices.map((sl) => ({ rollId: String(sl.line.roll_id), qty: sl.milli })), false);
       for (const sid of services) await db.query('INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES($1,$2)', [made.returnLineId, sid]);
       await db.query('INSERT INTO intake_dispatch_slip_lines(slip_id,fabric_roll_id) VALUES($1,$2)', [o.slipId, made.rollId]);
       audit.push({ barcode: `${made.barcode}|إضافة للإرسالية`, before: '—', after: `${a.value} ${unit}` });
@@ -1038,7 +1040,8 @@ export async function receiveManufacturingBatch(
     // رول يغطي أكثر من بند: تكلفة الوحدة متوسط مرجّح بالأمتار إن اتحدت العملة وتوفرت التكلفة، وإلا تكلفة البند الأساسي.
     const lineCost = (sl: Slice) => sl.line.sent_unit_cost ?? sl.line.unit_cost;
     const lineCcy = (sl: Slice) => String(sl.line.sent_currency_code ?? sl.line.currency_code);
-    const unitCost = slices.length > 1 && slices.every(sl => lineCost(sl) != null && lineCcy(sl) === lineCcy(slices[0]))
+    const averaged = slices.length > 1 && slices.every(sl => lineCost(sl) != null && lineCcy(sl) === lineCcy(slices[0]));
+    const unitCost = averaged
       ? Math.round(slices.reduce((n, sl) => n + Number(lineCost(sl)) * sl.milli, 0) / slices.reduce((n, sl) => n + sl.milli, 0) * 10000) / 10000
       : lineCost(slices[0]);
     // التعريف الفعلي للتوب (باركود/جودة/لون/خامة/مستودع/حركة) بدالة واحدة مشتركة مع الاستلام المرحّل.
@@ -1054,6 +1057,7 @@ export async function receiveManufacturingBatch(
     await db.query('DELETE FROM external_job_return_allocations WHERE company_id=$1 AND return_line_id=$2', [companyId, returnLine.id]);
     for (const sl of slices) await db.query(`INSERT INTO external_job_return_allocations(company_id,job_id,return_line_id,source_line_id,length_m) VALUES($1,$2,$3,$4,$5)`,
       [companyId, jobId, returnLine.id, sl.line.id, sl.milli / 1000]);
+    await inheritGeneralCost(db, companyId, roll.id, slices.map(sl => ({ rollId: String(sl.line.roll_id), qty: sl.milli })), averaged);
     // الخدمات المنفذة فعلاً على هذا التوب فقط (لا يُفترض تنفيذ كل الخدمات على كل الأتواب).
     const exec = new Set<string>([...(l.serviceIds ?? input.completedServiceIds), ...((l.extraServiceIds ?? []).map(c => extraMap.get(c)).filter((x): x is string => !!x))]);
     for (const sid of exec) { await db.query('INSERT INTO external_job_return_line_services(return_line_id,service_id) VALUES($1,$2)', [returnLine.id, sid]); executedAll.add(sid); }

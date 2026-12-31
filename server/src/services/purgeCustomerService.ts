@@ -302,7 +302,10 @@ export async function purgeCustomerAccount(
     const lateCogsIds = (
       await client.query<{ id: string }>(
         `SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id = ANY($2::uuid[])
-         UNION ALL SELECT id FROM inventory_movements WHERE company_id=$1 AND reference_type='RETURN_INVOICE' AND reference_id = ANY($3::uuid[])`,
+         UNION ALL SELECT id FROM inventory_movements WHERE company_id=$1 AND reference_type='RETURN_INVOICE' AND reference_id = ANY($3::uuid[])
+         UNION ALL SELECT a.id FROM sales_cost_adjustments a WHERE a.company_id=$1 AND (
+           a.sales_invoice_line_id IN (SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id = ANY($2::uuid[]))
+           OR a.return_movement_id IN (SELECT id FROM inventory_movements WHERE company_id=$1 AND reference_type='RETURN_INVOICE' AND reference_id = ANY($3::uuid[])))`,
         [companyId, allInvoiceIds, allReturnIds],
       )
     ).rows.map((r) => r.id);

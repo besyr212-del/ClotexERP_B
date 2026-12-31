@@ -300,7 +300,7 @@ async function evaluateBatch(
             COALESCE(w.is_active, false) AS warehouse_active,
             fr.status, fr.entry_basis, fr.length_m,
             fr.actual_weight_kg, fr.calculated_weight_kg,
-            fr.unit_cost, fr.purchase_invoice_no, fr.supplier_id, fr.intake_operation_id, fr.import_batch_id,
+            CASE WHEN fr.general_cost_item_id IS NULL THEN fr.unit_cost END AS unit_cost, fr.purchase_invoice_no, fr.supplier_id, fr.intake_operation_id, fr.import_batch_id,
             EXISTS (
               SELECT 1 FROM fabric_rolls dup
                WHERE dup.company_id = fr.company_id

@@ -1134,6 +1134,46 @@ export async function postLateCogsToGl(
   });
 }
 
+/** قيد فرق التكلفة (C-046): تعديل السعر بعد البيع أو المرتجع. موجب = زيادة تكلفة المبيعات، وسالب = نقصها. */
+export async function postCostAdjustmentToGl(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; adjustmentId: string; documentNo: string; isReturn: boolean; entryDate: string; amountUsd: number },
+): Promise<void> {
+  const amount = round2(Math.abs(input.amountUsd));
+  if (!(amount > 0)) return;
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  const cogsId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.COGS);
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const up = input.amountUsd > 0;
+  const description = `فرق تكلفة — ${input.isReturn ? 'مرتجع' : 'فاتورة مبيعات'} ${input.documentNo}`;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.entryDate, description, sourceType: 'COST_ADJUSTMENT', sourceId: input.adjustmentId, userId: input.userId,
+    lines: [
+      { glAccountId: up ? cogsId : invId, debit: amount, credit: 0, currencyCode: 'USD', description },
+      { glAccountId: up ? invId : cogsId, debit: 0, credit: amount, currencyCode: 'USD', description },
+    ],
+  });
+}
+
+/** أجرة مصنعية نزلت مصروفاً لأن التوب كان بلا تكلفة: تُنقل إلى المخزون حين يوضع سعر خامته. مصدر القيد = سطر التحميل. */
+export async function postReclassifiedJobFeeToGl(
+  client: PoolClient,
+  input: { companyId: string; userId: string | null; loadId: string; invoiceNo: string; entryDate: string; amount: number; currencyCode: string },
+): Promise<void> {
+  if (!(input.amount > 0)) return;
+  await ensureCompanyInvoiceGlAccounts(client, input.companyId);
+  const invId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.INVENTORY);
+  const feeId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.EXTERNAL_JOB_FEE_EXPENSE);
+  const description = `تحميل أجرة مصنعية على المخزون بعد تسعير الخامة — ${input.invoiceNo}`;
+  await insertBalancedJournal(client, {
+    companyId: input.companyId, entryDate: input.entryDate, description, sourceType: 'EXTERNAL_JOB_FEE_ADJUSTMENT', sourceId: input.loadId, userId: input.userId,
+    lines: [
+      { glAccountId: invId, debit: input.amount, credit: 0, currencyCode: input.currencyCode, description },
+      { glAccountId: feeId, debit: 0, credit: input.amount, currencyCode: input.currencyCode, description },
+    ],
+  });
+}
+
 /** إلغاء فاتورة/مرتجع: تُعكس قيود تكلفتها المتأخرة معها (إن وُجدت). */
 async function reverseLateCogs(
   client: PoolClient,
@@ -1147,6 +1187,16 @@ async function reverseLateCogs(
       companyId: input.companyId, originalSourceType: 'LATE_COGS', originalSourceId: r.source_id,
       reversalSourceType: 'LATE_COGS_REVERSAL', reversalSourceId: r.source_id,
       description: `عكس تكلفة متأخرة — ${input.documentNo}`, userId: input.userId,
+    });
+  }
+  const adjustments = (await client.query<{ id: string }>(
+    `SELECT id FROM sales_cost_adjustments WHERE company_id=$1 AND (sales_invoice_line_id IN (${input.sourceSql}) OR return_movement_id IN (${input.sourceSql})) ORDER BY id`,
+    [input.companyId, input.documentId])).rows;
+  for (const a of adjustments) {
+    await reverseJournalBySource(client, {
+      companyId: input.companyId, originalSourceType: 'COST_ADJUSTMENT', originalSourceId: a.id,
+      reversalSourceType: 'COST_ADJUSTMENT_REVERSAL', reversalSourceId: a.id,
+      description: `عكس فرق تكلفة — ${input.documentNo}`, userId: input.userId,
     });
   }
 }
