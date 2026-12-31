@@ -13,7 +13,7 @@ import { DateInput } from '../common/DateInput';
 import { useToast } from '../NonBlockingToast';
 import { CheckImageInput } from './CheckEntryFields';
 import { PartyPicker } from './PartyPicker';
-import { amountOfCheck, checkVault, depositedBank, isInBank, isOpening, returnImpact } from './checkModel';
+import { amountOfCheck, checkVault, depositedBank, endorsedReturnEffects, isInBank, isOpening, returnImpact } from './checkModel';
 import { amountOf, Effects, Field, FIELD, FormDialog, LABEL, LINK, Money, type EffectRow } from './treasuryUi';
 
 /** نوافذ إجراءات الشيك. كل نافذة تقول ما سيتغير قبل التأكيد؛ التنفيذ والقيود في الخادم كما هي. */
@@ -62,6 +62,22 @@ function useAction(successMessage: string, failMessage: string, props: Pick<Acti
     }
   };
   return { busy, error, setError, run };
+}
+
+/** رصيد الطرف بعملة الشيك من كشفه. null حتى يصل، أو إن لم يُسمح للمستخدم برؤيته. */
+function usePartyBalance(kind: string | null | undefined, id: string | null | undefined, currency: string): number | null {
+  const [value, setValue] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setValue(null);
+    if (id) {
+      void apiFetch<{ ok: boolean; data: { byCurrency?: Array<{ currency: string; totals?: { closingBalance?: number } }> } }>(`/api/${kind === 'CUSTOMER' ? 'customers' : 'suppliers'}/${id}/statement-by-currency`)
+        .then((r) => { if (live) setValue(Number(r.data.byCurrency?.find((x) => x.currency === currency)?.totals?.closingBalance ?? 0)); })
+        .catch(() => undefined);
+    }
+    return () => { live = false; };
+  }, [kind, id, currency]);
+  return value;
 }
 
 export const DepositDialog = ({ check, boxes, ...props }: ActionProps) => {
@@ -129,20 +145,10 @@ export const EndorseDialog = ({ check, boxes, ...props }: ActionProps) => {
   const [date, setDate] = useState(todayYmd());
   const [receiver, setReceiver] = useState('');
   const [notes, setNotes] = useState('');
-  const [before, setBefore] = useState<number | null>(null);
+  const before = usePartyBalance('SUPPLIER', supplier.id, check.currency_code);
   const { busy, error, setError, run } = useAction(t('endorse.done'), t('endorse.failed'), props);
   const amount = amountOfCheck(check);
   const vault = checkVault(check, boxes);
-  useEffect(() => {
-    let live = true;
-    setBefore(null);
-    if (supplier.id) {
-      void apiFetch<{ ok: boolean; data: { byCurrency?: Array<{ currency: string; totals?: { closingBalance?: number } }> } }>(`/api/suppliers/${supplier.id}/statement-by-currency`)
-        .then((r) => { if (live) setBefore(Number(r.data.byCurrency?.find((x) => x.currency === check.currency_code)?.totals?.closingBalance ?? 0)); })
-        .catch(() => undefined);
-    }
-    return () => { live = false; };
-  }, [supplier.id, check.currency_code]);
   const submit = () => {
     if (!supplier.id) return setError(t('endorse.pick'));
     void run(() => endorseCheckAtomic({
@@ -180,9 +186,16 @@ export const ReturnDialog = ({ check, boxes, ...props }: ActionProps) => {
   const amount = amountOfCheck(check);
   const fee = amountOf(feeText);
   const impact = returnImpact(check);
+  const customerBefore = usePartyBalance('CUSTOMER', endorsed ? check.customer_id : null, check.currency_code);
+  const payeeBefore = usePartyBalance(check.endorsed_to_type, endorsed ? check.endorsed_to_id : null, check.currency_code);
   const source = impact.source === 'bank' ? bank : impact.source === 'vault' ? checkVault(check, boxes) : undefined;
   const payer = fee ? payers.find((b) => b.id === payerId) : undefined;
-  const rows = [
+  const rows: EffectRow[] = [
+    ...endorsedReturnEffects(check, fee, bearer).flatMap(({ kind, id, delta }, i) => {
+      const before = i ? payeeBefore : customerBefore;
+      const name = i ? check.endorsed_to_name || '—' : partyLabel(check);
+      return before === null ? [] : [{ key: `${kind}-${id}`, label: t(kind === 'CUSTOMER' ? 'return.customerOwes' : 'return.supplierOwed', { name }), before, after: before + delta, currency: check.currency_code }];
+    }),
     ...(source ? [change(source, -amount - (payer?.id === source.id ? fee : 0))] : []),
     ...(payer && payer.id !== source?.id ? [change(payer, -fee)] : []),
   ];

@@ -44,6 +44,10 @@ export type CheckRow = {
   endorsed_to_name?: string | null;
   endorsed_voucher_no?: string | null;
   endorsed_date?: string | null;
+  /** طرفا الارتجاع كما يحددهما الخادم عند التنفيذ: عميل الشيك، ومن سُلّم له. */
+  customer_id?: string | null;
+  endorsed_to_type?: string | null;
+  endorsed_to_id?: string | null;
   status: CheckStatus;
   needs_review: boolean;
   /** NORMAL | OPENING (شيك افتتاحي مستورد من نظام سابق). */
@@ -67,6 +71,9 @@ const CHECK_SELECT = `
          (SELECT v.party_name FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to_name,
          (SELECT v.voucher_no FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_voucher_no,
          (SELECT v.voucher_date::text FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_date,
+         COALESCE(CASE WHEN party_type='CUSTOMER' THEN party_id END, (SELECT v.party_id FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.source_voucher_line_id AND v.party_type='CUSTOMER')) AS customer_id,
+         (SELECT v.party_type FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to_type,
+         (SELECT v.party_id FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE vl.id = checks.used_in_voucher_line_id) AS endorsed_to_id,
          status, needs_review, check_kind, opening_pre_deducted, deposited_to_cashbox_id,
          (SELECT vl.cashbox_id FROM voucher_lines vl WHERE vl.id = checks.source_voucher_line_id AND vl.company_id = checks.company_id) AS received_cashbox_id,
          EXISTS (SELECT 1 FROM cashbox_movements m WHERE m.company_id = checks.company_id AND m.source_type = 'CHECK_DEPOSIT' AND m.source_id = checks.id) AS collection_settled,

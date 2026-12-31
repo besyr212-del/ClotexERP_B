@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { CheckDto } from '../../lib/api/checksApi';
-import { nextAction, otherActions, returnImpact, type CheckPermissions } from './checkModel';
+import { endorsedReturnEffects, nextAction, otherActions, returnImpact, type CheckPermissions } from './checkModel';
 
 const all: CheckPermissions = { deposit: true, collect: true, endorse: true, recordReturn: true, replace: true, accountant: true };
 const none: CheckPermissions = { deposit: false, collect: false, endorse: false, recordReturn: false, replace: false, accountant: false };
@@ -32,4 +32,16 @@ test('أثر الارتجاع: الرصيد الذي يتحرك فعلاً', () 
   assert.deepEqual(returnImpact(cheque({ status: 'CLEARED', collection_settled: true })), { source: 'bank', customer: true, supplier: false });
   assert.deepEqual(returnImpact(cheque({ status: 'PAID_OUT' })), { source: null, customer: true, supplier: true });
   assert.deepEqual(returnImpact(cheque({ voucher_id: null })), { source: null, customer: false, supplier: false });
+});
+
+test('رجوع شيك من المورد: ما على العميل وما للمورد يزيدان بالقيمة، والرسم على من يتحمّله', () => {
+  const c = { status: 'PAID_OUT', amount: '800', check_kind: 'NORMAL', customer_id: 'c', endorsed_to_type: 'SUPPLIER', endorsed_to_id: 's' } as CheckDto;
+  const deltas = (x: CheckDto, bearer: string) => endorsedReturnEffects(x, 20, bearer).map((e) => [e.kind, e.id, e.delta]);
+  assert.deepEqual(deltas(c, 'COMPANY'), [['CUSTOMER', 'c', 800], ['SUPPLIER', 's', 800]]);
+  assert.deepEqual(deltas(c, 'CUSTOMER'), [['CUSTOMER', 'c', 820], ['SUPPLIER', 's', 800]]);
+  assert.deepEqual(deltas(c, 'SUPPLIER'), [['CUSTOMER', 'c', 800], ['SUPPLIER', 's', 780]]);
+  assert.deepEqual(deltas({ ...c, endorsed_to_type: 'CUSTOMER', endorsed_to_id: 'd' }, ''), [['CUSTOMER', 'c', 800], ['CUSTOMER', 'd', -800]]);
+  assert.deepEqual(deltas({ ...c, endorsed_to_type: 'CUSTOMER', endorsed_to_id: 'c' }, 'CUSTOMER'), [['CUSTOMER', 'c', 20]]);
+  assert.deepEqual(deltas({ ...c, customer_id: null }, ''), []);
+  assert.deepEqual(deltas({ ...c, status: 'RECEIVED' }, ''), []);
 });

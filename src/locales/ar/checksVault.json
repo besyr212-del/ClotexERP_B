@@ -220,6 +220,8 @@
   "return.bearerMissing": "حدّد من يتحمّل الرسم",
   "return.reasonForFee": "اكتب سبب الارتجاع، فهو مطلوب مع الرسم",
   "return.payerMissing": "اختر الصندوق الذي دُفع منه الرسم",
+  "return.customerOwes": "على {{name}}",
+  "return.supplierOwed": "للمورد {{name}} علينا",
   "return.noteCustomer": "يرجع المبلغ ديناً على العميل.",
   "return.noteSupplier": "يرجع المبلغ ديناً على العميل، ويرجع للمورد ما خُصم منه.",
   "return.noteNone": "الشيك لم يُخصم من رصيد العميل ولم يدخل أي صندوق، فلا يتغير أي رصيد.",

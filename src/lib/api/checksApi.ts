@@ -26,6 +26,10 @@ export interface CheckDto {
   endorsed_to_name?: string | null;
   endorsed_voucher_no?: string | null;
   endorsed_date?: string | null;
+  /** عميل الشيك ومن سُلّم له، لعرض رصيديهما قبل الارتجاع وبعده. */
+  customer_id?: string | null;
+  endorsed_to_type?: string | null;
+  endorsed_to_id?: string | null;
   status: CheckStatus;
   needs_review: boolean;
   /** NORMAL | OPENING (شيك افتتاحي). */

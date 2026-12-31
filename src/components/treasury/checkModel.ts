@@ -47,6 +47,19 @@ export function returnImpact(c: CheckDto): { source: 'bank' | 'vault' | null; cu
   return c.voucher_id ? { source: 'vault', customer: true, supplier: false } : { source: null, customer: false, supplier: false };
 }
 
+export interface PartyEffect { kind: 'CUSTOMER' | 'SUPPLIER'; id: string; delta: number }
+
+/** ما يتغير في رصيدي العميل والمستلم إذا رجع شيك مُظهَّر، مع الرسم على من يتحمّله. فارغ إن نقص أحد الطرفين، فالخادم لا يقيّد شيئاً حينها. */
+export function endorsedReturnEffects(c: CheckDto, fee: number, bearer: string): PartyEffect[] {
+  if (c.status !== 'PAID_OUT' || isOpening(c) || !c.customer_id || !c.endorsed_to_id) return [];
+  if (c.endorsed_to_type !== 'SUPPLIER' && c.endorsed_to_type !== 'CUSTOMER') return [];
+  const amount = amountOfCheck(c);
+  const customer: PartyEffect = { kind: 'CUSTOMER', id: c.customer_id, delta: amount + (bearer === 'CUSTOMER' ? fee : 0) };
+  if (c.endorsed_to_type === 'SUPPLIER') return [customer, { kind: 'SUPPLIER', id: c.endorsed_to_id, delta: amount - (bearer === 'SUPPLIER' ? fee : 0) }];
+  if (c.endorsed_to_id === c.customer_id) return [{ ...customer, delta: customer.delta - amount }];
+  return [customer, { kind: 'CUSTOMER', id: c.endorsed_to_id, delta: -amount }];
+}
+
 export interface HistoryLine { at: string; key: string; params?: Record<string, string>; ref?: string | null; note?: string; user?: string | null }
 
 /** ملاحظات يولّدها الخادم بنفسه: العنوان يقولها، فلا تُكرَّر. */
