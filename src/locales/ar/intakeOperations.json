@@ -38,7 +38,7 @@
   "choosePrepType": "— اختر نوع التجهيز —",
   "managePrepTypes": "إدارة أنواع التجهيز",
   "processingFieldsRequired": "إجراء المصنعية يتطلب مرحلة الخامة ونوع التجهيز",
-  "requiredFields": "يرجى تعبئة الجهة المورّدة والمستودع والبيع الجماعي",
+  "requiredFields": "يرجى تعبئة {{fields}}",
   "saving": "جاري الحفظ...",
   "continueButton": "متابعة إلى إنشاء مادة",
   "createdSuccess": "تم إنشاء عملية الإدخال رقم {{orderNo}}",
