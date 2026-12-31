@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import {allocateMixedCost} from '../services/mixedExternalCostService.js';
 import { authenticateRequest, userCan } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { getPool } from '../db/pool.js';
 import { manufacturingOverview, receiveManufacturingBatch, settleManufacturingShortage,
   resolveManufacturingDefect, priceManufacturingServices, closeManufacturingJob,
@@ -58,7 +58,8 @@ function handle(e: unknown, reply: import('fastify').FastifyReply, req: import('
     return reply.status(409).send({ ok: false, code: 'BARCODE_CONFLICT', message: err.message!, conflicts: err.conflicts });
   }
   if (['VALIDATION', 'INVALID_STATE', 'INVALID_STOCK', 'DUPLICATE', 'NOT_FOUND'].includes(err.code || '')) return sendError(reply, err.code === 'NOT_FOUND' ? 404 : err.code === 'DUPLICATE' ? 409 : 400, err.message!, err.code);
-  if (['23505', '23514', '23503', '40P01', '40001'].includes(err.code || '')) return sendError(reply, 409, 'تعارض في البيانات أو الحجز؛ حدّث المهمة وراجع الكميات قبل إعادة المحاولة', 'CONFLICT');
-  req.log.error({ code: err.code || 'UNKNOWN', requestId: req.id }, 'External manufacturing operation failed');
-  return sendError(reply, 500, 'تعذر حفظ عملية المصنعية؛ راجع المسؤول برقم الطلب', 'SERVER');
+  if (sendKnownRefusal(e, reply)) return reply;
+  if (['23505', '23514', '23503'].includes(err.code || '')) return sendError(reply, 409, 'تعارض في البيانات أو الحجز؛ حدّث المهمة وراجع الكميات قبل إعادة المحاولة', 'CONFLICT');
+  req.log.error({ code: err.code || 'UNKNOWN', reason: err.message, requestId: req.id }, 'External manufacturing operation failed');
+  return sendError(reply, 500, `تعذر حفظ عملية المصنعية ولم يُحفظ شيء. رقم المتابعة ${req.id}`, 'SERVER');
 }

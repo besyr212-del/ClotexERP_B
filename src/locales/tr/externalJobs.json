@@ -625,5 +625,6 @@
   "job.invoiceDraftNo": "Fatura taslağı — {{no}}",
   "job.viewInvoice": "Faturayı aç ({{no}})",
   "job.totalRolls": "Toplam ({{n}} top)",
-  "job.shareOf": "{{name}} payı"
+  "job.shareOf": "{{name}} payı",
+  "lifecycle.rollLine": "{{line}}. top: {{message}}"
 }

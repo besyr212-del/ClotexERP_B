@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { z } from 'zod';
 import { authenticateRequest } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import {
   advanceStockImportBatch,
   driveStockImportBatchInBackground,
@@ -132,7 +132,7 @@ export const stockImportRoutes: FastifyPluginAsync = async (app) => {
         },
       });
     } catch (err) {
-      if ((err as { code?: string }).code === 'STAGE_MISMATCH') return sendError(reply, 409, (err as Error).message, 'STAGE_MISMATCH');
+      if (sendKnownRefusal(err, reply)) return reply;
       const msg = err instanceof Error ? err.message : String(err);
       app.log.error({ err }, 'stock-import start failed');
       return sendError(reply, 500, `فشل بدء استيراد المخزون: ${msg}`, 'INTERNAL');

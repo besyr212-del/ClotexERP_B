@@ -19,7 +19,7 @@ import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } 
 import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRate } from './salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
-import { generateYarnLotBarcode } from '../routes/yarnLotRoutes.js';
+import { yarnBarcode } from './yarnDomainService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
   matchPurchaseLineAgainstProcessingDispatches,
@@ -1509,8 +1509,9 @@ export async function confirmPurchaseInvoice(
         const materialName = cleanText(meta.materialName ?? meta.fabricName ?? ln.description);
         const designCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
         const weightKg = Math.max(0, Number(ln.quantity ?? 0) || 0);
+        // الباركود أولاً: قفله يسبق إنشاء الخامة، فلا تنتظر فاتورتان متزامنتان بعضهما بالعكس
+        const barcode = await yarnBarcode(client, companyId);
         const itemId = await findOrCreateYarnItem(client, companyId, materialName, designCode);
-        const barcode = await generateYarnLotBarcode(companyId);
 
         const lotIns = await client.query<{ id: string }>(
           `INSERT INTO yarn_lots
@@ -2864,9 +2865,9 @@ export interface ReceiveYarnInput {
   unitCostPerKg?: number | null; currency?: string | null; note?: string | null;
 }
 export async function receiveYarnLot(client: PoolClient, companyId: string, userId: string | null, p: ReceiveYarnInput): Promise<{ lotId: string; barcode: string }> {
+  const barcode = await yarnBarcode(client, companyId);
   const itemId = await findOrCreateYarnItem(client, companyId, cleanText(p.materialName), cleanText(p.designCode));
   const colorId = await findOrCreateColor(client, companyId, cleanText(p.colorName), cleanText(p.colorCode));
-  const barcode = await generateYarnLotBarcode(companyId);
   const ins = await client.query<{ id: string }>(
     `INSERT INTO yarn_lots (company_id, lot_no, barcode, item_id, color_id, supplier_id, warehouse_id, location_id, weight_kg, unit_cost, currency_code, batch_no,
        purchase_invoice_id, purchase_invoice_line_id, notes, created_by_user_id, status)

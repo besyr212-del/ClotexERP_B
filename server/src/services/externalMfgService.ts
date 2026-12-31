@@ -163,14 +163,14 @@ export const jobServiceInput = z.object({
 export type JobServiceInput = z.infer<typeof jobServiceInput>;
 
 /** عند اختيار المورد لا تُقبل إلا خدماته الفعّالة؛ المورد بلا خدمات مرتبطة (بيانات قديمة) يبقى على السلوك السابق. */
-export async function normalizeJobServices(db: Db, companyId: string, supplierId: string, services: JobServiceInput[]) {
+export async function normalizeJobServices(db: Db, companyId: string, supplierId: string, services: JobServiceInput[], opts: { yarnJob?: boolean } = {}) {
   const linked = await listSupplierServices(db, companyId, supplierId, true);
   const out: Array<Omit<JobServiceInput, 'serviceId' | 'name'> & { name: string; serviceId: string | null }> = [];
   for (const s of services) {
     if (s.serviceId) {
       const l = linked.find((x) => x.service_id === s.serviceId);
       if (!l) fail('الخدمة غير مرتبطة بالمورد أو موقوفة؛ اختر من خدمات المورد', 'VALIDATION');
-      if (l!.domain === 'YARN') fail('هذه الخدمة خاصة بالخيوط ولا تُستخدم في مصنعية الأقمشة (مخزون الأقمشة منفصل عن الخيوط)', 'VALIDATION');
+      if (l!.domain === 'YARN' && !opts.yarnJob) fail('هذه الخدمة خاصة بالخيوط ولا تُستخدم في مصنعية الأقمشة (مخزون الأقمشة منفصل عن الخيوط)', 'VALIDATION');
       out.push({ ...s, serviceId: s.serviceId, name: String(l!.name) });
     } else {
       if (linked.length) fail('اختر الخدمة من خدمات المورد المرتبطة به', 'VALIDATION');
@@ -299,11 +299,11 @@ export async function createLegacyReceipt(db: PoolClient, companyId: string, use
     `INSERT INTO external_job_return_batches (company_id, job_id, request_id, request_hash, dye_paper_no, notes, attachments, received_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
     [companyId, job.id, input.requestId, hash, input.supplierReceiptNo, input.notes || null, JSON.stringify(input.attachments), userId])).rows[0];
   const newRollIds: string[] = [];
-  for (const l of input.lines) {
+  for (const [lineIndex, l] of input.lines.entries()) {
     const lineSvc = l.serviceIds ?? input.serviceIds;
     for (const sid of lineSvc) if (!byCatalog.has(sid)) fail('خدمة التوب ليست ضمن خدمات الاستلام');
     // نفس منطق الاستلام التفصيلي الحالي تماماً (باركود/جودة/لون/خامة/مستودع/حركة)، لكن بلا سطر إرسال أصل ولا خصم.
-    const made = await createReturnedRoll(db, { companyId, userId, jobId: job.id, jobNo, supplierId: input.supplierId, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
+    const made = await createReturnedRoll(db, { lineNo: lineIndex + 1, companyId, userId, jobId: job.id, jobNo, supplierId: input.supplierId, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
       itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lotNo: l.lotNo ?? null, entryBasis: l.entryBasis, lengthM: l.lengthM, weightKg: l.weightKg ?? null,
       widthCm: l.widthCm ?? null, gsm: l.gsm ?? null, unitCost: null, currency: null, defective: l.defective, defectReason: l.defectReason, responsibleParty: l.responsibleParty, notes: l.notes, source: null });
     newRollIds.push(made.rollId);

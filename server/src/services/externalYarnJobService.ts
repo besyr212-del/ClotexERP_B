@@ -41,7 +41,7 @@ export async function createYarnJob(db: Db, companyId: string, userId: string, r
     `INSERT INTO external_jobs (company_id, job_no, supplier_id, sent_date, notes, document_status, job_kind, preparation_type_id, created_by_user_id, qty_unit, process_kind)
      VALUES ($1,$2,$3,current_date,$4,'CONFIRMED','YARN_JOB',$5,$6,$7,$8) RETURNING id`,
     [companyId, jobNo, input.supplierId, input.notes || null, input.serviceIds[0], userId, input.qtyUnit, input.processKind])).rows[0];
-  const svcRows = await normalizeJobServices(db, companyId, input.supplierId, input.serviceIds.map((serviceId) => ({ serviceId, quantity: totalKg, basis: (input.qtyUnit === 'KG' ? 'KG' : 'METER') as 'KG' | 'METER', scopeType: 'JOB' as const })));
+  const svcRows = await normalizeJobServices(db, companyId, input.supplierId, input.serviceIds.map((serviceId) => ({ serviceId, quantity: totalKg, basis: (input.qtyUnit === 'KG' ? 'KG' : 'METER') as 'KG' | 'METER', scopeType: 'JOB' as const })), { yarnJob: true });
   await insertJobServices(db, companyId, job.id, svcRows);
   const dispatchIds: string[] = [];
   for (const i of input.issues) {
@@ -147,8 +147,8 @@ export async function receiveYarnJob(db: Db, companyId: string, userId: string, 
   if (unitCost != null) await db.query('UPDATE external_job_return_batches SET yarn_cost_allocated=$2, yarn_cost_currency=$3 WHERE id=$1', [batch.id, Math.round(costTotal * 10000) / 10000, costCcy]);
   const jobServices = (await db.query('SELECT id FROM external_job_services WHERE job_id=$1 AND company_id=$2 ORDER BY id', [jobId, companyId])).rows.map((r) => r.id as string);
   const newRollIds: string[] = [];
-  for (const l of input.lines) {
-    const made = await createReturnedRoll(db, {
+  for (const [lineIndex, l] of input.lines.entries()) {
+    const made = await createReturnedRoll(db, { lineNo: lineIndex + 1,
       companyId, userId, jobId, jobNo: job.job_no, supplierId: job.supplier_id, batchId: batch.id, warehouseId: input.destinationWarehouseId, locationId: input.destinationLocationId || null,
       itemId: l.itemId, variantId: l.variantId ?? null, colorId: l.colorId ?? null, colorName: l.colorName, colorCode: l.colorCode, barcode: l.barcode, lotNo: l.lotNo ?? null,
       entryBasis: l.entryBasis, lengthM: l.lengthM, weightKg: l.weightKg ?? null, widthCm: l.widthCm ?? null, gsm: l.gsm ?? null,

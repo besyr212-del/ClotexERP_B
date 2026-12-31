@@ -132,5 +132,27 @@
     "pdfCancelled": "PDF kaydetme iptal edildi",
     "pdfDone": "PDF indirildi",
     "pdfFailed": "PDF dışa aktarılamadı"
-  }
+  },
+  "entryConflict.title": "Onaylı sınıflandırmayla çakışma",
+  "entryConflict.roll": "{{line}}. top",
+  "entryConflict.barcode": "Barkod",
+  "entryConflict.color": "Renk",
+  "entryConflict.stock": "{{code}} kodlu «{{color}}» rengi, bu kumaşta zaten kullanılan «{{otherName}} / {{otherCode}}» ile çakışıyor.",
+  "entryConflict.tree": "«{{color}}» rengi, kod {{code}} — sınıf ağacındaki onaylı kod: {{treeCodes}}.",
+  "entryConflict.kept": "Stoğa hiçbir şey kaydedilmedi, girdikleriniz ekranda duruyor. Bir seçenek seçin:",
+  "entryConflict.fixTitle": "Onaylı sınıfı seçin / verileri düzeltin",
+  "entryConflict.fixHint": "Pencereyi kapatın, rengi veya kodu onaylı olanla aynı yapın ve kaydedin.",
+  "entryConflict.fixButton": "Kapat ve düzelt",
+  "entryConflict.shadeTitle": "Bu kumaşa yeni ton ekleyin",
+  "entryConflict.shadeHint": "Adınıza kaydedilen açık bir karardır (sınıflandırma düzenleme yetkisi gerekir).",
+  "entryConflict.shadeReason": "Ekleme nedeni (en az 3 harf)",
+  "entryConflict.shadeButton": "Tonu ekle",
+  "entryConflict.shadeDone": "Yeni ton bu kumaşa kaydedildi. Aynı ekranda yeniden «Kaydet»e basın (girdikleriniz duruyor).",
+  "entryConflict.draftTitle": "İşlemi inceleme taslağı olarak kaydedin",
+  "entryConflict.draftHint": "İşlem, stoğa hiçbir şey girmeden, sorumlunun incelemesi için girildiği gibi kaydedilir.",
+  "entryConflict.draftNote": "İnceleyen için not (isteğe bağlı)",
+  "entryConflict.draftButton": "Taslak olarak kaydet",
+  "entryConflict.draftDone": "İşlem inceleme taslağı olarak kaydedildi (sınıflandırma yönetimi, ağaç/stok çakışması incelemesi, çakışma taslakları). Stoğa hiçbir şey girilmedi.",
+  "entryConflict.close": "Kapat",
+  "entryConflict.failed": "İşlem yapılamadı"
 }

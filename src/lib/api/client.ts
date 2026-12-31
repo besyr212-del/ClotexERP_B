@@ -4,6 +4,7 @@ import { tx } from '../orders/orderI18n';
 import { detectClientPlatform } from '../clientPlatform';
 import i18n from '../../i18n/config';
 import { halfKey, wholeWindow } from '../workspace/sideHalf';
+import { serverErrorText } from '../serverTextTr';
 import { translateManufacturingMessage } from '../externalManufacturingI18n';
 
 const TOKEN_KEY = 'fabric_erp_api_token';
@@ -243,7 +244,7 @@ export class ApiRequestError extends Error {
     public statusCode: number,
     public body?: ApiErrorBody,
   ) {
-    super(tx(translateManufacturingMessage(message, i18n.getFixedT(null, 'externalJobs'))));
+    super(serverErrorText(tx(translateManufacturingMessage(message, i18n.getFixedT(null, 'externalJobs')))));
     this.name = 'ApiRequestError';
   }
 }

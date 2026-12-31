@@ -2,6 +2,7 @@ import i18n from '../../i18n/config';
 
 /** ترجمة تركية خفيفة لنصوص شاشات متابعة الطلبيات (الباقي يبقى عربياً إلى أن يُنقل لملفات اللغة). */
 const TR: Record<string, string> = {
+  'هل تريد المتابعة؟': 'Devam etmek istiyor musunuz?',
   // مراحل وأولويات
   'غير محدد': 'Belirsiz', 'بانتظار النسيج': 'Dokuma bekliyor', 'قيد النسيج': 'Dokumada', 'بانتظار التجهيز': 'Terbiye bekliyor',
   'قيد التجهيز': 'Terbiyede', 'قيد الفحص': 'Kontrolde', 'جاهز بالمخزون': 'Stokta hazır',

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { authenticateRequest, type JwtPayload } from '../middleware/auth.js';
-import { sendError } from '../middleware/errorHandler.js';
+import { sendError, sendKnownRefusal } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { getPool } from '../db/pool.js';
 import { applyRelink, editDefinition, listOperations, mergeDefinitions, previewMerge, previewRelink, undoOperation, withTx } from '../services/fabricTaxonomyService.js';
@@ -65,6 +65,7 @@ function fail(reply: FastifyReply, e: unknown) {
   }
   const status = x.code === 'NOT_FOUND' ? 404 : x.code === 'CONFLICT' || x.code === 'DUPLICATE' || x.code === 'STALE_PREVIEW' ? 409 : x.code === 'VALIDATION' ? 400 : 500;
   if (status === 500) {
+    if (sendKnownRefusal(e, reply)) return reply;
     reply.log.error({ err: e }, '[taxonomy] unhandled error');
     return sendError(reply, 500, ArabicErrors.server ?? 'خطأ داخلي', 'SERVER_ERROR');
   }

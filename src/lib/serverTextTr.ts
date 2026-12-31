@@ -99,3 +99,40 @@ export function reservationNoticeText(text: string): string {
   if (text.startsWith('العميل: ')) return text.replace(/^العميل: /, 'Müşteri: ').replace(' · أوردر ', ' · Sipariş ');
   return text;
 }
+
+const ERROR_TEXTS: Record<string, string> = {
+  'تعارض مع عملية أخرى على المستند نفسه في اللحظة ذاتها — لم يُحفظ شيء، أعد المحاولة بعد تحديث الشاشة': 'Aynı anda aynı belgede başka bir işlem yapıldı — hiçbir şey kaydedilmedi, ekranı yenileyip yeniden deneyin',
+  'البضاعة محجوزة للفحص': 'Mal kalite kontrol için bekletiliyor',
+  'البضاعة محجوزة للفحص؛ يلزم قرار مسؤول مخول': 'Mal kalite kontrol için bekletiliyor; yetkili kararı gerekir',
+  'الرولة الأصلية مرتبطة باستلام مصنعية على دفعات': 'Ana top, partili bir fason teslim alımına bağlı',
+  'لا يمكن إصدار تسليم أو فاتورة لكمية غير موزعة على الألوان؛ وزّعها على لون فعلي أولاً': 'Renklere dağıtılmamış miktar için teslimat veya fatura kesilemez; önce gerçek bir renge dağıtın',
+  'لا يمكن حجز أتواب لكمية غير موزعة على الألوان؛ وزّعها على لون فعلي أولاً': 'Renklere dağıtılmamış miktar için top rezerve edilemez; önce gerçek bir renge dağıtın',
+  'لا يمكن تغيير تتبع سطر بدأ استلامه': 'Teslim alımı başlamış satırın takibi değiştirilemez',
+  'يجب اعتماد التسوية المقترحة واستلام المرتجع قبل الإغلاق': 'Kapatmadan önce önerilen düzeltme onaylanmalı ve iade teslim alınmalı',
+  'يجب اعتماد تكلفة أمر الإنتاج قبل حجز أو بيع الرولات': 'Toplar rezerve edilmeden veya satılmadan önce üretim emrinin maliyeti onaylanmalı',
+  'حساب الأستاذ غير موجود': 'Defter hesabı bulunamadı',
+  'الحساب يخص فرعاً آخر': 'Hesap başka bir şubeye ait',
+  'لا يجوز الترحيل مباشرة إلى حساب تجميعي': 'Toplayıcı hesaba doğrudan kayıt yapılamaz',
+  'لا يجوز تغيير طبيعة حساب عليه حركات محاسبية': 'Hareketi olan hesabın niteliği değiştirilemez',
+};
+const ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بلا كود تجاري، والوارد يحمل الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta ticari kodsuz kullanılıyor, girilen ise «$2» kodunu taşıyor. Yeni renk oluşturmak yerine kodu, renk sınıflandırma ekranından mevcut renge bağlayın'],
+  [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بلا كود تجاري؛ اربط الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta ticari kodsuz kullanılıyor. Yeni renk oluşturmak yerine «$2» kodunu renk sınıflandırma ekranından bu renge bağlayın'],
+  [/^تعارض تصنيف: اللون «(.+?)» مستخدم ضمن هذه الخامة بكود «(.+?)» — الكود «(.+?)».*$/s, 'Sınıflandırma çakışması: «$1» rengi bu kumaşta «$2» koduyla kullanılıyor — «$3» kodu, her rengin tek kodu olması kuralına uymuyor'],
+  [/^تعارض تصنيف: كود اللون «(.+?)» مستخدم ضمن هذه الخامة للون «(.+?)» — لا يجوز استخدامه للون «(.+?)»$/s, 'Sınıflandırma çakışması: «$1» renk kodu bu kumaşta «$2» rengi için kullanılıyor — «$3» rengi için kullanılamaz'],
+  [/^تعارض تصنيف: اللون «(.+?)» يخالف اللون «(.+?)» المستخدم ضمن هذه الخامة.*$/s, 'Sınıflandırma çakışması: «$1» rengi, bu kumaşta kullanılan «$2» rengiyle çakışıyor (her rengin tek ticari kodu, her kodun tek renk adı olur)'],
+  [/^تعارض تصنيف: (لون الكارتيلة|اللون) «(.+?)» يخالف شجرة التصنيف لهذه الخامة \(كود الشجرة: (.+?)\).*$/s, 'Sınıflandırma çakışması: «$2» rengi bu kumaşın sınıf ağacına uymuyor (ağaçtaki kod: $3). Ağaçtan onaylı rengi seçin, yeni ton ekleyin veya verileri düzeltin'],
+  [/^تعذر حفظ عملية المصنعية ولم يُحفظ شيء\. رقم المتابعة (\S+)$/, 'Fason işlemi kaydedilemedi, hiçbir şey kaydedilmedi. Takip numarası $1'],
+];
+const STAGE_MISMATCH = /^نوع القماش المختار \((خام|جاهز)\) يختلف عن نوع المستودع «(.+)» \((خام|جاهز)\).*$/s;
+const stage = (s: string) => (s === 'خام' ? 'ham' : 'mamul');
+
+/** رسالة رفض من الخادم بلغة الشاشة. أسماء الألوان والمستودعات تبقى كما كُتبت، وغير المعروف يُعرض كما وصل. */
+export function serverErrorText(message: string): string {
+  if (!isTr() || !message) return message;
+  if (ERROR_TEXTS[message]) return ERROR_TEXTS[message];
+  for (const [re, out] of ERROR_PATTERNS) if (re.test(message)) return message.replace(re, out);
+  const m = STAGE_MISMATCH.exec(message);
+  if (m) return `Seçilen kumaş türü (${stage(m[1])}), «${m[2]}» deposunun türünden (${stage(m[3])}) farklı — işlemi tamamlamak için değişikliği açıkça onaylayın`;
+  return message;
+}

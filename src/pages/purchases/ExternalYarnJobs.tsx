@@ -59,7 +59,7 @@ export const ExternalYarnJobs = () => {
     pickList({ rows: suppliers, load: async () => (await listSuppliers({ status: 'active', isProcessingParty: true })).data, apply: setSuppliers, selected: [supplierId] }),
     pickList({ rows: whs, load: () => listWarehouses({ status: 'active' }), apply: setWhs, selected: [wh] }),
   ]);
-  useEffect(() => { if (!supplierId) { setSvcs([]); return; } void listSupplierServicesApi(supplierId, true).then((r) => setSvcs(r.filter((s) => s.domain !== 'YARN'))).catch(() => setSvcs([])); setSvcSel(new Set()); }, [supplierId]);
+  useEffect(() => { if (!supplierId) { setSvcs([]); return; } void listSupplierServicesApi(supplierId, true).then((r) => setSvcs(r)).catch(() => setSvcs([])); setSvcSel(new Set()); }, [supplierId]);
   useEffect(() => {
     if (lotQ.trim().length < 1) { setLotHits([]); return; }
     const h = setTimeout(() => { void listYarnLots({ search: lotQ.trim(), onlyAvailable: true, pageSize: 10 }).then((r) => setLotHits(r.data)).catch(() => setLotHits([])); }, 250);

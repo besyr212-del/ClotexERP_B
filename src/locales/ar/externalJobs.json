@@ -625,5 +625,6 @@
   "job.invoiceDraftNo": "مسودة فاتورة — {{no}}",
   "job.viewInvoice": "عرض الفاتورة ({{no}})",
   "job.totalRolls": "الإجمالي ({{n}} توب)",
-  "job.shareOf": "حصة {{name}}"
+  "job.shareOf": "حصة {{name}}",
+  "lifecycle.rollLine": "التوب رقم {{line}}: {{message}}"
 }

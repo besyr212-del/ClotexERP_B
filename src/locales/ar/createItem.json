@@ -101,7 +101,7 @@
   "errors.printFailedAfterSave": "تم الحفظ، لكن تعذرت الطباعة التلقائية. استخدم زر طباعة اللصاقة.",
   "errors.categoryTreeLoadFailed": "تعذر تحميل شجرة التصنيفات من الخادم.",
   "errors.noDraftRolls": "أضيفي توباً واحداً على الأقل إلى القائمة قبل الحفظ النهائي.",
-  "errors.draftRollFailed": "تعذر حفظ التوب رقم {{index}} ({{message}}) — الأتواب المتبقية ما زالت بالقائمة، صحّحي المشكلة وأعيدي المحاولة.",
+  "errors.draftRollFailed": "تعذر حفظ التوب رقم {{index}} ({{message}}) — الأتواب المتبقية ما زالت بالقائمة، صحّح المشكلة وأعد المحاولة.",
 
   "entry.title": "إدخال أتواب",
   "entry.editTitle": "تعديل مادة",
@@ -183,5 +183,8 @@
   "groups.title": "ملخص الأتواب",
   "groups.rolls": "توب",
   "groups.meter": "م",
-  "groups.sell": "للبيع: {{name}}"
+  "groups.sell": "للبيع: {{name}}",
+  "form.warehousesFailed": "تعذّر تحميل المستودعات من الخادم.",
+  "form.warehousesRetry": "إعادة المحاولة",
+  "entry.colorConflict": "لون هذا التوب يخالف التصنيف"
 }
