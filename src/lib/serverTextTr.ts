@@ -139,6 +139,9 @@ export function cashboxMovementText(text: string, ref?: string | null): string {
   return short(text);
 }
 
+/** سطر الجرس للمصنعيات: الخادم يكتب «المورد — 3 بند». */
+export const pricingPartyText = (text: string): string => (isTr() && text ? text.replace(/ — (\d+) بند$/, ' — $1 kalem') : text);
+
 /** اسم خزينة الشيكات وملاحظتها حين ينشئهما الخادم تلقائياً. أي اسم أو ملاحظة كتبها المستخدم تبقى كما هي. */
 export const cashboxNameText = (name: string): string => (isTr() && name ? name.replace(/^خزينة الشيكات \(([A-Z]{3})\)$/, 'Çek kasası ($1)') : name);
 export const cashboxNoteText = (note: string): string => (isTr() && note === 'أُنشئت تلقائياً عند أول استلام شيك بسند قبض' ? 'Tahsilat makbuzuyla ilk çek alındığında otomatik oluşturuldu' : note);

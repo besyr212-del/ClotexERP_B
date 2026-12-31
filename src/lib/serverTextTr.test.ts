@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import i18n from '../i18n/config';
-import { reservationNoticeText, rollReasonText, serverErrorText, cashboxMovementText, cashboxNameText, cashboxNoteText } from './serverTextTr';
+import { reservationNoticeText, rollReasonText, serverErrorText, cashboxMovementText, cashboxNameText, cashboxNoteText, pricingPartyText } from './serverTextTr';
 
 const ARABIC = /[\u0600-\u06FF]/;
 
@@ -67,6 +67,7 @@ test('حركات الصناديق: كل وصف يكتبه الخادم يُتر�
   assert.equal(cashboxNameText('خزينة الشيكات الرئيسية'), 'خزينة الشيكات الرئيسية');
   assert.doesNotMatch(cashboxNoteText('أُنشئت تلقائياً عند أول استلام شيك بسند قبض'), ARABIC);
   assert.equal(cashboxNoteText('ملاحظة حرة'), 'ملاحظة حرة');
+  assert.equal(pricingPartyText('مصبغة أ — 3 بند'), 'مصبغة أ — 3 kalem');
   await i18n.changeLanguage('ar');
   assert.equal(cashboxMovementText('مناقلة صادرة إلى الصندوق - TRF-1', 'TRF-1'), 'مناقلة صادرة إلى الصندوق');
   assert.equal(cashboxMovementText('رصيد افتتاحي', 'X'), 'رصيد افتتاحي');
