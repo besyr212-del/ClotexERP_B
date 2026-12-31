@@ -6,6 +6,7 @@ import type {IncomingMessage, ServerResponse} from 'http';
 import https from 'https';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
+import {linkCssToPreferences} from './src/theme/brandCss';
 
 const getBuildCommitSha = (): string => {
   try {
@@ -246,6 +247,7 @@ export default defineConfig(({mode}) => {
       react(),
       tailwindcss(),
     ],
+    css: {postcss: {plugins: [linkCssToPreferences()]}},
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
       __APP_COMMIT_SHA__: JSON.stringify(getBuildCommitSha()),

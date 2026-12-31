@@ -31,3 +31,6 @@ export async function fetchPricingQueue(): Promise<Queue> {
   ].filter((it) => { const k = `${it.kind}:${it.docKey ?? it.id}`; if (seen.has(k)) return false; seen.add(k); return true; });
   return { total: items.length, items };
 }
+
+/** ما يظهر ضمن «مطلوب تسعيرها» في فواتير البيع: الفواتير والقص بلا سعر. */
+export const isSalePricing = (item: Pick<PricingQueueItem, 'kind'>): boolean => item.kind === 'SALES' || item.kind === 'CUT' || item.kind === 'CUT_DISPATCH';

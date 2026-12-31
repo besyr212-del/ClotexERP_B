@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Home, Layers2, Plus, X } from 'lucide-react';
 import { dirtyVersion, isTabDirty, subscribeDirty } from '../../lib/workspace/dirtyTabs';
 import { confirmLeave } from '../../lib/smartBack';
 import { tabLocation, workspace, type WsTab } from '../../lib/workspace/workspaceStore';
+import { fitTabs } from '../../lib/workspace/fitTabs';
+import { useUiPreferences } from '../../theme/uiPreferencesStore';
 import { useWorkspace } from './WorkspaceRouter';
 import { MinimizedWindows } from './SideWindows';
 import { tabLabel } from './tabTitle';
@@ -24,26 +26,68 @@ const useTabs = () => {
 
 const DirtyDot = ({ label }: { label: string }) => <span role="img" aria-label={label} title={label} data-testid="ws-dirty" className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />;
 
-/** شريط التبويبات الثابت تحت القوائم على الكمبيوتر. */
+/** شريط التبويبات الثابت تحت القوائم على الكمبيوتر. ما لا يتسع له السطر يُجمع تحت «المزيد» ولا يُغلق. */
 export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) => {
   const { t } = useTranslation('workspace');
   const { tabs, activeId } = useTabs();
+  const textScale = useUiPreferences((s) => s.textScale);
+  const rowRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [activeId]);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+  const [shownIds, setShownIds] = useState<Set<string> | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const labels = tabs.map((tab) => `${tab.id}:${tabLabel(tab)}:${isTabDirty(tab.id)}`).join('|');
+  useLayoutEffect(() => {
+    const fit = () => {
+      const row = rowRef.current; const list = listRef.current; const tools = toolsRef.current;
+      if (!row?.clientWidth || !list || !tools) return;
+      const gap = 4;
+      const more = moreRef.current ? moreRef.current.offsetWidth + gap : 0;
+      const widths = tabs.map((tab) => (list.querySelector<HTMLElement>(`[data-tab-id="${tab.id}"]`)?.offsetWidth ?? 0) + gap);
+      const recent = tabs.map((_, i) => i).sort((x, y) => tabs[y].lastActive - tabs[x].lastActive);
+      const home = tabs.findIndex((tab) => tabLocation(tab).pathname === '/');
+      const active = tabs.findIndex((tab) => tab.id === activeId);
+      const order = [...new Set([active, home, ...recent])].filter((i) => i >= 0);
+      const shown = fitTabs(widths, order, row.clientWidth - (tools.offsetWidth - more) - gap, more || 110 * textScale);
+      const next = new Set([...shown].map((i) => tabs[i].id));
+      setShownIds((prev) => (prev && prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    [rowRef.current, toolsRef.current].forEach((el) => el && observer.observe(el));
+    void document.fonts?.ready.then(fit);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labels, activeId, textScale]);
+
+  const isShown = (tab: WsTab) => !shownIds || shownIds.has(tab.id) || tab.id === activeId;
+  const hidden = tabs.filter((tab) => !isShown(tab));
+  useEffect(() => { setMoreOpen(false); }, [activeId, hidden.length === 0]);
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setMoreOpen(false); } };
+    const onDoc = (e: MouseEvent) => { if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false); };
+    window.addEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', onDoc);
+    return () => { window.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDoc); };
+  }, [moreOpen]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
+    const visible = tabs.filter(isShown);
     const step = (e.key === 'ArrowLeft') === (getComputedStyle(e.currentTarget).direction === 'rtl') ? 1 : -1;
-    const next = tabs[(tabs.findIndex((tab) => tab.id === activeId) + step + tabs.length) % tabs.length];
+    const next = visible[(visible.findIndex((tab) => tab.id === activeId) + step + visible.length) % visible.length];
     workspace.activate(next.id);
     window.setTimeout(() => listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus(), 0);
   };
 
   return (
     <div data-testid="ws-strip" className="hidden h-[38px] border-t border-[#EFEDF4] bg-[#F4F3F8] px-5 lg:block print:hidden">
-      <div className="mx-auto flex h-full max-w-[1680px] items-end gap-1">
-        <div ref={listRef} role="tablist" aria-label={t('openScreens')} onKeyDown={onKeyDown} className="flex h-full min-w-0 items-end gap-1 overflow-x-auto hide-scrollbar">
+      <div ref={rowRef} className="mx-auto flex h-full max-w-[1680px] items-end gap-1">
+        <div ref={listRef} role="tablist" aria-label={t('openScreens')} onKeyDown={onKeyDown} className="relative flex h-full min-w-0 items-end gap-1 overflow-hidden">
           {tabs.map((tab) => {
             const active = tab.id === activeId;
             const label = tabLabel(tab);
@@ -52,13 +96,14 @@ export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) =>
               <div
                 key={tab.id}
                 data-testid="ws-tab"
+                data-tab-id={tab.id}
                 onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } }}
-                className={`flex h-8 min-w-0 shrink-0 items-center rounded-t-[9px] border border-b-0 text-[12.5px] ${active ? 'border-[#D9CEF0] bg-white font-bold text-[#54349A]' : 'border-transparent font-semibold text-[#4C495E] hover:bg-white/70 hover:text-[#242333]'}`}
+                className={`flex h-[33px] shrink-0 items-center rounded-t-[9px] border border-b-0 text-[13px] ${isShown(tab) ? 'min-w-0' : 'invisible absolute start-0 top-0'} ${active ? 'border-[#D9CEF0] bg-white font-bold text-[#54349A]' : 'border-transparent font-semibold text-[#4C495E] hover:bg-white/70 hover:text-[#242333]'}`}
               >
                 <button type="button" role="tab" aria-selected={active} tabIndex={active ? 0 : -1} title={label} onClick={() => workspace.activate(tab.id)} className={`flex h-full min-w-0 items-center gap-1.5 ${home ? 'px-3' : 'ps-3 pe-1'}`}>
                   {isTabDirty(tab.id) && <DirtyDot label={t('unsaved')} />}
                   {home && <Home className="h-3.5 w-3.5 shrink-0" />}
-                  <span className="max-w-[190px] truncate">{label}</span>
+                  <span className="max-w-[13rem] truncate">{label}</span>
                 </button>
                 {!home && (
                   <button type="button" data-testid="ws-tab-close" onClick={() => closeTab(tab.id)} aria-label={t('close', { title: label })} className="me-1.5 rounded p-1 text-[#68657A] hover:bg-[#EAE3F6] hover:text-[#54349A]"><X className="h-3.5 w-3.5" /></button>
@@ -67,8 +112,31 @@ export const WorkspaceTabStrip: React.FC<{ onAdd: () => void }> = ({ onAdd }) =>
             );
           })}
         </div>
-        <button type="button" data-testid="ws-add" onClick={onAdd} title={t('add')} aria-label={t('add')} className="mb-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#68657A] hover:bg-white hover:text-[#54349A]"><Plus className="h-4 w-4" /></button>
-        <MinimizedWindows />
+        <div ref={toolsRef} className="flex h-full shrink-0 items-end gap-1">
+          {hidden.length > 0 && (
+            <div ref={moreRef} className="relative shrink-0">
+              <button type="button" data-testid="ws-more" aria-expanded={moreOpen} aria-haspopup="dialog" onClick={() => setMoreOpen((v) => !v)} className="inline-flex h-[33px] items-center gap-1.5 whitespace-nowrap rounded-t-[9px] border border-b-0 border-[#E5E3EB] bg-white px-3 text-[13px] font-bold text-[#54349A] hover:bg-[#F4F1FA]">
+                {hidden.some((tab) => isTabDirty(tab.id)) && <DirtyDot label={t('unsaved')} />}
+                {t('more', { count: hidden.length })}
+              </button>
+              {moreOpen && (
+                <div role="dialog" aria-label={t('moreTitle')} data-testid="ws-more-list" className="absolute end-0 top-full z-[110] max-h-[60vh] w-72 overflow-y-auto rounded-[12px] border border-[#E5E3EB] bg-white p-1.5 shadow-xl custom-scrollbar">
+                  {hidden.map((tab) => (
+                    <div key={tab.id} className="flex items-center rounded-[9px] hover:bg-[#F4F1FA]">
+                      <button type="button" onClick={() => { setMoreOpen(false); workspace.activate(tab.id); }} className="flex min-h-10 min-w-0 flex-1 items-center gap-2 px-3 text-start text-sm font-semibold text-[#242333]">
+                        {isTabDirty(tab.id) && <DirtyDot label={t('unsaved')} />}
+                        <span className="truncate">{tabLabel(tab)}</span>
+                      </button>
+                      <button type="button" onClick={() => closeTab(tab.id)} aria-label={t('close', { title: tabLabel(tab) })} className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-[#68657A] hover:text-[#54349A]"><X className="h-4 w-4" /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <button type="button" data-testid="ws-add" onClick={onAdd} title={t('add')} aria-label={t('add')} className="mb-1 inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg text-[#68657A] hover:bg-white hover:text-[#54349A]"><Plus className="h-4 w-4" /></button>
+          <MinimizedWindows />
+        </div>
       </div>
     </div>
   );

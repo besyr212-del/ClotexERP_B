@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { CornerDownLeft, Pin, Search, X } from 'lucide-react';
+import { CornerDownLeft, Search, Star, X } from 'lucide-react';
 import type { AuthUser } from '../../lib/api/authApi';
 import { canAccessRoute } from '../../lib/permissionNav';
 import { FILTER_PRESETS, iconOf, pathOnly, SCREEN_CATALOG } from '../../lib/quickAccessCatalog';
+import { rankTargets, recentScreensExcept } from '../../lib/navigation/navSearch';
+import { operationsFor, workMenuFor } from '../../lib/navigation/operations';
 import { navText } from './navText';
 import { filterNavGroupsForUser, navIconOf } from './navCatalogGroups';
 
@@ -16,12 +18,19 @@ type SearchEntry = {
   section: string;
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   iconKey: string;
+  more: string;
+  isOperation?: boolean;
 };
+type ResultGroup = { title: string; items: SearchEntry[] };
 
 interface GlobalQuickSearchModalProps {
   open: boolean;
   onClose: () => void;
   user: AuthUser | null;
+  /** صاحب «آخر الشاشات»: الفرع والمستخدم. */
+  recentScope: string;
+  /** الشاشة المفتوحة الآن: لا تُعرض ضمن آخر الشاشات. */
+  currentPath: string | null;
   isBarPinned: (path: string) => boolean;
   onTogglePin: (item: { path: string; label: string; icon: string; group?: string | null }) => void;
 }
@@ -30,6 +39,8 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
   open,
   onClose,
   user,
+  recentScope,
+  currentPath,
   isBarPinned,
   onTogglePin,
 }) => {
@@ -44,6 +55,10 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
     const out: SearchEntry[] = [];
     const seen = new Set<string>();
     const groups = filterNavGroupsForUser(user);
+    for (const op of operationsFor(user)) {
+      seen.add(op.path);
+      out.push({ path: op.path, label: navText(op.label, lang), desc: '', section: '', icon: navIconOf(op.icon), iconKey: op.icon, more: op.words ?? '', isOperation: true });
+    }
     for (const g of groups) {
       for (const it of g.items) {
         if (seen.has(it.to)) continue;
@@ -55,6 +70,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
           section: navText(g.labelAr, lang),
           icon: navIconOf(it.iconKey),
           iconKey: it.iconKey,
+          more: `${navText(it.descAr, lang)} ${navText(g.labelAr, lang)}`,
         });
       }
     }
@@ -69,6 +85,7 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
           section: t('shell.quickFilters'),
           icon: iconOf(preset.icon),
           iconKey: preset.icon,
+          more: '',
         });
       }
       for (const item of SCREEN_CATALOG) {
@@ -77,29 +94,33 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
         out.push({
           path: item.path,
           label: navText(item.label, lang),
-          desc: item.path,
+          desc: '',
           section: t('shell.moreScreens'),
           icon: iconOf(item.icon),
           iconKey: item.icon,
+          more: item.path,
         });
       }
     }
     return out;
   }, [user, lang, t]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return entries.slice(0, 14);
-    return entries
-      .filter(
-        (e) =>
-          e.label.toLowerCase().includes(q) ||
-          e.desc.toLowerCase().includes(q) ||
-          e.section.toLowerCase().includes(q) ||
-          e.path.toLowerCase().includes(q)
-      )
-      .slice(0, 20);
-  }, [entries, query]);
+  /** بلا كتابة: آخر الشاشات ثم عمل الموظف. مع الكتابة: العمليات ثم الشاشات. */
+  const results = useMemo<ResultGroup[]>(() => {
+    if (!open) return [];
+    const byPath = new Map(entries.map((e) => [e.path, e]));
+    const at = (paths: string[]) => paths.flatMap((p) => byPath.get(p) ?? []);
+    let list: ResultGroup[];
+    if (!query.trim()) {
+      const recent = at(recentScreensExcept(recentScope, currentPath));
+      list = [{ title: t('shell.searchRecent'), items: recent }, { title: t('shell.dailyWork'), items: at(workMenuFor(user).map((op) => op.path)).filter((e) => !recent.includes(e)) }];
+    } else {
+      const ranked = rankTargets(query, entries);
+      list = [{ title: t('shell.searchOperations'), items: ranked.filter((e) => e.isOperation) }, { title: t('shell.searchScreens'), items: ranked.filter((e) => !e.isOperation) }];
+    }
+    return list.filter((g) => g.items.length);
+  }, [open, entries, query, recentScope, currentPath, user, t]);
+  const filtered = useMemo(() => results.flatMap((g) => g.items), [results]);
 
   useEffect(() => {
     if (!open) return;
@@ -176,8 +197,12 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
           {filtered.length === 0 ? (
             <p className="px-4 py-10 text-center text-sm text-[#68657A]">{t('shell.searchEmpty')}</p>
           ) : (
-            <ul className="space-y-0.5">
-              {filtered.map((entry, idx) => {
+            results.map((group) => (
+              <section key={group.title} aria-label={group.title}>
+                <p className="px-3 pb-1 pt-2 text-xs font-semibold text-[#68657A]">{group.title}</p>
+                <ul className="space-y-0.5">
+                  {group.items.map((entry) => {
+                const idx = filtered.indexOf(entry);
                 const Icon = entry.icon;
                 const active = idx === activeIdx;
                 const pinned = isBarPinned(entry.path);
@@ -206,11 +231,9 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
                           <span className="truncate text-sm font-semibold">{entry.label}</span>
-                          <span className="shrink-0 rounded-full bg-[#F4F3F8] px-2 py-0.5 text-[10px] font-medium text-[#68657A]">
-                            {entry.section}
-                          </span>
+                          {entry.section && <span className="shrink-0 rounded-full bg-[#F4F3F8] px-2 py-0.5 text-[11px] font-medium text-[#68657A]">{entry.section}</span>}
                         </span>
-                        <span className="block truncate text-xs text-[#68657A]">{entry.desc}</span>
+                        {entry.desc && <span className="block truncate text-xs text-[#68657A]">{entry.desc}</span>}
                       </span>
                       {active && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-[#54349A]" />}
                     </button>
@@ -227,22 +250,22 @@ export const GlobalQuickSearchModal: React.FC<GlobalQuickSearchModalProps> = ({
                         });
                       }}
                       className={`shrink-0 rounded-lg p-2 transition ${
-                        pinned
-                          ? 'bg-[#F4F1FA] text-[#54349A] hover:bg-[#EAE3F6]'
-                          : 'text-[#9B97AC] hover:bg-[#F4F3F8] hover:text-[#54349A]'
+                        pinned ? 'text-[#B48B43] hover:bg-[#F4F1FA]' : 'text-[#9B97AC] hover:bg-[#F4F1FA] hover:text-[#B48B43]'
                       }`}
                     >
-                      <Pin className={`h-3.5 w-3.5 ${pinned ? 'fill-current' : ''}`} />
+                      <Star className={`h-3.5 w-3.5 ${pinned ? 'fill-current' : ''}`} />
                     </button>
                   </li>
                 );
-              })}
-            </ul>
+                  })}
+                </ul>
+              </section>
+            ))
           )}
         </div>
 
         <div className="flex items-center justify-between border-t border-[#E5E3EB] bg-[#F8F8FA] px-4 py-2 text-[11px] text-[#68657A]">
-          <span>{t('shell.searchKeys')}</span>
+          <span className="hidden sm:inline">{t('shell.searchKeys')}</span>
           <kbd className="rounded border border-[#E5E3EB] bg-white px-1.5 py-0.5 font-mono text-[10px]" dir="ltr">
             Ctrl+K
           </kbd>

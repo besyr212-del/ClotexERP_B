@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getDashboardSummary, type DashboardSummary } from '../lib/api/reportsApi';
-import { fetchPricingQueue } from '../lib/api/pricingQueueApi';
+import { fetchPricingQueue, isSalePricing } from '../lib/api/pricingQueueApi';
 import { pendingEditRequests } from '../lib/api/editRequestsApi';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
 import { getCheckDueSummary } from '../lib/api/checksApi';
@@ -99,7 +99,7 @@ export const Dashboard = () => {
             const pricedDocs = new Set<string>();
             let returns = 0;
             for (const it of r.items) {
-              if (it.kind === 'SALES' || it.kind === 'CUT' || it.kind === 'CUT_DISPATCH') sales += 1;
+              if (isSalePricing(it)) sales += 1;
               else if (it.kind === 'PURCHASE') purchase += 1;
               else if (it.kind === 'EXTERNAL') {
                 const key = it.docKey ?? it.id;

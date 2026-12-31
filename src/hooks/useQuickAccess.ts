@@ -184,13 +184,8 @@ export function useQuickAccess() {
     [items]
   );
 
-  const isBarPinned = useCallback(
-    (targetPath: string) => {
-      const clean = pathOnly(targetPath);
-      return barItems.some((i) => i.path === targetPath || pathOnly(i.path) === clean);
-    },
-    [barItems]
-  );
+  /** المفضلة بالمسار كاملاً: «فواتير البيع» غير «فواتير البيع بانتظار التسعير». */
+  const isBarPinned = useCallback((targetPath: string) => barItems.some((i) => i.path === targetPath), [barItems]);
 
   /** يضيف شاشة (أو شاشة بفلاتر) في آخر القائمة إن لم تكن موجودة. */
   const add = useCallback(async (item: QuickItem) => {
@@ -202,11 +197,10 @@ export function useQuickAccess() {
 
   /** تبديل تثبيت شاشة في شريط الوصول السريع العلوي (من القوائم المنسدلة أو الجانبية أو البحث). */
   const toggleBarPin = useCallback(async (item: Omit<QuickItem, 'pinned'>) => {
-    const clean = pathOnly(item.path);
     const working = hasExplicitPinState
       ? items
       : items.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
-    const existingIdx = working.findIndex((i) => i.path === item.path || pathOnly(i.path) === clean);
+    const existingIdx = working.findIndex((i) => i.path === item.path);
     if (existingIdx >= 0) {
       const existing = working[existingIdx];
       const next = working.map((entry, idx) =>
@@ -221,13 +215,12 @@ export function useQuickAccess() {
 
   /** إلغاء تثبيت عنصر من الشريط العلوي بنقرة واحدة مع إبقائه متاحاً إن كان ضمن القائمة. */
   const unpinFromBar = useCallback(async (targetPath: string) => {
-    const clean = pathOnly(targetPath);
     const working = hasExplicitPinState
       ? items
       : items.map((entry, idx) => ({ ...entry, pinned: idx < 6 }));
     const next = working
       .map((entry) =>
-        entry.path === targetPath || pathOnly(entry.path) === clean
+        entry.path === targetPath
           ? { ...entry, pinned: false }
           : entry
       );

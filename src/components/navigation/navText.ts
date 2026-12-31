@@ -13,6 +13,9 @@ const TR: Record<string, string> = {
   'الخزينة والسندات والقيود والتقارير': 'Kasa, fişler, kayıtlar ve raporlar',
   'الموارد والإدارة': 'Kaynaklar ve yönetim',
   'الموظفون والرواتب والصلاحيات والإعدادات': 'Personel, maaş, yetki ve ayarlar',
+  // العمليات (lib/navigation/operations.ts)
+  'المصنعية': 'Fason', 'إرسال مصنعية جديدة': 'Yeni fason gönder', 'إدخال أتواب': 'Top girişi', 'بانتظار التسعير': 'Fiyat bekleyenler',
+  'مرتجع جديد': 'Yeni iade', 'مناقلة جديدة': 'Yeni transfer', 'حجز جديد': 'Yeni rezervasyon',
   // المخزون
   'مركز المخزون': 'Stok merkezi', 'نظرة سريعة على الأتواب والعمليات': 'Toplar ve işlemlere hızlı bakış',
   'أتواب الأقمشة': 'Kumaş topları', 'القائمة الكاملة، البحث، والحالات': 'Tam liste, arama ve durumlar',
@@ -94,7 +97,7 @@ const TR: Record<string, string> = {
   'إدارة الفرع': 'Şube yönetimi', 'المؤشرات والقرارات الإدارية': 'Göstergeler ve yönetim kararları',
   'الصلاحيات والمستخدمون': 'Yetkiler ve kullanıcılar', 'الأدوار والمصفوفة التفصيلية': 'Roller ve ayrıntılı matris',
   'مركز الموافقات': 'Onay merkezi', 'طلبات إذن التعديل والاعتماد': 'Düzenleme izni ve onay talepleri',
-  'المظهر والتنقل': 'Görünüm ve gezinme', 'القوالب والوضع العلوي/الجانبي': 'Temalar ve üst/yan menü',
+  'المظهر والتنقل': 'Görünüm ve gezinme', 'حجم الخط وشكل القائمة والألوان': 'Yazı boyutu, menü ve renkler',
   'إعدادات النظام': 'Sistem ayarları', 'التهيئة العامة وإعدادات الفرع': 'Genel yapılandırma ve şube ayarları',
   // فهرس الشاشات الإضافية والفلاتر الجاهزة
   'الأتواب (قائمة المخزون)': 'Toplar (stok listesi)', 'المستودعات': 'Depolar', 'إنشاء توب جديد': 'Yeni top oluştur',

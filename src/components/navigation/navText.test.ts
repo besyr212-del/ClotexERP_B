@@ -4,7 +4,7 @@ import test from 'node:test';
 import { navText } from './navText';
 
 test('every screen name in the navigation catalogues has a Turkish name', () => {
-  const names = ['./navCatalogGroups.ts', '../../lib/quickAccessCatalog.ts'].flatMap((file) =>
+  const names = ['./navCatalogGroups.ts', '../../lib/quickAccessCatalog.ts', '../../lib/navigation/operations.ts'].flatMap((file) =>
     [...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(/(?:labelAr|descAr|label): '([^']*[\u0621-\u064a][^']*)'/g)].map((m) => m[1]));
   assert.ok(names.length > 150);
   assert.deepEqual(names.filter((name) => /[\u0621-\u064a]/.test(navText(name, 'tr'))), []);

@@ -1,6 +1,6 @@
 /** تعريف ثيمات الواجهة — مصدر واحد للمتغيرات المطبَّقة على document.documentElement (N-0265) */
 
-export type ThemePresetId = 'clotex-light' | 'classic-refined';
+export type ThemePresetId = 'clotex-light' | 'classic-refined' | 'clotex-clear';
 
 export type AppearanceMode = 'light';
 
@@ -10,12 +10,12 @@ export type TableDensity = 'comfortable' | 'compact';
 
 export type ArabicFontId = 'cairo' | 'tajawal' | 'noto-naskh' | 'ibm-plex-arabic';
 
-/** أسماء العرض العربية للخطوط */
+/** أسماء الخطوط المعروضة */
 export const ARABIC_FONT_LABELS: Record<ArabicFontId, string> = {
-  cairo: 'Cairo — عصري ومتوازن',
-  tajawal: 'Tajawal — واضح للواجهات',
-  'noto-naskh': 'Noto Naskh Arabic — قراءة طويلة',
-  'ibm-plex-arabic': 'IBM Plex Arabic — مهني وهادئ',
+  cairo: 'Cairo',
+  tajawal: 'Tajawal',
+  'noto-naskh': 'Noto Naskh',
+  'ibm-plex-arabic': 'IBM Plex',
 };
 
 export const FONT_CSS_STACK: Record<ArabicFontId, string> = {
@@ -28,45 +28,11 @@ export const FONT_CSS_STACK: Record<ArabicFontId, string> = {
 export const DEFAULT_THEME_PRESET: ThemePresetId = 'clotex-light';
 
 export const normalizeThemePresetId = (raw: unknown): ThemePresetId =>
-  raw === 'classic-refined' ? 'classic-refined' : DEFAULT_THEME_PRESET;
+  raw === 'classic-refined' || raw === 'clotex-clear' ? raw : DEFAULT_THEME_PRESET;
 
-export const THEME_META: Record<
-  ThemePresetId,
-  {
-    labelAr: string;
-    descriptionAr: string;
-    previewGradient: string;
-    accentHex: string;
-    bgHex: string;
-    cardHex: string;
-    borderHex: string;
-    textHex: string;
-    goldHex: string;
-  }
-> = {
-  'clotex-light': {
-    labelAr: 'كلوتكس الفاتح (N-0265 — الافتراضي)',
-    descriptionAr: 'خلفية فاتحة هادئة #F8F8FA مع بنفسجي #54349A ولمسة ذهبية خفيفة وحدود واضحة.',
-    previewGradient: 'linear-gradient(135deg, #54349A 0%, #7C5CC4 55%, #F4F1FA 100%)',
-    accentHex: '#54349A',
-    bgHex: '#F8F8FA',
-    cardHex: '#FFFFFF',
-    borderHex: '#E5E3EB',
-    textHex: '#242333',
-    goldHex: '#B48B43',
-  },
-  'classic-refined': {
-    labelAr: 'الكلاسيكي المنقّح',
-    descriptionAr: 'طابع تشغيلي كلاسيكي متوازن بدرجة أردوازية بنفسجية هادئة وتباين مريح للجداول.',
-    previewGradient: 'linear-gradient(135deg, #3D3566 0%, #635B96 55%, #ECEEF5 100%)',
-    accentHex: '#3D3566',
-    bgHex: '#F5F6FA',
-    cardHex: '#FFFFFF',
-    borderHex: '#DDE1EC',
-    textHex: '#1F2436',
-    goldHex: '#B48B43',
-  },
-};
+/** حجم خط البرنامج كله (مضاعف). */
+export const TEXT_SCALES = [1, 1.1, 1.25, 1.4] as const;
+export type TextScale = (typeof TEXT_SCALES)[number];
 
 /** متغيرات CSS للثيمات الفاتحة المعتمدة فقط (لا يوجد ثيم داكن). */
 export const THEME_CSS_VARS: Record<ThemePresetId, Record<AppearanceMode, Record<string, string>>> = {
@@ -99,6 +65,16 @@ export const THEME_CSS_VARS: Record<ThemePresetId, Record<AppearanceMode, Record
       '--text-heading': '#242333',
       '--scrollbar-track': '#F1EFF6',
       '--scrollbar-thumb': '#C9C4D6',
+      '--ui-accent-strong': '#38216B',
+      '--ui-accent-soft-bg-alt': '#F1EDFA',
+      '--border-strong': '#D6D3E0',
+      '--border-subtle-alt': '#ECEAF2',
+      '--text-secondary': '#4C495E',
+      '--text-secondary-alt': '#5A5670',
+      '--text-faint': '#7A768F',
+      '--text-fainter': '#8E8A9E',
+      '--icon-faint': '#9B97AC',
+      '--icon-fainter': '#B1ACC2',
       '--radius-card': '12px',
       '--radius-btn': '9px',
     },
@@ -132,8 +108,61 @@ export const THEME_CSS_VARS: Record<ThemePresetId, Record<AppearanceMode, Record
       '--text-heading': '#1F2436',
       '--scrollbar-track': '#ECEEF5',
       '--scrollbar-thumb': '#C3C9D9',
+      '--ui-accent-strong': '#2A254B',
+      '--ui-accent-soft-bg-alt': '#ECEDF6',
+      '--border-strong': '#C8CDE3',
+      '--border-subtle-alt': '#E6E9F2',
+      '--text-secondary': '#434A5E',
+      '--text-secondary-alt': '#525A6E',
+      '--text-faint': '#6B7286',
+      '--text-fainter': '#858CA0',
+      '--icon-faint': '#939AAD',
+      '--icon-fainter': '#A9B0C2',
       '--radius-card': '12px',
       '--radius-btn': '8px',
+    },
+  },
+  'clotex-clear': {
+    light: {
+      '--ui-accent': '#38216B',
+      '--ui-accent-hover': '#2A1952',
+      '--ui-accent-muted': '#462A84',
+      '--ui-accent-soft-bg': '#EDE6F9',
+      '--ui-accent-soft-bg-strong': '#DDD0F2',
+      '--ui-accent-border': '#9579CF',
+      '--ui-gold': '#8A6524',
+      '--ui-gold-soft': '#FBF6EC',
+      '--ui-logo-bg': '#38216B',
+      '--ui-nav-active-bg': '#DDD0F2',
+      '--ui-nav-active-text': '#2A1952',
+      '--ui-nav-active-border': '#9579CF',
+      '--ui-nav-active-icon': '#38216B',
+      '--ui-dropdown-hover-bg': '#EDE6F9',
+      '--ui-mobile-accent-border': '#38216B',
+      '--surface-header': '#FFFFFF',
+      '--surface-muted-nav': '#E9E7F0',
+      '--surface-table-header': '#E9E7F0',
+      '--surface-mobile-shell': '#FFFFFF',
+      '--border-default': '#A29DB4',
+      '--border-subtle': '#C4C0D1',
+      '--page-bg': '#F4F3F8',
+      '--text-primary': '#0E0D16',
+      '--text-muted': '#3F3C4F',
+      '--text-heading': '#0E0D16',
+      '--scrollbar-track': '#E9E7F0',
+      '--scrollbar-thumb': '#8E8A9E',
+      '--ui-accent-strong': '#1C103A',
+      '--ui-accent-soft-bg-alt': '#E6DDF6',
+      '--border-strong': '#8E8A9E',
+      '--border-subtle-alt': '#C4C0D1',
+      '--text-secondary': '#2B293A',
+      '--text-secondary-alt': '#2F2D3D',
+      '--text-faint': '#46435A',
+      '--text-fainter': '#565269',
+      '--icon-faint': '#565269',
+      '--icon-fainter': '#68657A',
+      '--radius-card': '12px',
+      '--radius-btn': '9px',
     },
   },
 };

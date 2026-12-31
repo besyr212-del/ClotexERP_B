@@ -9,10 +9,7 @@ import {
   ArrowRight,
   Bell,
   ChevronDown,
-  LayoutGrid,
   Menu,
-  PanelRightClose,
-  PanelRightOpen,
   Pin,
   RotateCcw,
   Search,
@@ -40,7 +37,7 @@ import { BRAND } from '../branding';
 import { fetchMe, type AuthUser } from '../lib/api/authApi';
 import { canAccessRoute } from '../lib/permissionNav';
 import { getCheckDueSummary, type CheckDueItem } from '../lib/api/checksApi';
-import { fetchPricingQueue, type PricingQueueItem } from '../lib/api/pricingQueueApi';
+import { fetchPricingQueue, isSalePricing, type PricingQueueItem } from '../lib/api/pricingQueueApi';
 import { pendingEditRequests, decideEditRequestApi, entityPath, type EditRequestDto } from '../lib/api/editRequestsApi';
 import { canPriceUser, canApproveUser } from '../lib/priceAccess';
 import { listInventoryWaste } from '../lib/api/inventoryWasteApi';
@@ -49,14 +46,18 @@ import { PinScreenButton } from '../components/quickAccess/PinScreenButton';
 import { applyCompanyDefaultLanguage } from '../i18n/applyCompanyLanguage';
 import { useUiPreferences } from '../theme/uiPreferencesStore';
 import { useQuickAccess } from '../hooks/useQuickAccess';
-import { iconOf, pathOnly, type QuickItem } from '../lib/quickAccessCatalog';
+import { iconOf, pathOnly } from '../lib/quickAccessCatalog';
 import {
   filterNavGroupsForUser,
   getBranchCurrencyBadge,
+  NAV_CATALOG_GROUPS,
   navIconOf,
   type NavCatalogGroup,
 } from '../components/navigation/navCatalogGroups';
+import { DesktopSidebar, quickLabel, SideMenu, usePricingCount } from '../components/navigation/SideMenu';
 import { navText } from '../components/navigation/navText';
+import { rememberScreen } from '../lib/navigation/navSearch';
+import { OPERATIONS } from '../lib/navigation/operations';
 import { WorkspacePanes } from '../components/workspace/WorkspacePanes';
 import { WorkspaceMenuScope } from '../components/workspace/WorkspaceRouter';
 import { InquiryTrigger, SideWindows } from '../components/workspace/SideWindows';
@@ -83,17 +84,6 @@ function selectNearPickupOrders(orders: CustomerOrder[]): CustomerOrder[] {
   });
 }
 
-function resolveQuickLabel(t: (key: string, opts?: Record<string, unknown>) => string, item: QuickItem, lang: string): string {
-  if (item.label?.trim()) return navText(item.label.trim(), lang);
-  if (item.labelKey) {
-    const [ns, ...rest] = item.labelKey.split(':');
-    const key = rest.join(':');
-    if (ns && key) return t(key, { ns, defaultValue: item.path });
-    return t(item.labelKey, { defaultValue: item.path });
-  }
-  return item.path;
-}
-
 /** سهم رجوع موحّد أعلى كل صفحة داخلية */
 const BackButton: React.FC = () => {
   const { pathname } = useLocation();
@@ -114,6 +104,9 @@ const BackButton: React.FC = () => {
   );
 };
 
+const KNOWN_SCREENS = new Set([...NAV_CATALOG_GROUPS.flatMap((g) => g.items.map((i) => i.to)), ...OPERATIONS.map((op) => op.path)]);
+const knownScreen = (pathname: string, search: string) => [pathname + search, pathname].find((p) => KNOWN_SCREENS.has(p)) ?? null;
+
 interface ShellNavProps {
   user: AuthUser | null;
   userLoaded: boolean;
@@ -126,9 +119,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
   const navigate = useNavigate();
 
   const navMode = useUiPreferences((s) => s.navMode);
-  const setNavMode = useUiPreferences((s) => s.setNavMode);
-  const sidebarCollapsed = useUiPreferences((s) => s.sidebarCollapsed);
-  const toggleSidebarCollapsed = useUiPreferences((s) => s.toggleSidebarCollapsed);
+  const textScale = useUiPreferences((s) => s.textScale);
   const showQuickBar = useUiPreferences((s) => s.showQuickBar);
 
   const qa = useQuickAccess();
@@ -137,16 +128,21 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
 
   /** القوائم في الشريط العلوي تحتاج مساحة، فتُختصر الأدوات بجانبها على الشاشات المتوسطة. */
   const topNav = navMode === 'top';
+  const navOwnRow = topNav && textScale > 1;
 
   const [openMegaKey, setOpenMegaKey] = useState<string | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mobileExpandedKey, setMobileExpandedKey] = useState<string | null>(null);
 
   const megaRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
+
+  // «آخر الشاشات» في البحث
+  const recentScope = `${user?.companyId ?? ''}:${user?.id ?? ''}`;
+  const currentScreen = knownScreen(location.pathname, location.search);
+  useEffect(() => { if (user && currentScreen) rememberScreen(recentScope, currentScreen); }, [user, recentScope, currentScreen]);
 
   // إغلاق القوائم عند تغيير الصفحة
   useEffect(() => {
@@ -203,12 +199,6 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
     return () => { document.body.style.overflow = prev; };
   }, [mobileMenuOpen, notifyOpen]);
 
-  useEffect(() => {
-    if (!mobileMenuOpen) { setMobileExpandedKey(null); return; }
-    const active = groups.find((g) => g.items.some((it) => isRouteActive(it.to)));
-    if (active) setMobileExpandedKey(active.key);
-  }, [mobileMenuOpen, groups, location.pathname]);
-
   // === بيانات الإشعارات ===
   const customerOrders = useStore((s) => s.customerOrders);
   const customers = useStore((s) => s.customers);
@@ -236,6 +226,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
     return () => { active = false; window.clearInterval(id); window.removeEventListener('clotex:pricing-queue-changed', load); };
   }, [mayPrice, location.pathname]);
   const pricingCount = pricingQueue.length;
+  useEffect(() => { usePricingCount.setState({ count: pricingQueue.filter(isSalePricing).length }); }, [pricingQueue]);
 
   const [reservationUnread, setReservationUnread] = useState(0);
   useEffect(() => {
@@ -332,8 +323,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
       >
         <ActiveCompanyBanner />
 
-        {/* الصف الموحّد: 62px */}
-        <div className="mx-auto flex h-[62px] max-w-[1680px] items-center justify-between gap-2 px-3 sm:px-4 xl:gap-3 xl:px-5">
+        {/* الصف الموحّد: 62px؛ وبالخط الكبير تأخذ أقسام التصميم القديم سطراً لها */}
+        <div className={`cx-topbar-row mx-auto flex max-w-[1680px] items-center justify-between gap-2 px-3 sm:px-4 xl:gap-3 xl:px-5 ${navOwnRow ? 'min-h-[62px] flex-wrap lg:py-1.5' : 'h-[62px]'}`}>
           {/* اليمين (بداية RTL): زر القائمة (موبايل) أو طيّ الجانبي + الشعار */}
           <div className="relative z-20 flex shrink-0 items-center gap-2">
             <button
@@ -346,18 +337,6 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
-
-            {navMode === 'side' && (
-              <button
-                type="button"
-                data-testid="sidebar-collapse-toggle"
-                onClick={toggleSidebarCollapsed}
-                title={t(sidebarCollapsed ? 'shell.expandSidebar' : 'shell.collapseSidebar')}
-                className="hidden h-9 w-9 items-center justify-center rounded-[9px] border border-[#E5E3EB] bg-white text-[#242333] transition hover:bg-[#F4F3F8] lg:inline-flex"
-              >
-                {sidebarCollapsed ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
-              </button>
-            )}
 
             <Link
               to="/"
@@ -381,7 +360,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
               ref={megaRef}
               data-testid="header-mega-nav"
               aria-label={t('shell.mainNav')}
-              className="relative z-10 hidden min-w-0 flex-1 items-center justify-center gap-0.5 lg:flex xl:gap-1"
+              className={`relative z-10 hidden min-w-0 items-center gap-0.5 lg:flex xl:gap-1 ${navOwnRow ? 'order-last basis-full' : 'flex-1 justify-center'}`}
             >
               {groups.map((group) => {
                 const active = isGroupActive(group);
@@ -490,8 +469,6 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             </nav>
           )}
 
-          {navMode === 'side' && <div className="hidden flex-1 lg:block" />}
-
           {/* اليسار (نهاية RTL): بحث Ctrl+K + شارة الفرع/العملة + إشعارات + حساب المستخدم */}
           <div data-testid="header-right-tools" className="relative z-20 flex shrink-0 items-center gap-1.5 sm:gap-2">
             <InquiryTrigger />
@@ -589,40 +566,6 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                     </div>
                   </div>
 
-                  {/* تبديل فوري لوضع التنقل */}
-                  <div className="mb-2.5 rounded-[9px] border border-[#EFEDF4] bg-[#F8F8FA] p-2">
-                    <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#68657A]">
-                      <LayoutGrid className="h-3.5 w-3.5 text-[#54349A]" />
-                      {t('shell.navMode')}
-                    </p>
-                    <div className="grid grid-cols-2 gap-1">
-                      <button
-                        type="button"
-                        data-testid="nav-mode-toggle-top"
-                        onClick={() => setNavMode('top')}
-                        className={`rounded-[7px] px-2.5 py-1.5 text-xs font-semibold transition ${
-                          navMode === 'top'
-                            ? 'bg-[#54349A] text-white shadow-xs'
-                            : 'bg-white text-[#4C495E] border border-[#E5E3EB] hover:bg-[#F4F1FA]'
-                        }`}
-                      >
-                        {t('shell.navTop')}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="nav-mode-toggle-side"
-                        onClick={() => setNavMode('side')}
-                        className={`rounded-[7px] px-2.5 py-1.5 text-xs font-semibold transition ${
-                          navMode === 'side'
-                            ? 'bg-[#54349A] text-white shadow-xs'
-                            : 'bg-white text-[#4C495E] border border-[#E5E3EB] hover:bg-[#F4F1FA]'
-                        }`}
-                      >
-                        {t('shell.navSide')}
-                      </button>
-                    </div>
-                  </div>
-
                   <div className="space-y-1">
                     <Link
                       to="/settings?tab=themes"
@@ -666,8 +609,8 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
           </div>
         </div>
 
-        {/* شريط التثبيت السريع (قابل للإخفاء من إعدادات المظهر) */}
-        {showQuickBar && userLoaded && (
+        {/* شريط المفضلة: في شكل القائمة القديم فقط (في الجديد هي داخل القائمة) */}
+        {topNav && showQuickBar && userLoaded && (
           <div
             data-testid="header-quick-pins-bar"
             className="hidden border-t border-[#EFEDF4] bg-[#FFFFFF]/80 px-5 py-1.5 lg:block"
@@ -684,7 +627,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 </span>
                 {visibleBarItems.map((it) => {
                   const Icon = iconOf(it.icon);
-                  const lbl = resolveQuickLabel(t as never, it, i18n.language);
+                  const lbl = quickLabel(t as never, it, i18n.language);
                   const active = isRouteActive(it.path);
                   return (
                     <span
@@ -950,48 +893,6 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
             </div>
 
             <div className="flex-1 overflow-y-auto px-3 py-3 custom-scrollbar">
-              {/* اختصارات مثبتة سريعاً داخل درج الموبايل */}
-              {visibleBarItems.length > 0 && (
-                <div className="mb-3 rounded-[10px] border border-[#EFEDF4] bg-[#F8F8FA] p-2.5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#68657A]">
-                      <Pin className="h-3 w-3 text-[#54349A]" />
-                      {t('shell.pins')}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void qa.reset()}
-                      className="text-[10px] font-medium text-[#54349A] hover:underline"
-                    >
-                      {t('shell.resetShort')}
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {visibleBarItems.map((it) => {
-                      const lbl = resolveQuickLabel(t as never, it, i18n.language);
-                      return (
-                        <span
-                          key={it.path}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#E5E3EB] bg-white py-0.5 pe-1 ps-2 text-[11px] font-medium text-[#242333]"
-                        >
-                          <Link to={it.path} onClick={() => setMobileMenuOpen(false)} className="whitespace-nowrap">
-                            {lbl}
-                          </Link>
-                          <button
-                            type="button"
-                            onClick={() => void qa.unpinFromBar(it.path)}
-                            aria-label={`${t('shell.unpin')}: ${lbl}`}
-                            className="rounded-full p-0.5 text-[#9B97AC] hover:text-[#54349A]"
-                          >
-                            <X className="h-2.5 w-2.5" />
-                          </button>
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               <Link
                 to="/"
                 onClick={() => setMobileMenuOpen(false)}
@@ -1002,62 +903,7 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
                 <span>{t('home')}</span>
               </Link>
 
-              <div className="space-y-1">
-                {groups.map((group) => {
-                  const Icon = group.icon;
-                  const expanded = mobileExpandedKey === group.key;
-                  const gActive = isGroupActive(group);
-                  return (
-                    <div key={group.key} className="rounded-[10px] border border-[#EFEDF4]">
-                      <button
-                        type="button"
-                        aria-expanded={expanded}
-                        onClick={() => setMobileExpandedKey((prev) => (prev === group.key ? null : group.key))}
-                        className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2.5 text-sm font-semibold transition ${
-                          gActive ? 'bg-[#F4F1FA] text-[#54349A]' : 'text-[#242333] hover:bg-[#F8F8FA]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          <Icon className="h-4 w-4 shrink-0" />
-                          <span>{navText(group.labelAr, i18n.language)}</span>
-                        </span>
-                        <ChevronDown className={`h-4 w-4 shrink-0 text-[#68657A] transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                      </button>
-                      {expanded && (
-                        <div className="space-y-0.5 border-t border-[#EFEDF4] bg-[#FCFCFD] p-1.5">
-                          {group.items.map((item) => {
-                            const SubIcon = navIconOf(item.iconKey);
-                            const pinned = qa.isBarPinned(item.to);
-                            const subActive = isRouteActive(item.to);
-                            return (
-                              <div key={item.to} className="flex items-center gap-1">
-                                <Link
-                                  to={item.to}
-                                  onClick={() => setMobileMenuOpen(false)}
-                                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-[8px] px-2.5 py-2 text-xs font-medium ${
-                                    subActive ? 'bg-[#F4F1FA] font-bold text-[#54349A]' : 'text-[#4C495E] hover:bg-[#F4F3F8]'
-                                  }`}
-                                >
-                                  <SubIcon className="h-3.5 w-3.5 shrink-0" />
-                                  <span className="truncate">{navText(item.labelAr, i18n.language)}</span>
-                                </Link>
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
-                                  aria-label={t(pinned ? 'shell.unpin' : 'shell.pin')}
-                                  className={`rounded-md p-1.5 ${pinned ? 'text-[#54349A]' : 'text-[#B1ACC2]'}`}
-                                >
-                                  <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <SideMenu key={navMode} user={user} touch sectionsOnly={topNav} onNavigate={() => setMobileMenuOpen(false)} />
             </div>
 
             <div className="space-y-2 border-t border-[#E5E3EB] bg-[#F8F8FA] p-3">
@@ -1089,180 +935,12 @@ const ShellHeaderAndNav: React.FC<ShellNavProps> = ({ user, userLoaded }) => {
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
         user={user}
+        recentScope={recentScope}
+        currentPath={currentScreen}
         isBarPinned={qa.isBarPinned}
         onTogglePin={handleTogglePin}
       />
     </>
-  );
-};
-
-/** الشريط الجانبي الأيمن الاختياري (وضع «جانبي» في RTL فقط على الشاشات الكبيرة) */
-const DesktopSidebar: React.FC<{ user: AuthUser | null; userLoaded: boolean }> = ({ user, userLoaded }) => {
-  const { t, i18n } = useTranslation('nav');
-  const location = useLocation();
-  const navMode = useUiPreferences((s) => s.navMode);
-  const collapsed = useUiPreferences((s) => s.sidebarCollapsed);
-  const toggleCollapsed = useUiPreferences((s) => s.toggleSidebarCollapsed);
-  const qa = useQuickAccess();
-  const groups = useMemo(() => (userLoaded ? filterNavGroupsForUser(user) : []), [userLoaded, user]);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [railFlyoutKey, setRailFlyoutKey] = useState<string | null>(null);
-
-  const isRouteActive = (to: string): boolean => {
-    const clean = pathOnly(to);
-    if (clean === '/') return location.pathname === '/';
-    if (to.includes('?')) return `${location.pathname}${location.search}` === to;
-    return location.pathname === clean || location.pathname.startsWith(`${clean}/`);
-  };
-
-  useEffect(() => {
-    const active = groups.find((g) => g.items.some((it) => isRouteActive(it.to)));
-    if (active) setExpandedKey(active.key);
-    setRailFlyoutKey(null);
-  }, [location.pathname, groups.length]);
-
-  useEffect(() => {
-    if (!railFlyoutKey) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRailFlyoutKey(null); }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [railFlyoutKey]);
-
-  if (navMode !== 'side') return null;
-
-  return (
-    <aside
-      data-testid="desktop-rtl-sidebar"
-      className={`sticky z-30 top-[var(--topbar-h,0px)] hidden h-[calc(100vh-var(--topbar-h,0px))] shrink-0 flex-col border-e border-[#E5E3EB] bg-white transition-all duration-200 lg:flex print:hidden ${
-        collapsed ? 'w-12' : 'w-64'
-      }`}
-    >
-      <div className={`flex-1 overflow-y-auto py-3 custom-scrollbar ${collapsed ? 'px-1.5' : 'px-2.5'}`}>
-        {groups.map((group) => {
-          const Icon = group.icon;
-          const active = group.items.some((it) => isRouteActive(it.to));
-          const expanded = expandedKey === group.key;
-          const flyoutOpen = railFlyoutKey === group.key;
-
-          if (collapsed) {
-            return (
-              <div key={group.key} className="relative mb-1 flex justify-center">
-                <button
-                  type="button"
-                  title={navText(group.labelAr, i18n.language)}
-                  onClick={() => setRailFlyoutKey((k) => (k === group.key ? null : group.key))}
-                  className={`flex h-9 w-9 items-center justify-center rounded-[9px] transition ${
-                    active || flyoutOpen
-                      ? 'bg-[#F4F1FA] text-[#54349A]'
-                      : 'text-[#68657A] hover:bg-[#F4F3F8] hover:text-[#242333]'
-                  }`}
-                >
-                  <Icon className="h-4.5 w-4.5" strokeWidth={1.9} />
-                </button>
-                {flyoutOpen && (
-                  <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={navText(group.labelAr, i18n.language)}
-                    className="fixed start-14 z-[110] w-64 rounded-[12px] border border-[#E5E3EB] bg-white p-2 shadow-xl"
-                  >
-                    <p className="mb-1.5 border-b border-[#EFEDF4] px-2 pb-1.5 text-xs font-bold text-[#242333]">
-                      {navText(group.labelAr, i18n.language)}
-                    </p>
-                    <div className="max-h-[65vh] space-y-0.5 overflow-y-auto custom-scrollbar">
-                      {group.items.map((item) => {
-                        const pinned = qa.isBarPinned(item.to);
-                        return (
-                          <div key={item.to} className="flex items-center gap-1">
-                            <Link
-                              to={item.to}
-                              onClick={() => setRailFlyoutKey(null)}
-                              className="min-w-0 flex-1 truncate rounded-[8px] px-2 py-1.5 text-xs font-medium text-[#242333] hover:bg-[#F4F1FA] hover:text-[#54349A]"
-                            >
-                              {navText(item.labelAr, i18n.language)}
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() => void qa.toggleBarPin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
-                              className={`rounded p-1 ${pinned ? 'text-[#54349A]' : 'text-[#B1ACC2] hover:text-[#54349A]'}`}
-                              aria-label={t(pinned ? 'shell.unpin' : 'shell.pin')}
-                            >
-                              <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          }
-
-          return (
-            <div key={group.key} className="mb-1">
-              <button
-                type="button"
-                aria-expanded={expanded}
-                onClick={() => setExpandedKey((prev) => (prev === group.key ? null : group.key))}
-                className={`flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-xs font-bold transition ${
-                  active ? 'bg-[#F4F1FA] text-[#54349A]' : 'text-[#242333] hover:bg-[#F4F3F8]'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{navText(group.labelAr, i18n.language)}</span>
-                </span>
-                <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#68657A] transition-transform ${expanded ? 'rotate-180' : ''}`} />
-              </button>
-              {expanded && (
-                <div className="mt-0.5 space-y-0.5 border-s border-[#E5E3EB] ms-4 ps-2">
-                  {group.items.map((item) => {
-                    const subActive = isRouteActive(item.to);
-                    const pinned = qa.isBarPinned(item.to);
-                    return (
-                      <div key={item.to} className="flex items-center gap-0.5">
-                        <Link
-                          to={item.to}
-                          className={`min-w-0 flex-1 truncate rounded-[7px] px-2 py-1.5 text-xs transition ${
-                            subActive
-                              ? 'bg-[#F4F1FA] font-bold text-[#54349A]'
-                              : 'font-medium text-[#4C495E] hover:bg-[#F8F8FA] hover:text-[#242333]'
-                          }`}
-                        >
-                          {navText(item.labelAr, i18n.language)}
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => void qa.toggleBarPin({ path: item.to, label: navText(item.labelAr, i18n.language), icon: item.iconKey, group: null })}
-                          title={t(pinned ? 'shell.unpin' : 'shell.pin')}
-                          className={`shrink-0 rounded p-1 ${pinned ? 'text-[#54349A]' : 'text-[#C2BDD1] hover:text-[#54349A]'}`}
-                        >
-                          <Pin className={`h-3 w-3 ${pinned ? 'fill-current' : ''}`} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="border-t border-[#EFEDF4] p-2">
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          className="flex w-full items-center justify-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1.5 text-[11px] font-semibold text-[#4C495E] hover:bg-[#F4F1FA] hover:text-[#54349A]"
-          title={t(collapsed ? 'shell.expandSidebar' : 'shell.collapseSidebar')}
-        >
-          {collapsed ? <PanelRightOpen className="h-3.5 w-3.5" /> : <><PanelRightClose className="h-3.5 w-3.5" /><span>{t('shell.collapseSidebar')}</span></>}
-        </button>
-      </div>
-    </aside>
   );
 };
 

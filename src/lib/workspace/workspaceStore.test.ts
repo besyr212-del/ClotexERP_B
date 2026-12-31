@@ -20,7 +20,7 @@ function browser({ max = 8, storage = new Map<string, string>(), start = '/', na
     scope: () => scope,
     historyState: () => ({ idx, key: entries[idx].key, navModal: entries[idx].navModal }),
     freshWindow: () => false,
-    maxTabs: () => max,
+    maxMounted: () => max,
     storage: () => ({ getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: (k) => { storage.delete(k); } }),
   });
   const step = (n: number) => {
@@ -94,19 +94,21 @@ test('a save that finishes after leaving moves only its own tab', () => {
   assert.equal(b.url(), '/customers');
 });
 
-test('at the limit the oldest clean tab is closed, never one being edited', () => {
+test('no tab is ever closed on its own: past the limit the oldest clean one only rests, never one being edited', () => {
   const b = browser({ max: 3 });
+  const mounted = () => b.ws.get().tabs.filter((t) => t.mounted).map((t) => t.stack[t.stack.length - 1].pathname);
   b.ws.open('/invoices/sales/new');
   b.ws.open('/orders');
   const undo = addDirtySource(b.ws.get().activeId, 'dirty');
-  b.ws.activate(b.ws.get().tabs[1].id);
   b.ws.open('/customers');
-  assert.deepEqual(b.paths(), ['/invoices/sales/new', '/orders', '*/customers']);
-  const undo2 = addDirtySource(b.ws.get().activeId, 'dirty');
   b.ws.open('/suppliers');
-  assert.deepEqual(b.paths(), ['/invoices/sales/new', '/orders', '*/customers']);
-  assert.deepEqual(b.notices.map((n) => n.kind), ['recycled', 'full']);
-  undo(); undo2();
+  assert.deepEqual(b.paths(), ['/', '/invoices/sales/new', '/orders', '/customers', '*/suppliers']);
+  assert.deepEqual(mounted(), ['/invoices/sales/new', '/orders', '/suppliers']);
+  assert.deepEqual(b.notices, []);
+  b.ws.activate(b.ws.get().tabs[3].id);
+  assert.equal(b.url(), '/customers');
+  assert.deepEqual(mounted(), ['/invoices/sales/new', '/orders', '/customers']);
+  undo();
 });
 
 test('closing the visible tab shows the one used before it, and back skips the closed one', () => {
