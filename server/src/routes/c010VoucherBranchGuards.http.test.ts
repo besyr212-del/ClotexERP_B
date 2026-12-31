@@ -133,6 +133,16 @@ test('C-010: السند لا يقبل عميلاً أو مورداً أو صند
       assert.equal((await q('SELECT status FROM checks'))[0].status, 'PAID_OUT');
     });
 
+    await t.test('تعديل مرفوض: لا تبقى معاملة مفتوحة على الاتصال بعد 404 ولا INVALID_STATE', async () => {
+      assert.equal(sp, 0, 'كل BEGIN قابله COMMIT أو ROLLBACK');
+      await call('PUT', `/api/vouchers/${randomUUID()}`, body(), 404);
+      assert.equal(sp, 0, 'بعد 404');
+      const id = (await call('POST', '/api/vouchers', body(), 201)).data.id as string;
+      await call('PATCH', `/api/vouchers/${id}/confirm`);
+      assert.equal((await call('PUT', `/api/vouchers/${id}`, body(), 400)).code, 'INVALID_STATE');
+      assert.equal(sp, 0, 'بعد INVALID_STATE');
+    });
+
     await t.test('السندات الصحيحة كما كانت: عميل ومورد ومقسّم واسم يدوي وطرف معطّل', async () => {
       await q('UPDATE customers SET is_active=false WHERE id=$1', [a.cust]);
       for (const over of [{}, { voucherType: 'PAYMENT', partyType: 'SUPPLIER', partyId: a.supp }, { cashboxId: null, lines: [line(a.box, 10), line(a.box, 30)] }, { partyId: null, partyName: 'اسم يدوي' }, { partyType: 'OTHER', partyId: null }]) {

@@ -836,9 +836,13 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
          FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [id, companyId],
       );
-      if (!cur.rows.length) return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
+      if (!cur.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
+      }
       await assertFreshVersion(client, 'vouchers', companyId, id, cur.rows[0].row_version);
       if (cur.rows[0].status !== 'DRAFT') {
+        await client.query('ROLLBACK');
         return sendError(reply, 400, 'لا يمكن التعديل إلا في حالة مسودة', 'INVALID_STATE');
       }
 
