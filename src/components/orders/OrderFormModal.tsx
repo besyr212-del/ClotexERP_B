@@ -31,7 +31,7 @@ import type {
   OrderTemplate,
 } from '../../types';
 import { ORDER_STATUS_LABELS, ORDER_STATUS_FLOW } from '../../pages/orders/orderStatusUi';
-import { displayCustomerOrderNumber } from '../../lib/orderDisplay';
+import { displayCustomerOrderNumber, formatOrderQuantity } from '../../lib/orderDisplay';
 import { compressOrderLineImage, compressOrderLineImageErrorMessage } from '../../lib/compressOrderLineImage';
 import { isValidPriceInput, normalizePriceInput } from '../../lib/orderPriceInput';
 import { lookupCartelaByScan } from '../../lib/api/cartelaApi';
@@ -215,6 +215,16 @@ function isSavableOrderLine(line: FormLine): boolean {
   const hasQty = numberValue(line.metersPerRoll) > 0;
   const hasColor = !!(line.colorCode.trim() || line.colorName.trim()) || !!line.isUndistributed;
   return hasFabric && hasQty && hasColor;
+}
+
+/** ما ينقص سطراً بدأ المستخدم بتعبئته؛ لا يُحفظ الأوردر ما دام فيه سطر ناقص (كان يُسقط بصمت). */
+function missingInLine(line: FormLine): Array<'fabric' | 'quantity' | 'color'> {
+  if (isBlankOrderLine(line)) return [];
+  return [
+    ...(line.materialName.trim() || line.fabricCode.trim() || line.scanBarcode.trim() ? [] : ['fabric' as const]),
+    ...(numberValue(line.metersPerRoll) > 0 ? [] : ['quantity' as const]),
+    ...(line.colorCode.trim() || line.colorName.trim() || line.isUndistributed ? [] : ['color' as const]),
+  ];
 }
 
 /** سطر يظهر في الملخص — خامة + كمية (اللون ليس شرطاً للعرض) */
@@ -444,6 +454,12 @@ export function OrderFormModal({
 
   const summaryItems = useMemo(() => items.filter(isSummaryLine), [items]);
   const savableItems = useMemo(() => items.filter(isSavableOrderLine), [items]);
+  const incompleteLines = useMemo(
+    () => items.map((item, index) => ({ line: index + 1, missing: missingInLine(item) })).filter((row) => row.missing.length > 0),
+    [items],
+  );
+  const incompleteTexts = incompleteLines.map((row) =>
+    t('incomplete.line', { line: row.line, missing: row.missing.map((key) => t(`incomplete.${key}`)).join(t('incomplete.separator')) }));
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === partyId),
     [customers, partyId],
@@ -453,6 +469,7 @@ export function OrderFormModal({
     () =>
       calculateFabricInvoiceSummary(
         summaryItems.map((item) => ({
+          unit: item.byKg ? ('kg' as const) : ('meter' as const),
           materialName: item.materialName || item.fabricCode,
           designCode: item.fabricCode || item.dsamNumber,
           colorCode: item.colorCode,
@@ -598,6 +615,7 @@ export function OrderFormModal({
           materialName: line.materialName,
           colorCode: line.colorCode,
           colorName: line.colorName,
+          metersPerRoll: line.length > 0 ? String(line.length) : '',
           length: String(line.length),
           widthCm: String(line.widthCm || 0),
           gsm: String(line.gsm || 0),
@@ -632,24 +650,29 @@ export function OrderFormModal({
     }
   };
 
+  const quantityText = (meters: number, kg: number) => formatOrderQuantity({ meters, kg }, t('unit.meter'), t('unit.kg'));
+
   const groupText = (value: string) => value.trim() || t('misc.unspecified');
 
-  const groupKey = (materialName: string, designCode: string) => `${materialName}|||${designCode}`;
+  const groupKey = (materialName: string, designCode: string, unit: 'meter' | 'kg') => `${materialName}|||${designCode}|||${unit}`;
+  const sameUnit = (item: FormLine, unit: 'meter' | 'kg') => Boolean(item.byKg) === (unit === 'kg');
 
-  const getGroupPriceValue = (materialName: string, designCode: string): string => {
+  const getGroupPriceValue = (materialName: string, designCode: string, unit: 'meter' | 'kg'): string => {
     const hit = items.find(
       (item) =>
+        sameUnit(item, unit) &&
         groupText(item.materialName || item.fabricCode) === materialName &&
         groupText(item.fabricCode || item.dsamNumber) === designCode,
     );
     return hit?.price ?? '';
   };
 
-  const updateGroupPrice = (materialName: string, designCode: string, price: string) => {
+  const updateGroupPrice = (materialName: string, designCode: string, unit: 'meter' | 'kg', price: string) => {
     if (!isValidPriceInput(price)) return;
     const normalized = normalizePriceInput(price);
     setItems((prev) =>
       prev.map((item) =>
+        sameUnit(item, unit) &&
         groupText(item.materialName || item.fabricCode) === materialName &&
         groupText(item.fabricCode || item.dsamNumber) === designCode
           ? { ...item, price: normalized }
@@ -728,6 +751,10 @@ export function OrderFormModal({
   };
 
   const handleSave = async (kind: 'draft' | 'final') => {
+    if (incompleteTexts.length > 0) {
+      showToast({ type: 'error', message: `${t('incomplete.title')} ${incompleteTexts.join(' · ')}` });
+      return;
+    }
     const payload = buildPayload();
     if (!payload || !partyId) {
       showToast({
@@ -1065,6 +1092,13 @@ export function OrderFormModal({
               </button>
             </div>
 
+            {incompleteTexts.length > 0 && (
+              <div data-testid="order-incomplete-lines" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-start text-sm text-amber-900">
+                <strong>{t('incomplete.title')}</strong>
+                <ul className="mt-1 list-disc ps-5">{incompleteTexts.map((text) => <li key={text}>{text}</li>)}</ul>
+              </div>
+            )}
+
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full text-right text-xs sm:text-sm border-collapse min-w-[880px]">
                 <thead>
@@ -1178,7 +1212,7 @@ export function OrderFormModal({
                           />
                           <label className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-slate-500">
                             <input type="checkbox" checked={Boolean(item.byKg)} onChange={(e) => patchLine(item.id, { byKg: e.target.checked })} />
-                            بالكيلو
+                            {t('unit.byKg')}
                           </label>
                         </td>
                         <td className="p-1.5">
@@ -1196,7 +1230,7 @@ export function OrderFormModal({
                           />
                         </td>
                         <td className="p-1.5 font-bold text-slate-700 bg-slate-50/80 text-center font-mono text-[11px]">
-                          {numberValue(item.length).toFixed(2)}
+                          {numberValue(item.length).toFixed(2)} {t(item.byKg ? 'unit.kg' : 'unit.meter')}
                         </td>
                         <td className="p-1.5 align-middle">
                           <input
@@ -1244,7 +1278,7 @@ export function OrderFormModal({
                     <td colSpan={8} className="p-2 text-left">
                       {t('table.totalLabel')}
                     </td>
-                    <td className="p-2 font-mono">{summary.totals.totalMeters.toFixed(2)}</td>
+                    <td className="p-2 font-mono" data-testid="order-total-quantity">{quantityText(summary.totals.totalMeters, summary.totals.soldKg)}</td>
                     <td className="p-2" colSpan={2} />
                   </tr>
                 </tfoot>
@@ -1291,22 +1325,22 @@ export function OrderFormModal({
                       ) : (
                         summary.groups.map((group) => (
                         <tr
-                          key={groupKey(group.materialName, group.designCode)}
+                          key={groupKey(group.materialName, group.designCode, group.unit)}
                           className="border-t border-slate-100"
                         >
                           <td className="p-2 font-bold">{group.materialName}</td>
                           <td className="p-2 font-mono text-[11px]">{group.designCode}</td>
                           <td className="p-2">{group.colorCount}</td>
                           <td className="p-2">{group.rollCount}</td>
-                          <td className="p-2 font-mono">{group.totalMeters.toFixed(2)}</td>
+                          <td className="p-2 font-mono">{quantityText(group.totalMeters, group.soldKg)}</td>
                           {canPrice && <td className="p-2">
                             <input
                               type="text"
                               inputMode="decimal"
                               placeholder="0.00"
-                              value={getGroupPriceValue(group.materialName, group.designCode)}
+                              value={getGroupPriceValue(group.materialName, group.designCode, group.unit)}
                               onChange={(event) =>
-                                updateGroupPrice(group.materialName, group.designCode, event.target.value)
+                                updateGroupPrice(group.materialName, group.designCode, group.unit, event.target.value)
                               }
                               className="w-24 bg-white border border-slate-200 rounded px-1.5 py-1 font-mono text-left"
                               dir="ltr"
@@ -1322,7 +1356,7 @@ export function OrderFormModal({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <SummaryStat label={t('summary.statRolls')} value={String(summary.totals.rollCount)} />
-                  <SummaryStat label={t('summary.statMeters')} value={summary.totals.totalMeters.toFixed(2)} />
+                  <SummaryStat label={t('summary.statMeters')} value={quantityText(summary.totals.totalMeters, summary.totals.soldKg)} />
                   {canPrice && <SummaryStat label={t('summary.statTotal', { currency })} value={money(summary.totals.totalAmount, currency)} />}
                   <SummaryStat label={t('summary.statGroups')} value={String(summary.totals.groupCount)} />
                 </div>

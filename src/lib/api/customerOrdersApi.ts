@@ -137,7 +137,9 @@ export type CustomerOrderImportLine = {
   rollCount: number;
   orderedMeters: number;
   fulfilledMeters: number;
+  /** بوحدة السطر: كيلو إن كان unitType «kg». */
   remainingMeters: number;
+  unitType?: 'meter' | 'yard' | 'kg';
   price: number;
   referenceBarcode?: string;
   widthCm?: number;

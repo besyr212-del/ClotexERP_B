@@ -30,3 +30,18 @@ export function orderLineColorLabel(line: { colorCode?: string; colorName?: stri
   if (name && code) return `${name} · ${code}`;
   return name || code || '—';
 }
+
+type OrderQuantityLine = { length: number; unitType?: string | null };
+
+/** مجموع كميات الأوردر: المتر والكيلو منفصلان دائماً (اليارد يُحوَّل إلى متر). */
+export function orderQuantityTotals(lines: OrderQuantityLine[]): { meters: number; kg: number } {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const sum = (kg: boolean) => r2(lines.filter((l) => (l.unitType === 'kg') === kg).reduce((s, l) => s + l.length * (l.unitType === 'yard' ? 0.9144 : 1), 0));
+  return { meters: sum(false), kg: sum(true) };
+}
+
+/** «6.00 م + 4.00 كغ»؛ لا تظهر وحدة غير موجودة. */
+export function formatOrderQuantity(q: { meters: number; kg: number }, meterLabel: string, kgLabel: string): string {
+  const parts = [q.meters > 0 || !(q.kg > 0) ? `${q.meters.toFixed(2)} ${meterLabel}` : '', q.kg > 0 ? `${q.kg.toFixed(2)} ${kgLabel}` : ''];
+  return parts.filter(Boolean).join(' + ');
+}

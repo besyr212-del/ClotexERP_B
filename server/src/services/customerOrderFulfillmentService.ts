@@ -7,20 +7,28 @@ function metersFromQuantity(quantity: number, unit: string): number {
   return unit === 'yard' ? Math.round(quantity * 0.9144 * 1000) / 1000 : quantity;
 }
 
+/**
+ * الكمية المسلّمة من سطر الأوردر بوحدة السطر نفسه، من سطر فاتورة مؤكد (sil) لسطر أوردر (ol).
+ * سطر الكيلو يعدّ كيلوغرامات البيع فقط؛ وسطر المتر يعدّ الأمتار، وتوب الطول المباع بالوزن يُعدّ بأمتاره
+ * التي خرجت فعلاً (طول التوب يصبح صفراً بعد بيعه فلا يُقرأ منه).
+ */
+export const orderDeliveredSql = (ol: string, sil: string): string => `(CASE
+  WHEN ${ol}.unit_type='kg' THEN CASE WHEN ${sil}.unit='kg' THEN ${sil}.quantity ELSE 0 END
+  WHEN ${sil}.unit='yard' THEN ${sil}.quantity*0.9144
+  WHEN ${sil}.unit='kg' THEN CASE WHEN (SELECT dfr.entry_basis FROM fabric_rolls dfr WHERE dfr.id=${sil}.fabric_roll_id AND dfr.company_id=${sil}.company_id)='LENGTH'
+    THEN COALESCE((${sil}.metadata->'inventory'->>'qty_sold_m')::numeric,0) ELSE 0 END
+  ELSE ${sil}.quantity END)`;
+
 export async function getOrderLineFulfilledMeters(
   client: PoolClient,
   companyId: string,
   orderLineId: string,
 ): Promise<number> {
   const row = await client.query<{ fulfilled: string }>(
-    `SELECT COALESCE(SUM(
-       CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144
-         WHEN sil.unit='kg' AND sil.commodity_type='FABRIC' THEN (CASE WHEN fr.entry_basis='WEIGHT' THEN COALESCE(fr.length_m,0) ELSE sil.quantity END)
-         WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END
-     ), 0)::float AS fulfilled
+    `SELECT COALESCE(SUM(${orderDeliveredSql('ol', 'sil')}), 0)::float AS fulfilled
      FROM sales_invoice_lines sil
      INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
-     LEFT JOIN fabric_rolls fr ON fr.id=sil.fabric_roll_id AND fr.company_id=sil.company_id
+     INNER JOIN customer_order_lines ol ON ol.id=sil.customer_order_line_id AND ol.company_id=sil.company_id
      WHERE sil.company_id = $1
        AND sil.customer_order_line_id = $2::uuid
        AND si.document_status = 'CONFIRMED'`,
@@ -133,7 +141,7 @@ export async function assertSalesInvoiceCustomerMatchesOrder(
 /** Serialise confirmations for one order before checking quantities or changing stock. */
 export async function assertInvoiceOrderRemaining(client: PoolClient, companyId: string, invoiceId: string): Promise<void> {
   const header = (await client.query('SELECT customer_order_id,customer_id FROM sales_invoices WHERE company_id=$1 AND id=$2',[companyId,invoiceId])).rows[0];
-  const lines = (await client.query(`SELECT s.*,fr.length_m AS roll_length_m FROM sales_invoice_lines s
+  const lines = (await client.query(`SELECT s.*,fr.length_m AS roll_length_m,fr.entry_basis AS roll_entry_basis FROM sales_invoice_lines s
     LEFT JOIN fabric_rolls fr ON fr.company_id=s.company_id AND fr.id=s.fabric_roll_id
     WHERE s.company_id=$1 AND s.invoice_id=$2 ORDER BY s.line_no`,[companyId,invoiceId])).rows;
   if (!header?.customer_order_id) {
@@ -149,7 +157,11 @@ export async function assertInvoiceOrderRemaining(client: PoolClient, companyId:
   for (const line of lines) {
     if (!line.customer_order_line_id || !byId.has(line.customer_order_line_id)) throw Object.assign(new Error('سطر الفاتورة لا يتبع أوردر العميل المحدد'),{code:'VALIDATION'});
     let quantity = metersFromQuantity(Number(line.quantity),line.unit);
-    if (line.unit === 'kg') {
+    const orderedByKg = byId.get(line.customer_order_line_id)!.unit_type === 'kg';
+    // المتر والكيلو لا يختلطان: سطر الكيلو يُسلَّم بالكيلو، وتوب الوزن لا أمتار له
+    if (orderedByKg && line.unit !== 'kg') throw Object.assign(new Error('سطر الأوردر مطلوب بالكيلو والفاتورة تبيعه بالمتر؛ اختر توباً يُباع بالكيلو'),{code:'VALIDATION'});
+    if (!orderedByKg && line.unit === 'kg' && line.roll_entry_basis === 'WEIGHT') throw Object.assign(new Error('سطر الأوردر مطلوب بالمتر والفاتورة تبيعه بالكيلو؛ اختر توباً يُباع بالمتر'),{code:'VALIDATION'});
+    if (line.unit === 'kg' && !orderedByKg) {
       if (line.commodity_type !== 'FABRIC' || !(Number(line.roll_length_m)>0)) throw Object.assign(new Error('تعذر تحديد أمتار سطر الأوردر المباع بالوزن'),{code:'VALIDATION'});
       quantity = Number(line.roll_length_m);
     }

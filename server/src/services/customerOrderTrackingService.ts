@@ -1,3 +1,4 @@
+import { orderDeliveredSql } from './customerOrderFulfillmentService.js';
 import { orderKgSql, orderMetersSql } from '../utils/saleUnit.js';
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
@@ -92,8 +93,7 @@ export async function listOrderLineTracking(db: PoolClient, user: JwtPayload, f:
           ) x
         ) res ON true
         LEFT JOIN LATERAL (
-          SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN CASE WHEN sil.unit='kg' THEN sil.quantity ELSE 0 END
-                                   WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END),0)::float AS q
+          SELECT COALESCE(SUM(${orderDeliveredSql('l','sil')}),0)::float AS q
             FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id
            WHERE sil.company_id=l.company_id AND sil.customer_order_line_id=l.id AND si.document_status='CONFIRMED'
         ) del ON true
@@ -246,8 +246,7 @@ export async function closeLineRemainder(db: PoolClient, user: JwtPayload, lineI
       FROM customer_order_lines l JOIN customer_orders o ON o.id=l.order_id AND o.company_id=l.company_id JOIN customers c ON c.id=o.customer_id
       LEFT JOIN customer_order_line_tracking t ON t.line_id=l.id WHERE l.id=$1`, [lineId])).rows[0];
   const ordered = Number(line.length) * (line.unit_type === 'yard' ? 0.9144 : 1);
-  const delivered = Number((await db.query(`SELECT COALESCE(SUM(CASE WHEN l.unit_type='kg' THEN CASE WHEN sil.unit='kg' THEN sil.quantity ELSE 0 END
-        WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END),0)::float AS q
+  const delivered = Number((await db.query(`SELECT COALESCE(SUM(${orderDeliveredSql('l','sil')}),0)::float AS q
       FROM customer_order_lines l JOIN sales_invoice_lines sil ON sil.company_id=l.company_id AND sil.customer_order_line_id=l.id
       JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id WHERE l.id=$1 AND si.document_status='CONFIRMED'`, [lineId])).rows[0].q);
   const remaining = Math.max(0, ordered - t.cancelled - delivered);

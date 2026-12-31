@@ -294,7 +294,7 @@ async function enrichOrderWithFulfillment(
 ): Promise<Record<string, unknown> | null> {
   if (!order) return null;
   const items = (order.items as Record<string, unknown>[]) ?? [];
-  const enrichedItems = [];
+  const enrichedItems: Record<string, unknown>[] = [];
   for (const item of items) {
     const lineId = String(item.id ?? '');
     const unitType = String(item.unitType ?? 'meter');
@@ -312,12 +312,15 @@ async function enrichOrderWithFulfillment(
   const num = (v: unknown) => Number(v ?? 0);
   const undist = enrichedItems.filter((x) => (x as { isUndistributed?: boolean }).isUndistributed);
   const colored = enrichedItems.filter((x) => !(x as { isUndistributed?: boolean }).isUndistributed);
+  // المتر والكيلو منفصلان: حقول Meters لسطور المتر، وkg لسطور الكيلو
+  const totalsOf = (kg: boolean) => {
+    const sum = (list: Record<string, unknown>[], key: string) => Math.round(list.filter((x) => (x.unitType === 'kg') === kg).reduce((a, x) => a + num(x[key]), 0) * 1000) / 1000;
+    return { total: sum(enrichedItems, 'orderedMeters'), undistributed: sum(undist, 'orderedMeters'), distributed: sum(colored, 'orderedMeters'), delivered: sum(colored, 'fulfilledMeters'), remainingToSupply: sum(colored, 'remainingMeters') };
+  };
+  const m = totalsOf(false);
   const quantitySummary = {
-    totalMeters: Math.round(enrichedItems.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
-    undistributedMeters: Math.round(undist.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
-    distributedMeters: Math.round(colored.reduce((a, x) => a + num((x as { orderedMeters: number }).orderedMeters), 0) * 1000) / 1000,
-    deliveredMeters: Math.round(colored.reduce((a, x) => a + num((x as { fulfilledMeters: number }).fulfilledMeters), 0) * 1000) / 1000,
-    remainingToSupplyMeters: Math.round(colored.reduce((a, x) => a + num((x as { remainingMeters: number }).remainingMeters), 0) * 1000) / 1000,
+    totalMeters: m.total, undistributedMeters: m.undistributed, distributedMeters: m.distributed, deliveredMeters: m.delivered, remainingToSupplyMeters: m.remainingToSupply,
+    kg: totalsOf(true),
   };
   return { ...order, items: enrichedItems, quantitySummary };
 }
@@ -627,6 +630,7 @@ export const customerOrderRoutes: FastifyPluginAsync = async (app) => {
           orderedMeters: line.orderedMeters,
           fulfilledMeters: line.fulfilledMeters,
           remainingMeters: line.remainingMeters,
+          unitType: line.unitType,
           price: line.price,
           referenceBarcode: line.referenceBarcode,
           widthCm: line.widthCm,

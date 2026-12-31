@@ -1,7 +1,7 @@
 import { orderMetadataRows } from '../customerOrderMetadata';
 import type { Customer, CustomerOrder } from '../../types';
 import { BRAND } from '../../branding';
-import { displayCustomerOrderNumber, orderLineDesignNo } from '../orderDisplay';
+import { displayCustomerOrderNumber, formatOrderQuantity, orderLineDesignNo, orderQuantityTotals } from '../orderDisplay';
 import i18n from '../../i18n/config';
 import { getBranchPrintInfo } from './branchPrintInfo';
 
@@ -15,9 +15,8 @@ function orderGrandTotal(order: CustomerOrder): number {
   return order.items.reduce((sum, line) => sum + orderLineTotal(line), 0);
 }
 
-function orderTotalLength(order: CustomerOrder): number {
-  return order.items.reduce((sum, line) => sum + line.length, 0);
-}
+const unitAbbrev = (unitType?: string | null): string =>
+  t(unitType === 'kg' ? 'reservationOrder.kgAbbrev' : unitType === 'yard' ? 'reservationOrder.yardAbbrev' : 'reservationOrder.meterAbbrev');
 
 const NAVY = '#4C3890';
 const GOLD = '#B89854';
@@ -247,7 +246,7 @@ function buildGroupedItemRows(order: CustomerOrder, currency: string): string {
           <td>${lineImageHtml(line.imageUrl)}</td>
           ${groupCells}
           <td class="color-cell">${lineColorHtml(line)}</td>
-          <td class="mono">${line.length.toFixed(2)} <span style="font-size:9px;color:#64748b;">${t('reservationOrder.meterAbbrev')}</span></td>
+          <td class="mono">${line.length.toFixed(2)} <span style="font-size:9px;color:#64748b;">${unitAbbrev(line.unitType)}</span></td>
           <td class="mono">${line.price.toFixed(2)}</td>
           <td class="mono total-cell">${formatCurrency(total, currency)}</td>
         </tr>`;
@@ -683,7 +682,8 @@ export function renderReservationOrderBodyHtml(
   statusLabelAr: string,
 ): string {
   const totalPrice = orderGrandTotal(order);
-  const totalLength = orderTotalLength(order);
+  const quantity = orderQuantityTotals(order.items);
+  const hasKg = quantity.kg > 0;
   const advancePayment = Number(order.advancePayment || 0);
   const totalDue = Math.max(0, totalPrice - advancePayment);
   const orderDateGreg = formatGregorianDate(order.date);
@@ -768,8 +768,8 @@ export function renderReservationOrderBodyHtml(
             <th>${t('reservationOrder.colMaterialName')}</th>
             <th>${t('reservationOrder.colDesignNo')}</th>
             <th>${t('reservationOrder.colColor')}</th>
-            <th>${t('reservationOrder.colMeters')}</th>
-            <th>${t('reservationOrder.colPricePerMeter')}</th>
+            <th>${t(hasKg ? 'reservationOrder.colQuantity' : 'reservationOrder.colMeters')}</th>
+            <th>${t(hasKg ? 'reservationOrder.colUnitPrice' : 'reservationOrder.colPricePerMeter')}</th>
             <th>${t('reservationOrder.colTotalPrice')}</th>
           </tr>
         </thead>
@@ -780,8 +780,8 @@ export function renderReservationOrderBodyHtml(
         <tr>
           <td>
             <div class="total-box">
-              <div class="total-box-label">${iconSvg('doc')}<span>${t('reservationOrder.totalMetersLabel')}</span></div>
-              <div class="total-box-value">${totalLength.toFixed(2)} ${t('reservationOrder.meterAbbrev')}</div>
+              <div class="total-box-label">${iconSvg('doc')}<span>${t(hasKg ? 'reservationOrder.totalQuantityLabel' : 'reservationOrder.totalMetersLabel')}</span></div>
+              <div class="total-box-value">${formatOrderQuantity(quantity, unitAbbrev(), unitAbbrev('kg'))}</div>
             </div>
           </td>
           <td>

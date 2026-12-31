@@ -4,7 +4,7 @@ import * as XLSX from 'xlsx';
 import type { Customer, CustomerOrder } from '../types';
 import { exportPrintHtmlToPdf } from './printing/documentPrint';
 import { BRAND } from '../branding';
-import { displayCustomerOrderNumber, orderLineColorLabel, orderLineDesignNo } from './orderDisplay';
+import { displayCustomerOrderNumber, formatOrderQuantity, orderLineColorLabel, orderLineDesignNo, orderQuantityTotals } from './orderDisplay';
 import { orderWarehouseDisplayLabel } from './warehouseSelect';
 import {
   renderReservationOrderA4Document,
@@ -244,6 +244,9 @@ function renderOrderPackingListMetaHtml(order: CustomerOrder, customer: Customer
 </div>`;
 }
 
+const unitLabel = (unitType?: string | null): string =>
+  t(unitType === 'kg' ? 'reservationOrder.kgAbbrev' : unitType === 'yard' ? 'reservationOrder.yardAbbrev' : 'reservationOrder.meterAbbrev');
+
 export function orderLineTotal(line: CustomerOrder['items'][0]): number {
   return line.length * line.price;
 }
@@ -253,7 +256,7 @@ export function orderGrandTotal(order: CustomerOrder): number {
 }
 
 export function orderTotalLength(order: CustomerOrder): number {
-  return order.items.reduce((s, i) => s + i.length, 0);
+  return orderQuantityTotals(order.items).meters;
 }
 
 export function orderTotalWeight(order: CustomerOrder): number {
@@ -435,10 +438,11 @@ export function exportCustomerOrderExcel(order: CustomerOrder, customer: Custome
     [],
     [t('orderExport.excelTotalMaterials'), order.items.length],
     [t('orderExport.excelTotalLength'), tl],
+    ...(orderQuantityTotals(order.items).kg > 0 ? [[t('orderExport.excelTotalKg'), orderQuantityTotals(order.items).kg]] : []),
     [t('orderExport.excelTotalWeightKg'), tw],
     [t('orderExport.excelTotalPrice'), total],
     [],
-    ['#', t('orderExport.excelColImageLink'), t('orderExport.excelColRefBarcode'), t('orderExport.excelColMaterialName'), t('orderExport.excelColMaterialCode'), t('orderExport.excelColColorCode'), t('orderExport.excelColColor'), t('orderExport.excelColQuantity'), t('orderExport.excelColPrice'), t('orderExport.excelColLineTotal'), t('orderExport.excelColWeightKg')],
+    ['#', t('orderExport.excelColImageLink'), t('orderExport.excelColRefBarcode'), t('orderExport.excelColMaterialName'), t('orderExport.excelColMaterialCode'), t('orderExport.excelColColorCode'), t('orderExport.excelColColor'), t('orderExport.excelColQuantity'), t('orderExport.excelColUnit'), t('orderExport.excelColPrice'), t('orderExport.excelColLineTotal'), t('orderExport.excelColWeightKg')],
   ];
 
   const bodyRows = order.items.map((line, i) => [
@@ -450,13 +454,14 @@ export function exportCustomerOrderExcel(order: CustomerOrder, customer: Custome
     line.colorCode,
     line.colorName,
     line.length,
+    unitLabel(line.unitType),
     line.price,
     orderLineTotal(line),
     line.weight,
   ]);
 
   const footerRows: (string | number)[][] = [
-    ['', '', '', '', '', '', '', '', t('orderExport.excelTotalRow'), total, tw],
+    ['', '', '', '', '', '', '', '', '', t('orderExport.excelTotalRow'), total, tw],
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([...headerRows, ...bodyRows, [], ...footerRows]);
@@ -468,7 +473,7 @@ export function exportCustomerOrderExcel(order: CustomerOrder, customer: Custome
 
 export function buildCustomerOrderWhatsAppText(order: CustomerOrder, customer: Customer, statusLabelAr: string): string {
   const total = orderGrandTotal(order);
-  const tl = orderTotalLength(order);
+  const tl = formatOrderQuantity(orderQuantityTotals(order.items), unitLabel(), unitLabel('kg'));
   const tw = orderTotalWeight(order);
   const lines = [
     t('orderExport.whatsappHeader', { orderNumber: order.orderNumber }),
@@ -477,12 +482,12 @@ export function buildCustomerOrderWhatsAppText(order: CustomerOrder, customer: C
     t('orderExport.whatsappOrderDate', { date: order.date }),
     t('orderExport.whatsappExpectedSupply', { date: order.expectedDate || '—' }),
     t('orderExport.whatsappTotalMaterials', { count: order.items.length }),
-    t('orderExport.whatsappTotalLength', { length: tl.toFixed(2) }),
+    t('orderExport.whatsappTotalLength', { length: tl }),
     t('orderExport.whatsappTotalWeight', { weight: tw.toFixed(2) }),
     t('orderExport.whatsappTotalPrice', { currency: order.currency, total: total.toFixed(2) }),
     '',
     t('orderExport.whatsappItemsHeader'),
-    ...order.items.slice(0, 8).map((l, i) => `${i + 1}) ${l.materialName} — ${orderLineDesignNo(l)} — ${orderLineColorLabel(l)} — ${l.length} × ${l.price} = ${orderLineTotal(l).toFixed(2)}`),
+    ...order.items.slice(0, 8).map((l, i) => `${i + 1}) ${l.materialName} — ${orderLineDesignNo(l)} — ${orderLineColorLabel(l)} — ${l.length} ${unitLabel(l.unitType)} × ${l.price} = ${orderLineTotal(l).toFixed(2)}`),
     order.items.length > 8 ? t('orderExport.whatsappMoreItems', { count: order.items.length - 8 }) : '',
     '',
     t('orderExport.whatsappFooter', { brand: BRAND.name, tagline: BRAND.tagline }),

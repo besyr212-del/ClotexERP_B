@@ -773,7 +773,7 @@ export const InvoiceForm = () => {
             ? drafts.map((d, i) => ({ ...emptyItem(), ...d, id: Date.now() + i }))
             : [emptyItem()],
         );
-        const hasYarnKgLine = res.data.lines.some((ln) => ln.unit === 'kg' && ln.fabric_roll_id == null);
+        const hasYarnKgLine = res.data.lines.some((ln) => ln.unit === 'kg' && ln.fabric_roll_id == null && ln.commodity_type !== 'FABRIC');
         // مبيعات: أسطر القماش بالكيلو تُعرض ضمن «بيع أقمشة» (فاتورة مختلطة)؛ الخيوط وحدها تبقى وضع الخيوط.
         if (drafts.some((d) => d.unit === 'kg') && !(isSales && !hasYarnKgLine)) {
           setInvoiceUnitMode('kg');
@@ -2348,6 +2348,7 @@ export const InvoiceForm = () => {
 
       const importedLines: InvoiceFormItem[] = data.lines.map((line) => ({
         ...emptyItem(),
+        unit: line.unitType === 'kg' ? 'kg' : 'meter',
         materialName: line.materialName || '',
         dsamNumber: line.dsamNumber || '',
         rollNo: line.rollNo || (line.rollCount ? String(line.rollCount) : ''),

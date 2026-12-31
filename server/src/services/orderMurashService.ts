@@ -1,3 +1,4 @@
+import { orderDeliveredSql } from './customerOrderFulfillmentService.js';
 import type { PoolClient } from 'pg';
 import type { JwtPayload } from '../middleware/auth.js';
 import { changeCustomerOrderStatus } from './customerOrderLifecycleService.js';
@@ -38,7 +39,7 @@ export async function murashAction(db: PoolClient, u: JwtPayload, orderId: strin
     // المتبقي غير المسلّم يصبح «ملغى» بالبند (محفوظ بالسجل) ثم تُغلق الطلبية بآلية الحالة الحالية
     const lines = (await db.query(
       `SELECT l.id,(CASE WHEN l.unit_type='yard' THEN l.length*0.9144 ELSE l.length END)::float AS ordered,COALESCE(t.cancelled_qty,0)::float AS cancelled,
-              COALESCE((SELECT SUM(CASE WHEN l.unit_type='kg' THEN CASE WHEN sil.unit='kg' THEN sil.quantity ELSE 0 END WHEN sil.unit='yard' THEN sil.quantity*0.9144 WHEN sil.unit='kg' THEN 0 ELSE sil.quantity END)
+              COALESCE((SELECT SUM(${orderDeliveredSql('l','sil')})
                  FROM sales_invoice_lines sil JOIN sales_invoices si ON si.id=sil.invoice_id AND si.company_id=sil.company_id WHERE sil.company_id=l.company_id AND sil.customer_order_line_id=l.id AND si.document_status='CONFIRMED'),0)::float AS delivered
          FROM customer_order_lines l LEFT JOIN customer_order_line_tracking t ON t.line_id=l.id WHERE l.company_id=$1 AND l.order_id=$2`, [u.companyId, orderId])).rows;
     const draftInv = (await db.query(`SELECT 1 FROM sales_invoices WHERE company_id=$1 AND customer_order_id=$2 AND document_status='DRAFT' LIMIT 1`, [u.companyId, orderId])).rows.length;

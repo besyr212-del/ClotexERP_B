@@ -263,6 +263,8 @@ export function CustomerOrdersPage() {
   };
 
   const handleStatusChange = async (id: string, status: CustomerOrderStatus) => {
+    // قائمة بلا قيمة معروفة لا تُرسل: كانت تصل فارغة فيرد الخادم «البيانات غير صالحة (status)»
+    if (!(status in ORDER_STATUS_LABELS)) return;
     const previous = customerOrders;
     setCustomerOrders((rows) => rows.map((o) => (o.id === id ? { ...o, status, updatedAt: new Date().toISOString() } : o)));
     try {
