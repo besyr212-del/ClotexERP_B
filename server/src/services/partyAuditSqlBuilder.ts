@@ -573,7 +573,8 @@ const ARMS: readonly ArmDef[] = [
       const resolvedPartyId = `COALESCE(NULLIF(al.details->>'partyId', '')::uuid, CASE WHEN al.entity_type = ${ctx.pEntityType} THEN al.entity_id END, NULLIF(al.details->>'subjectId', '')::uuid)`;
       const actExpr = AUDIT_UNIFIED_ACT_EXPR;
       const catExpr = `COALESCE(NULLIF(UPPER(BTRIM(al.details->>'categoryGroup')), ''), CASE WHEN (${actExpr}) IN (${sqlInList(FIN_TYPES_SQL_LIST)}) THEN 'FINANCIAL' ELSE 'ADMIN' END)`;
-      const stExpr = `CASE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') WHEN 'POSTED' THEN 'CONFIRMED' ELSE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') END`;
+      // إيداع الشيك وارتجاعه حركتان وقعتا فعلاً: «مؤكدة» مهما خُزِّن معهما (السجلات القديمة لا تُمس).
+      const stExpr = `CASE WHEN (${actExpr}) IN ('CHECK_DEPOSITED', 'CHECK_RETURNED') THEN 'CONFIRMED' ELSE CASE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') WHEN 'POSTED' THEN 'CONFIRMED' ELSE COALESCE(NULLIF(UPPER(BTRIM(al.details->>'status')), ''), 'CONFIRMED') END END`;
       const rawAmtExpr = `ROUND((NULLIF(BTRIM(al.details->>'amount'), ''))::numeric, 2)::float8`;
       const pendingUnifiedCond = `(
         UPPER(BTRIM(COALESCE(al.details->>'amountKind', ''))) = 'PENDING_PRICING'
@@ -1646,7 +1647,7 @@ const ARMS: readonly ArmDef[] = [
     sides: ['CUSTOMER', 'SUPPLIER'],
     staticCategory: 'FINANCIAL',
     staticActivityTypes: ['CHECK_CREATED', 'CHECK_DEPOSITED', 'CHECK_CLEARED', 'CHECK_RETURNED', 'CHECK_ENDORSED', 'CHECK_CANCELLED'],
-    staticStatuses: ['ACTIVE', 'PENDING', 'CONFIRMED', 'CANCELLED'],
+    staticStatuses: ['ACTIVE', 'CONFIRMED', 'CANCELLED'],
     hasAmountAlwaysNull: false,
     orderEventAtExpr: 'h.changed_at',
     build: (ctx) => {
@@ -1664,9 +1665,7 @@ const ARMS: readonly ArmDef[] = [
       END`;
       const stExpr = `CASE
         WHEN h.from_status IS NULL AND h.to_status = 'RECEIVED' THEN 'ACTIVE'
-        WHEN h.to_status = 'DEPOSITED' THEN 'PENDING'
-        WHEN h.to_status IN ('CLEARED', 'PAID_OUT') THEN 'CONFIRMED'
-        WHEN h.to_status IN ('RETURNED', 'CANCELLED') THEN 'CANCELLED'
+        WHEN h.to_status = 'CANCELLED' THEN 'CANCELLED'
         ELSE 'CONFIRMED'
       END`;
       const joins = [`JOIN checks c ON c.id = h.check_id`];
@@ -1786,7 +1785,7 @@ const ARMS: readonly ArmDef[] = [
     sides: ['SUPPLIER'],
     staticCategory: 'FINANCIAL',
     staticActivityTypes: ['CHECK_ENDORSED'],
-    staticStatuses: ['CONFIRMED', 'CANCELLED'],
+    staticStatuses: ['CONFIRMED'],
     hasAmountAlwaysNull: false,
     orderEventAtExpr: 'COALESCE(v.confirmed_at, c.updated_at)',
     build: (ctx) => {
@@ -1825,7 +1824,7 @@ const ARMS: readonly ArmDef[] = [
         referenceTypeExpr: `'CHECK'`,
         referenceIdExpr: 'c.id',
         referenceNoExpr: 'c.check_no',
-        statusExpr: `CASE WHEN c.status = 'RETURNED' THEN 'CANCELLED' ELSE 'CONFIRMED' END`,
+        statusExpr: `'CONFIRMED'`,
         amountExpr: amtExpr,
         currencyExpr: 'c.currency_code',
         financialDeltaExpr: 'NULL::float8',
