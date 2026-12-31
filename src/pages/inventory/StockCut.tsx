@@ -139,7 +139,6 @@ export default function StockCut() {
   const [dateIssue, setDateIssue] = useState<DateIssue>('');
   const [editDateIssue, setEditDateIssue] = useState<DateIssue>('');
   const dateBlocked = !movementDate || Boolean(dateIssue);
-  const dateMessage = dateMessageKey(movementDate, dateIssue);
   const editDateBlocked = Boolean(editing && canEditDate && (!editing.date || editDateIssue));
 
   const load = useCallback(async (query: string, live: () => boolean = () => true) => {
@@ -268,15 +267,13 @@ export default function StockCut() {
               );
             })}
           </ul>
-          <EntrySection testId="stock-cut-details" title={t('details')} hint={fmtDate(movementDate)} hasValue={Boolean(reason || notes)}>
-            <div className="grid gap-3.5 sm:grid-cols-3">
-              <CutDateField value={movementDate} issue={dateIssue} onChange={setMovementDate} onIssue={setDateIssue} />
+          <div className="sm:max-w-60"><CutDateField value={movementDate} issue={dateIssue} onChange={setMovementDate} onIssue={setDateIssue} /></div>
+          <EntrySection testId="stock-cut-details" title={t('details')} hasValue={Boolean(reason || notes)}>
+            <div className="grid gap-3.5 sm:grid-cols-2">
               <label className="block"><span className={entryLabelClass}>{t('reason')}</span><input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} className={entryFieldClass()} /></label>
               <label className="block"><span className={entryLabelClass}>{t('notes')}</span><input value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} className={entryFieldClass()} /></label>
             </div>
           </EntrySection>
-          {/* قسم التفاصيل قد يكون مطويا، فيظهر سبب توقف الزر بجانبه أيضا. */}
-          {dateMessage && <p data-testid="stock-cut-date-blocked" className="text-sm font-bold text-rose-700">{t('date')}: {t(dateMessage)}</p>}
           <button type="button" data-testid="stock-cut-submit" disabled={!valid || dateBlocked || saving || basket.pending > 0} onClick={() => void execute()} className={`${PRIMARY} !min-h-12 w-full`}>
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Scissors className="h-4 w-4" />} {saving ? t('busy') : <>{t('submit')}{valid && <span className="font-semibold">· {t('summary', { before: rolls.length, after: resultRolls })}</span>}</>}
           </button>

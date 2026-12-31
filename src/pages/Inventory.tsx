@@ -886,7 +886,7 @@ export const Inventory = () => {
      void getFabricRollMovements(explainTarget.roll.id)
        .then((rows) => { if (!cancelled) setExplainMovements(rows); })
        .catch((e: unknown) => {
-         if (!cancelled) setExplainMovementsError((e as { message?: string }).message ?? 'تعذّر تحميل حركات التوب');
+         if (!cancelled) setExplainMovementsError((e as { message?: string }).message ?? t('rolls.movementsFailed'));
        })
        .finally(() => { if (!cancelled) setExplainMovementsLoading(false); });
      return () => { cancelled = true; };
@@ -1053,9 +1053,9 @@ export const Inventory = () => {
         gone.forEach((roll) => next.delete(roll.id));
         return next;
       });
-      showToast({ type: 'info', message: `أُزيل من التحديد لأنه لم يعد متاحاً: ${gone.map((roll) => roll.barcode).join('، ')}` });
+      showToast({ type: 'info', message: t('rolls.goneFromSelection', { list: gone.map((roll) => roll.barcode).join(', ') }) });
     }).catch(() => undefined);
-  }, [fetchRolls, selected, showToast]);
+  }, [fetchRolls, selected, showToast, t]);
   useLiveRefresh(['inventory', 'reservations', 'sales'], handleLiveInventoryRefresh);
 
   // تُحدَّث بيانات المحدد من آخر جلب (كمية أو مستودع تغيّر)، ولا يُزال منه شيء
@@ -1186,17 +1186,17 @@ export const Inventory = () => {
       const ids = selectedRolls.map((r) => r.id);
       const pv = await previewRollLabels(ids);
       if (!pv.data.length) {
-        showToast({ type: 'error', message: 'لا توجد لصاقات متاحة للطباعة.' });
+        showToast({ type: 'error', message: t('rolls.noLabels') });
         return;
       }
       const res = await printRollLabels(pv.data, { log: { source: 'MANUAL' }, template: pv.template });
       if (res.ok) {
-        showToast({ type: 'success', message: `تم إرسال ${pv.data.length} ملصق للطباعة.` });
+        showToast({ type: 'success', message: t('rolls.labelsSent', { n: pv.data.length }) });
       } else {
-        showToast({ type: 'error', message: res.error || 'تعذّرت طباعة الملصقات.' });
+        showToast({ type: 'error', message: res.error || t('rolls.labelsFailed') });
       }
     } catch (e: unknown) {
-      showToast({ type: 'error', message: (e as { message?: string }).message ?? 'تعذّرت طباعة الملصقات.' });
+      showToast({ type: 'error', message: (e as { message?: string }).message ?? t('rolls.labelsFailed') });
     } finally {
       setBulkPrinting(false);
     }
@@ -1207,12 +1207,12 @@ export const Inventory = () => {
     const barcodes = selectedRolls.map((r) => r.barcode).filter(Boolean);
     if (barcodes.length === 0) return;
     const ok = await copyText(barcodes.join('\n'));
-    showToast(ok ? { type: 'success', message: `تم نسخ ${barcodes.length} باركود` } : { type: 'error', message: 'تعذّر النسخ من هذا المتصفح' });
+    showToast(ok ? { type: 'success', message: t('rolls.copied', { n: barcodes.length }) } : { type: 'error', message: t('rolls.copyFailed') });
   };
 
   const openWithSelected = (path: string) => {
     if (selectedRolls.length > MAX_SEND_SELECTED) {
-      showToast({ type: 'warning', message: `حدد ${MAX_SEND_SELECTED} توب أو أقل في المرة الواحدة (المحدد الآن ${selectedRolls.length}).` });
+      showToast({ type: 'warning', message: t('rolls.tooMany', { max: MAX_SEND_SELECTED, n: selectedRolls.length }) });
       return;
     }
     navigate(path, { state: pickedRollsState(selectedRolls.map((r) => r.barcode).filter(Boolean)) });
@@ -1221,7 +1221,7 @@ export const Inventory = () => {
   const openBulkStatus = (action: BulkRollStatusAction) => {
     const count = selectedByStatusAction[action].length;
     if (count > MAX_BULK_STATUS) {
-      showToast({ type: 'warning', message: `حدد ${MAX_BULK_STATUS} توب أو أقل في المرة الواحدة (المحدد الآن ${count}).` });
+      showToast({ type: 'warning', message: t('rolls.tooMany', { max: MAX_BULK_STATUS, n: count }) });
       return;
     }
     setBulkStatusAction(action);
@@ -1243,7 +1243,7 @@ export const Inventory = () => {
   };
 
 return (
-    <div className="w-full space-y-2.5 text-[#242333]" dir="rtl">
+    <div className="w-full space-y-2.5 text-[#242333]">
       {importFollowUp && (
         <div className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-xs text-emerald-950">
@@ -1289,7 +1289,7 @@ return (
                 : 'border-[#D9CEF0] bg-[#F4F1FA] text-[#54349A]'
             }`}
           >
-            {inventoryScope === 'available' ? 'المتاح للبيع فقط' : SCOPE_LABELS[inventoryScope]}
+            {inventoryScope === 'available' ? t('rolls.availableOnly') : SCOPE_LABELS[inventoryScope]}
           </span>
           {filterWarehouseId && (
             <span className="inline-flex items-center rounded-full border border-[#E5E3EB] bg-white px-2 py-0.5 text-[11px] font-bold text-[#5A5670]">
@@ -1327,24 +1327,24 @@ return (
               type="button"
               data-testid="btn-open-bulk-audit"
               onClick={() => setBulkAuditOpen(true)}
-              aria-label="سجل التعطيل وإعادة التفعيل"
-              title="سجل التعطيل وإعادة التفعيل (للمخوّلين إدارياً)"
+              aria-label={t('rolls.statusLogAria')}
+              title={t('rolls.statusLogHint')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-[#F8F8FA] hover:text-[#242333]"
             >
               <History className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">سجل التعطيل</span>
+              <span className="hidden sm:inline">{t('rolls.statusLog')}</span>
             </button>
           )}
           {canEditRolls && (
             <button
               type="button"
               onClick={() => setExcelImportOpen(true)}
-              aria-label="استيراد Excel"
-              title="استيراد Excel"
+              aria-label={t('rolls.importExcel')}
+              title={t('rolls.importExcel')}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA]"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-[#5A5670]" />
-              <span className="hidden sm:inline">استيراد Excel</span>
+              <span className="hidden sm:inline">{t('rolls.importExcel')}</span>
             </button>
           )}
           <button
@@ -1363,7 +1363,7 @@ return (
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#442880]"
             >
               <Plus className="h-3.5 w-3.5" />
-              إدخال خامة جديدة
+              {t('rolls.newMaterial')}
             </Link>
           )}
         </div>
@@ -1385,13 +1385,13 @@ return (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <div className="inline-flex items-center gap-1.5">
             <Package className="h-3.5 w-3.5 text-[#54349A]" />
-            <span className="text-[#7A768F]">الأتواب:</span>
+            <span className="text-[#7A768F]">{t('rolls.rollsLabel')}</span>
             <b className="font-black text-[#242333] tabular-nums">{total.toLocaleString('en-US')}</b>
             <button
               type="button"
               data-testid="explain-stat-rolls"
               onClick={() => setExplainTarget({ kind: 'rolls' })}
-              aria-label="تفسير عدد الأتواب"
+              aria-label={t('rolls.explainRolls')}
               className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
             >
               <HelpCircle className="h-3.5 w-3.5" />
@@ -1400,14 +1400,14 @@ return (
           <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
           <div className="inline-flex items-center gap-1.5">
             <Ruler className="h-3.5 w-3.5 text-[#54349A]" />
-            <span className="text-[#7A768F]">بوحدة المتر:</span>
-            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.meters.toFixed(2)}</bdi> م</b>
+            <span className="text-[#7A768F]">{t('rolls.metersLabel')}</span>
+            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.meters.toFixed(2)}</bdi>{t('main.metersUnitSuffix')}</b>
             <span className="text-[11px] text-[#7A768F] tabular-nums">({stats.meterRolls})</span>
             <button
               type="button"
               data-testid="explain-stat-meters"
               onClick={() => setExplainTarget({ kind: 'meters' })}
-              aria-label="تفسير إجمالي الأمتار"
+              aria-label={t('rolls.explainMeters')}
               className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
             >
               <HelpCircle className="h-3.5 w-3.5" />
@@ -1416,14 +1416,14 @@ return (
           <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
           <div className="inline-flex items-center gap-1.5">
             <Weight className="h-3.5 w-3.5 text-amber-700" />
-            <span className="text-[#7A768F]">بوحدة الكيلو:</span>
-            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.kg.toFixed(2)}</bdi> كغ</b>
+            <span className="text-[#7A768F]">{t('rolls.kgLabel')}</span>
+            <b className="font-black text-[#242333] tabular-nums"><bdi dir="ltr">{stats.kg.toFixed(2)}</bdi>{t('main.kgUnitSuffix')}</b>
             <span className="text-[11px] text-[#7A768F] tabular-nums">({stats.kgRolls})</span>
             <button
               type="button"
               data-testid="explain-stat-kg"
               onClick={() => setExplainTarget({ kind: 'kg' })}
-              aria-label="تفسير إجمالي الكيلوغرامات"
+              aria-label={t('rolls.explainKg')}
               className="rounded p-0.5 text-[#7A768F] transition hover:bg-[#F4F1FA] hover:text-[#54349A]"
             >
               <HelpCircle className="h-3.5 w-3.5" />
@@ -1434,16 +1434,16 @@ return (
               <span className="hidden h-3.5 w-px bg-[#E5E3EB] sm:inline-block" />
               <span
                 data-testid="summary-reserved-count"
-                title={`يشمل: ${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على حالة AVAILABLE (مطابق لشارة الصف في الجدول)`}
+                title={t('rolls.reservedHint', { a: reservedSummary.byStatus, b: reservedSummary.byActiveReservationOnly })}
                 className="rounded-md bg-[#F4F1FA] px-2 py-0.5 text-[11px] font-bold text-[#54349A] tabular-nums"
               >
-                محجوز: {reservedSummary.total}
+                {t('rolls.reservedCount')} {reservedSummary.total}
               </span>
             </>
           )}
           {draftSaleRollCount > 0 && (
             <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-900 tabular-nums">
-              مسودات بيع: {draftSaleRollCount}
+              {t('rolls.draftSales')} {draftSaleRollCount}
             </span>
           )}
         </div>
@@ -1456,7 +1456,7 @@ return (
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E5E3EB] bg-[#F8F8FA] px-2 py-1 text-[11px] font-bold text-[#54349A] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] disabled:opacity-50"
         >
           <HelpCircle className="h-3 w-3" />
-          تفسير الرقم
+          {t('rolls.explain')}
         </button>
       </div>
 
@@ -1505,21 +1505,21 @@ return (
           </select>
 
           <select
-            aria-label="فلتر المرحلة"
+            aria-label={t('rolls.stageFilter')}
             value={stageView}
             onChange={(e) => setStageView(e.target.value as '' | 'RAW' | 'FINISHED')}
             className="h-8 rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2.5 text-xs font-medium text-[#242333] focus:border-[#54349A] focus:bg-white focus:outline-none"
           >
-            <option value="">المرحلة: الكل</option>
-            <option value="RAW">الخام</option>
-            <option value="FINISHED">الجاهز</option>
+            <option value="">{t('rolls.stageAll')}</option>
+            <option value="RAW">{t('rolls.stageRaw')}</option>
+            <option value="FINISHED">{t('rolls.stageFinished')}</option>
           </select>
 
           <button
             type="button"
             data-testid="toggle-all-statuses"
             aria-pressed={inventoryScope !== 'available'}
-            title="عند التفعيل تظهر كل الحالات: المحجوز، المصنعية، الفحص والتالف، المباع والمنقول"
+            title={t('rolls.showAllHint')}
             onClick={toggleAllStatusesScope}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
               inventoryScope !== 'available'
@@ -1527,7 +1527,7 @@ return (
                 : 'border-[#E5E3EB] bg-white text-[#242333] hover:bg-[#F8F8FA]'
             }`}
           >
-            <span>إظهار كل الحالات</span>
+            <span>{t('rolls.showAll')}</span>
           </button>
 
           <button
@@ -1542,7 +1542,7 @@ return (
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>فلاتر متقدمة</span>
+            <span>{t('rolls.advanced')}</span>
             {advancedFilterCount > 0 && (
               <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#54349A] px-1 text-[10px] font-black text-white tabular-nums">
                 {advancedFilterCount}
@@ -1556,7 +1556,7 @@ return (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
             {(selectedMaterialCode || selectedMaterialName) && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#D9CEF0] bg-[#F4F1FA] px-2.5 py-0.5 font-bold text-[#54349A]">
-                <span>{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode || 'بدون كود تجاري'}</span>
+                <span>{selectedMaterialName ? `${selectedMaterialName} · ` : ''}{selectedMaterialCode || t('main.noMaterialCode')}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1567,7 +1567,7 @@ return (
                   }}
                   className="underline hover:opacity-80"
                 >
-                  تغيير
+                  {t('rolls.change')}
                 </button>
               </span>
             )}
@@ -1585,7 +1585,7 @@ return (
         {showFilters && (
           <div className="mt-2.5 flex flex-wrap items-end gap-2.5 border-t border-[#ECEAF2] pt-2.5">
             <div className="flex flex-col gap-1" data-testid="lot-filter">
-              <label className="text-[11px] font-bold text-[#5A5670]">اللوط</label>
+              <label className="text-[11px] font-bold text-[#5A5670]">{t('main.colLot')}</label>
               <select
                 value={filterLot}
                 onChange={(e) => setFilterLot(e.target.value)}
@@ -1594,7 +1594,7 @@ return (
                 className="h-8 min-w-[140px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 text-xs text-[#242333] disabled:opacity-50"
                 dir="ltr"
               >
-                <option value="">{lotOptions.length ? 'كل اللوطات' : 'لا لوطات'}</option>
+                <option value="">{lotOptions.length ? t('rolls.allLots') : t('rolls.noLots')}</option>
                 {lotOptions.map((o) => (
                   <option key={o.lot} value={o.lot}>{o.lot} ({o.rolls})</option>
                 ))}
@@ -1604,7 +1604,7 @@ return (
             <ClassificationFilter value={classFilter} onChange={setClassFilter} compact />
 
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-bold text-[#5A5670]">الحالة الدقيقة</label>
+              <label className="text-[11px] font-bold text-[#5A5670]">{t('rolls.exactStatus')}</label>
               <select
                 value={inventoryScope === 'available' ? 'AVAILABLE' : statusSubFilter}
                 onChange={(e) => {
@@ -1621,15 +1621,15 @@ return (
                 }}
                 className="h-8 min-w-[135px] rounded-lg border border-[#E5E3EB] bg-[#F8F8FA] px-2 text-xs text-[#242333]"
               >
-                <option value="">كل الحالات</option>
-                <option value="AVAILABLE">متاح للبيع</option>
-                <option value="RESERVED">محجوز</option>
-                <option value="AT_EXTERNAL_JOB">مصنعية خارجية</option>
-                <option value="INSPECTION">فحص جودة</option>
-                <option value="DAMAGED">تالف</option>
-                <option value="SOLD">مباع</option>
-                <option value="TRANSFERRED">منقول</option>
-                <option value="INACTIVE">غير نشط</option>
+                <option value="">{t('rolls.allStatuses')}</option>
+                <option value="AVAILABLE">{t('rolls.stAvailable')}</option>
+                <option value="RESERVED">{t('rolls.stReserved')}</option>
+                <option value="AT_EXTERNAL_JOB">{t('rolls.stExternal')}</option>
+                <option value="INSPECTION">{t('rolls.stInspection')}</option>
+                <option value="DAMAGED">{t('rolls.stDamaged')}</option>
+                <option value="SOLD">{t('rolls.stSold')}</option>
+                <option value="TRANSFERRED">{t('rolls.stTransferred')}</option>
+                <option value="INACTIVE">{t('rolls.stInactive')}</option>
               </select>
             </div>
 
@@ -1669,7 +1669,7 @@ return (
                 }`}
               >
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
-                <span>بلا تكلفة</span>
+                <span>{t('rolls.noCost')}</span>
                 {serverMissingCostCount !== null && (
                   <span className="rounded-full border border-amber-200 bg-white px-1.5 py-0.5 text-[10px] font-black text-amber-900 tabular-nums">
                     {serverMissingCostCount.toLocaleString('en-US')}
@@ -1681,9 +1681,9 @@ return (
             <button
               type="button"
               onClick={clearAllFilters}
-              className="mr-auto h-8 rounded-lg px-2 text-xs font-bold text-[#5A5670] transition hover:bg-slate-100 hover:text-[#242333]"
+              className="ms-auto h-8 rounded-lg px-2 text-xs font-bold text-[#5A5670] transition hover:bg-slate-100 hover:text-[#242333]"
             >
-              مسح الفلاتر
+              {t('rolls.clearFilters')}
             </button>
           </div>
         )}
@@ -1704,19 +1704,19 @@ return (
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#242333]">
             <span className="font-black text-[#54349A]">
-              تم تحديد <span className="tabular-nums">{selectedRolls.length}</span> توب
+              <span className="tabular-nums">{t('rolls.selectedCount', { n: selectedRolls.length })}</span>
             </span>
             {!loading && hiddenSelectedCount > 0 && (
-              <span data-testid="selected-hidden-count" className="font-bold text-[#5A5670]">منها {hiddenSelectedCount} خارج نتيجة البحث الحالية</span>
+              <span data-testid="selected-hidden-count" className="font-bold text-[#5A5670]">{t('rolls.selectedHidden', { n: hiddenSelectedCount })}</span>
             )}
             {selectedTotals.meters > 0 && (
               <span className="font-bold text-[#5A5670] tabular-nums">
-                <bdi dir="ltr">{selectedTotals.meters.toFixed(2)}</bdi> م
+                <bdi dir="ltr">{selectedTotals.meters.toFixed(2)}</bdi>{t('main.metersUnitSuffix')}
               </span>
             )}
             {selectedTotals.kg > 0 && (
               <span className="font-bold text-[#5A5670] tabular-nums">
-                <bdi dir="ltr">{selectedTotals.kg.toFixed(2)}</bdi> كغ
+                <bdi dir="ltr">{selectedTotals.kg.toFixed(2)}</bdi>{t('main.kgUnitSuffix')}
               </span>
             )}
             <button
@@ -1726,7 +1726,7 @@ return (
               data-testid="btn-select-all-results"
               className="text-[11px] font-bold text-[#54349A] underline hover:opacity-80 disabled:opacity-50"
             >
-              {!loading && allVisibleSelected ? 'إلغاء تحديد المعروض' : loading ? 'تحديد كل المعروض' : `تحديد كل المعروض (${rolls.length})`}
+              {!loading && allVisibleSelected ? t('rolls.unselectShown') : loading ? t('rolls.selectShown') : `${t('rolls.selectShown')} (${rolls.length})`}
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1738,24 +1738,24 @@ return (
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#54349A] px-3 py-1.5 text-xs font-bold text-white transition hover:bg-[#442880] disabled:opacity-50"
             >
               {bulkPrinting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
-              طباعة الملصقات ({selectedRolls.length})
+              {t('rolls.printLabels')} ({selectedRolls.length})
             </button>
             <button type="button" data-testid="btn-bulk-report" onClick={() => openRollsReport('selected')} className={BULK_BTN}>
               <FileText className="h-3.5 w-3.5" /> {tr('title')} ({selectedRolls.length})
             </button>
             {canEditRolls && canMatrix(permUser, 'sales.invoices', 'create') && (
               <button type="button" data-testid="btn-bulk-sell" onClick={() => openWithSelected('/invoices/sales/new')} className={BULK_BTN}>
-                <ShoppingCart className="h-3.5 w-3.5" /> بيع المحدد
+                <ShoppingCart className="h-3.5 w-3.5" /> {t('rolls.sell')}
               </button>
             )}
             {canEditRolls && canMatrix(permUser, 'inventory.reservations', 'create') && (
               <button type="button" data-testid="btn-bulk-reserve" onClick={() => openWithSelected('/inventory/reservations/new')} className={BULK_BTN}>
-                <Lock className="h-3.5 w-3.5" /> حجز المحدد
+                <Lock className="h-3.5 w-3.5" /> {t('rolls.reserve')}
               </button>
             )}
             {canEditRolls && canMatrix(permUser, 'external.entry', 'create') && (
               <button type="button" data-testid="btn-bulk-send" onClick={() => openWithSelected('/purchases/external-jobs/processing/new')} className={BULK_BTN}>
-                <Factory className="h-3.5 w-3.5" /> إرسال المحدد للمصنعية
+                <Factory className="h-3.5 w-3.5" /> {t('rolls.send')}
               </button>
             )}
             <button
@@ -1765,7 +1765,7 @@ return (
               className={BULK_BTN}
             >
               <Copy className="h-3.5 w-3.5" />
-              نسخ الباركودات ({selectedRolls.length})
+              {t('rolls.copyBarcodes')} ({selectedRolls.length})
             </button>
             {canEditRolls && (
               <button
@@ -1775,7 +1775,7 @@ return (
                 className={BULK_BTN}
               >
                 <MoveRight className="h-3.5 w-3.5" />
-                نقل إلى مستودع
+                {t('rolls.move')}
               </button>
             )}
             {canBulkStatus && selectedByStatusAction.DEACTIVATE.length > 0 && (
@@ -1786,7 +1786,7 @@ return (
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-50 sm:min-h-8"
               >
                 <PowerOff className="h-3.5 w-3.5" />
-                تعطيل المحدد ({selectedByStatusAction.DEACTIVATE.length})
+                {t('rolls.deactivate')} ({selectedByStatusAction.DEACTIVATE.length})
               </button>
             )}
             {canBulkStatus && selectedByStatusAction.REACTIVATE.length > 0 && (
@@ -1797,17 +1797,17 @@ return (
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-50 sm:min-h-8"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                إعادة تفعيل المحدد ({selectedByStatusAction.REACTIVATE.length})
+                {t('rolls.reactivate')} ({selectedByStatusAction.REACTIVATE.length})
               </button>
             )}
             <button
               type="button"
               onClick={() => setSelected(new Map())}
-              aria-label="إلغاء التحديد"
+              aria-label={t('rolls.clearSelection')}
               className="inline-flex items-center gap-1 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#5A5670] transition hover:bg-slate-50"
             >
               <X className="h-3.5 w-3.5" />
-              إلغاء
+              {t('main.cancelButton')}
             </button>
           </div>
           <ul data-testid="selected-materials" className="flex max-h-28 w-full flex-wrap gap-1.5 overflow-y-auto">
@@ -1815,7 +1815,7 @@ return (
               <li key={group.key} className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-lg border border-[#D9CEF0] bg-white ps-2.5 text-xs font-bold text-[#242333]">
                 <span className="min-w-0 truncate"><bdi>{group.name} <bdi dir="ltr">{group.code}</bdi></bdi></span>
                 <span className="tabular-nums text-[#54349A]">{group.ids.length}</span>
-                <button type="button" aria-label={`إلغاء تحديد ${group.name} ${group.code}`} onClick={() => unselectRolls(group.ids)} className="inline-flex h-9 w-8 shrink-0 items-center justify-center text-[#68657A] hover:text-rose-700">
+                <button type="button" aria-label={t('rolls.unselectGroup', { name: `${group.name} ${group.code}` })} onClick={() => unselectRolls(group.ids)} className="inline-flex h-9 w-8 shrink-0 items-center justify-center text-[#68657A] hover:text-rose-700">
                   <X className="h-3.5 w-3.5" />
                 </button>
               </li>
@@ -1857,30 +1857,30 @@ return (
                     aria-label={t('main.selectAllAria')}
                   />
                 </th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">
+                <th className="whitespace-nowrap px-3 py-2 text-start">
                   <button type="button" onClick={() => handleSort('barcode')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
-                    <span>الباركود</span>
+                    <span>{t('main.colBarcode')}</span>
                     {sortBy === 'barcode' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="min-w-[190px] whitespace-nowrap px-3 py-2 text-right">
+                <th className="min-w-[190px] whitespace-nowrap px-3 py-2 text-start">
                   <button type="button" onClick={() => handleSort('item_name')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
-                    <span>الخامة والدسان</span>
+                    <span>{t('rolls.colMaterial')}</span>
                     {sortBy === 'item_name' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">
+                <th className="whitespace-nowrap px-3 py-2 text-start">
                   <button type="button" onClick={() => handleSort('color_name_ar')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
-                    <span>اللون</span>
+                    <span>{t('main.colColor')}</span>
                     {sortBy === 'color_name_ar' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">وحدة البيع والكمية</th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">الوزن الفعلي / GSM</th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">اللوط</th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">المستودع</th>
-                <th className="whitespace-nowrap px-3 py-2 text-right">الحالة</th>
-                <th className="w-12 px-2 py-2 text-center">فتح</th>
+                <th className="whitespace-nowrap px-3 py-2 text-start">{t('rolls.colQty')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-start">{t('rolls.colWeight')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-start">{t('main.colLot')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-start">{t('main.colWarehouse')}</th>
+                <th className="whitespace-nowrap px-3 py-2 text-start">{t('rolls.colStatus')}</th>
+                <th className="w-12 px-2 py-2 text-center">{t('rolls.colOpen')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#ECEAF2]">
@@ -1897,11 +1897,11 @@ return (
                   <td colSpan={10} className="py-12 text-center">
                     <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
                     <p className="text-sm font-bold text-[#5A5670]">
-                      {debouncedSearch ? 'لا توجد أتواب مطابقة للفلاتر الحالية' : t('main.emptyTitle')}
+                      {debouncedSearch ? t('rolls.noMatch') : t('main.emptyTitle')}
                     </p>
                     <p className="mt-1 text-xs text-[#7A768F]">
                       {inventoryScope === 'available'
-                        ? 'يمكنك الضغط على «إظهار كل الحالات» لعرض المحجوز والمصنعية والفحص والتالف.'
+                        ? t('rolls.noMatchHint')
                         : t('main.emptyHintFiltered')}
                     </p>
                   </td>
@@ -1968,7 +1968,7 @@ return (
                     <td className="whitespace-nowrap px-3 py-2">
                       <div className="inline-flex items-center gap-1.5 tabular-nums">
                         <span className="font-black text-[#242333]">
-                          <bdi dir="ltr">{unitInfo.qtyFormatted}</bdi> {unitInfo.unitShort}
+                          <bdi dir="ltr">{unitInfo.qtyFormatted}</bdi>{unitInfo.unit === 'kg' ? t('main.kgUnitSuffix') : unitInfo.unit === 'meter' ? t('main.metersUnitSuffix') : ' —'}
                         </span>
                         <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold ${
                           unitInfo.unit === 'kg'
@@ -1978,7 +1978,7 @@ return (
                               : 'bg-rose-50 text-rose-700 border border-rose-200'
                         }`}>
                           {unitInfo.unit === 'kg' && <Scale className="h-2.5 w-2.5" />}
-                          {unitInfo.unitLabel}
+                          {t(`rolls.unit.${unitInfo.unit ?? 'none'}`)}
                         </span>
                       </div>
                     </td>
@@ -1986,8 +1986,8 @@ return (
                       <div className="text-xs font-semibold text-[#242333]">
                         {unitInfo.displayWeightKg !== null ? (
                           <>
-                            <bdi dir="ltr">{unitInfo.displayWeightKg.toFixed(2)}</bdi> كغ
-                            {unitInfo.weightIsEstimated && <span className="mr-1 text-[10px] font-bold text-amber-700">محسوب</span>}
+                            <bdi dir="ltr">{unitInfo.displayWeightKg.toFixed(2)}</bdi>{t('main.kgUnitSuffix')}
+                            {unitInfo.weightIsEstimated && <span className="ms-1 text-[10px] font-bold text-amber-700">{t('rolls.estimated')}</span>}
                           </>
                         ) : '—'}
                       </div>
@@ -2003,21 +2003,21 @@ return (
                     <td className="whitespace-nowrap px-3 py-2">
                       <div className="flex flex-wrap items-center gap-1">
                         <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.className}`}>
-                          {statusMeta.label}
+                          {statusMeta.key === 'INSPECTION' ? t('rolls.stInspection') : statusMeta.label}
                         </span>
                         {inDraftSale && (
                           <span className="inline-flex items-center rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
-                            مسودة بيع
+                            {t('main.draftSaleStatusBadge')}
                           </span>
                         )}
                         {canSeeCost && isRollMissingCost(roll) && (
                           <span
                             data-testid="missing-cost-badge"
-                            title="لم تُسجّل تكلفة وحدة موجبة لهذا التوب"
+                            title={t('rolls.noCostHint')}
                             className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
                           >
                             <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
-                            بلا تكلفة
+                            {t('rolls.noCost')}
                           </span>
                         )}
                       </div>
@@ -2026,8 +2026,8 @@ return (
                       <button
                         type="button"
                         onClick={() => setDrawerRoll(roll)}
-                        aria-label={`عرض تفاصيل التوب ${roll.barcode}`}
-                        title="عرض التفاصيل"
+                        aria-label={t('rolls.viewRollAria', { barcode: roll.barcode })}
+                        title={t('main.viewDetailsTooltip')}
                         className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-transparent text-[#7A768F] transition hover:border-[#D9CEF0] hover:bg-[#F4F1FA] hover:text-[#54349A]"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -2066,9 +2066,9 @@ return (
         {!loading && !error && rolls.length === 0 && (
           <div className="rounded-xl border border-[#E5E3EB] bg-white px-4 py-10 text-center">
             <Package className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-            <p className="text-sm font-bold text-[#5A5670]">{t('main.emptyTitle')}</p>
+            <p className="text-sm font-bold text-[#5A5670]">{debouncedSearch ? t('rolls.noMatch') : t('main.emptyTitle')}</p>
             <p className="mt-1 text-xs text-[#7A768F]">
-              {inventoryScope === 'available' ? 'فعّل «إظهار كل الحالات» لعرض باقي الأتواب.' : t('main.emptyHintFiltered')}
+              {inventoryScope === 'available' ? t('rolls.noMatchHint') : t('main.emptyHintFiltered')}
             </p>
           </div>
         )}
@@ -2109,7 +2109,7 @@ return (
                   </div>
                 </div>
                 <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusMeta.className}`}>
-                  {statusMeta.label}
+                  {statusMeta.key === 'INSPECTION' ? t('rolls.stInspection') : statusMeta.label}
                 </span>
               </div>
 
@@ -2119,14 +2119,14 @@ return (
                   <span className="font-medium text-[#242333]">{colorName || '—'}</span>
                 </div>
                 <div className="inline-flex items-center gap-1.5 tabular-nums">
-                  <b className="font-black text-[#242333]"><bdi dir="ltr">{unitInfo.qtyFormatted}</bdi> {unitInfo.unitShort}</b>
-                  <span className="rounded bg-[#F4F1FA] px-1.5 py-0.5 text-[10px] font-bold text-[#54349A]">{unitInfo.unitLabel}</span>
+                  <b className="font-black text-[#242333]"><bdi dir="ltr">{unitInfo.qtyFormatted}</bdi>{unitInfo.unit === 'kg' ? t('main.kgUnitSuffix') : unitInfo.unit === 'meter' ? t('main.metersUnitSuffix') : ' —'}</b>
+                  <span className="rounded bg-[#F4F1FA] px-1.5 py-0.5 text-[10px] font-bold text-[#54349A]">{t(`rolls.unit.${unitInfo.unit ?? 'none'}`)}</span>
                 </div>
               </div>
 
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A768F]">
                 <span className="tabular-nums">
-                  الوزن: <b className="text-[#242333]">{unitInfo.displayWeightKg !== null ? `${unitInfo.displayWeightKg.toFixed(2)} كغ` : '—'}</b>
+                  {t('rolls.weight')} <b className="text-[#242333]">{unitInfo.displayWeightKg !== null ? `${unitInfo.displayWeightKg.toFixed(2)}${t('main.kgUnitSuffix')}` : '—'}</b>
                   {unitInfo.gsm !== null ? ` · GSM ${unitInfo.gsm}` : ''}
                 </span>
                 <span className="truncate">{roll.warehouse_name ?? '—'}</span>
@@ -2135,7 +2135,7 @@ return (
                 <div className="mt-1.5">
                   <span data-testid="missing-cost-badge" className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
                     <AlertTriangle className="h-2.5 w-2.5 text-amber-700" />
-                    بلا تكلفة
+                    {t('rolls.noCost')}
                   </span>
                 </div>
               )}
@@ -2226,8 +2226,8 @@ return (
             showToast({
               type: 'success',
               message: res.action === 'DEACTIVATE'
-                ? `تم تعطيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`
-                : `تمت إعادة تفعيل ${res.updatedCount} توب بنجاح (المرجع: ${res.referenceNo})`,
+                ? t('rolls.bulkOff', { n: res.updatedCount, ref: res.referenceNo })
+                : t('rolls.bulkOn', { n: res.updatedCount, ref: res.referenceNo }),
             });
             await fetchRolls();
             setTaxonomyRefreshTick((n) => n + 1);
