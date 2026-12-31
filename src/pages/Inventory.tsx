@@ -57,8 +57,8 @@ import {
 } from '../lib/importDisplay';
 import { rollColorSwatch } from '../lib/colorDisplay';
 import { getRollLengthMeters, isRollInDraftSalesInvoice, summarizeRollAvailability } from '../lib/inventory/rollAvailability';
-import { RollsReportModal } from '../components/inventory/RollsReportModal';
-import { listPatterns, SEASON_LABELS, type FabricPattern } from '../lib/api/seasonApi';
+import { RollsReportModal, type RollsReportListFilters, type RollsReportScope } from '../components/inventory/RollsReportModal';
+import { listPatterns, type FabricPattern } from '../lib/api/seasonApi';
 import { RepairVoidedPurchaseRollsButton } from '../components/purchases/RepairVoidedPurchaseRollsButton';
 import { SoldMaterialsReportModal } from '../components/inventory/SoldMaterialsReportModal';
 import { RollTaxonomySearchResults } from '../components/inventory/RollTaxonomySearchResults';
@@ -714,6 +714,7 @@ const StatCard = ({
 
 export const Inventory = () => {
   const { t } = useTranslation('inventory');
+  const { t: tr } = useTranslation('rollsReport');
   const STATUS_LABELS = useStatusLabels();
   const SCOPE_LABELS = useScopeLabels();
   const navigate = useNavigate();
@@ -785,7 +786,8 @@ export const Inventory = () => {
    } | null>(null);
    const [showBulkBarcodeModal, setShowBulkBarcodeModal] = useState(false);
    const [soldMaterialsReportOpen, setSoldMaterialsReportOpen] = useState(false);
-   const [rollsReportOpen, setRollsReportOpen] = useState(false);
+   const [rollsReport, setRollsReport] = useState<{ scope: RollsReportScope; initial: RollsReportListFilters } | null>(null);
+   const closeRollsReport = useCallback(() => setRollsReport(null), []);
    const [patternOptions, setPatternOptions] = useState<FabricPattern[]>([]);
    useEffect(() => {
      saveInventoryView({ search, filterColorId, selectedMaterialCode, selectedMaterialName, inventoryScope, filterWarehouseId, classFilter, sortBy, sortDir, materialSort, filterLot });
@@ -1063,31 +1065,26 @@ export const Inventory = () => {
       : prev));
   }, [rolls]);
 
-  // كشف الجرد: يطبع كامل النتائج المفلترة (rolls تحوي كل الصفحات) بالفلاتر الظاهرة على الشاشة
-  const rollsReportFilters = useMemo(() => {
-    const patternName = !classFilter.patternId
-      ? ''
-      : classFilter.patternId === 'none'
-        ? 'غير مصنف'
-        : patternOptions.find((p) => p.id === classFilter.patternId)?.name ?? '';
-    const colorName = filterColorId
-      ? String(rolls.find((r) => r.color_id === filterColorId)?.color_name_ar || rolls.find((r) => r.color_id === filterColorId)?.color_name_tr || '').trim()
-      : '';
-    return {
-      warehouses: filterWarehouseId ? warehouseFilterLabel : 'كل المستودعات',
-      season: classFilter.season ? SEASON_LABELS[classFilter.season] : 'الكل',
-      patterns: patternName || 'الكل',
-      lot: filterLot || undefined,
-      scope: SCOPE_LABELS[inventoryScope],
-      search: debouncedSearch || undefined,
-      color: colorName || undefined,
-      materialCode: selectedMaterialCode || undefined,
-    };
-  }, [classFilter, patternOptions, filterWarehouseId, warehouseFilterLabel, filterLot, SCOPE_LABELS, inventoryScope, debouncedSearch, filterColorId, selectedMaterialCode, rolls]);
-
-  const handlePrintVisibleRollsA4 = () => {
-    if (loading || rolls.length === 0) return;
-    setRollsReportOpen(true);
+  // كشف الجرد يبدأ بفلاتر القائمة كما هي لحظة فتحه، ثم يجلب أتوابه بنفسه
+  const openRollsReport = (scope: RollsReportScope) => {
+    const patternName = classFilter.patternId === 'none' ? tr('unclassified') : patternOptions.find((p) => p.id === classFilter.patternId)?.name ?? '—';
+    const colorRoll = filterColorId ? rolls.find((r) => r.color_id === filterColorId) : undefined;
+    const status = inventoryScope === 'sold' ? 'SOLD' : inventoryScope === 'inactive' ? 'INACTIVE' : statusSubFilter;
+    setRollsReport({
+      scope,
+      initial: {
+        warehouseId: filterWarehouseId,
+        search: debouncedSearch,
+        material: selectedMaterialCode || selectedMaterialName ? { code: selectedMaterialCode, name: selectedMaterialName } : null,
+        color: filterColorId ? { id: filterColorId, name: displayImportedColorName(colorRoll?.color_name_ar || colorRoll?.color_name_tr) } : null,
+        lot: filterLot,
+        stage: stageView,
+        season: classFilter.season,
+        pattern: classFilter.patternId ? { id: classFilter.patternId, name: patternName } : null,
+        status: status ? { value: status, name: status === 'INSPECTION' ? tr('status.INSPECTION') : STATUS_LABELS[status] } : null,
+        missingCost: canSeeCost && filterMissingCost,
+      },
+    });
   };
 
   const handleSort = (field: InventorySortableField) => {
@@ -1315,14 +1312,15 @@ return (
           </button>
           <button
             type="button"
-            onClick={handlePrintVisibleRollsA4}
-            disabled={loading || rolls.length === 0}
-            aria-label={t('main.printA4Button')}
-            title={rolls.length === 0 ? t('main.printNoRowsTooltip') : t('main.printVisibleRowsTooltip')}
+            data-testid="open-rolls-report"
+            onClick={() => openRollsReport(inventoryScope === 'available' ? 'available' : 'physical')}
+            disabled={loading}
+            aria-label={tr('title')}
+            title={tr('openHint')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E3EB] bg-white px-2.5 py-1.5 text-xs font-bold text-[#242333] transition hover:bg-[#F8F8FA] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Printer className="h-3.5 w-3.5 text-[#5A5670]" />
-            <span className="hidden sm:inline">{t('main.printA4Button')}</span>
+            <span>{tr('title')}</span>
           </button>
           {canBulkStatus && (
             <button
@@ -1372,7 +1370,7 @@ return (
       </div>
 
       <SoldMaterialsReportModal open={soldMaterialsReportOpen} onClose={() => setSoldMaterialsReportOpen(false)} />
-      {rollsReportOpen && <RollsReportModal rolls={rolls} filters={rollsReportFilters} onClose={() => setRollsReportOpen(false)} />}
+      {rollsReport && <RollsReportModal initial={rollsReport.initial} initialScope={rollsReport.scope} selected={selectedRolls} warehouses={warehouses} onClose={closeRollsReport} />}
 
       {/* Compact Inline Summary Strip (replaces giant KPI cards + duplicate bar) */}
       <div
@@ -1741,6 +1739,9 @@ return (
             >
               {bulkPrinting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Printer className="h-3.5 w-3.5" />}
               طباعة الملصقات ({selectedRolls.length})
+            </button>
+            <button type="button" data-testid="btn-bulk-report" onClick={() => openRollsReport('selected')} className={BULK_BTN}>
+              <FileText className="h-3.5 w-3.5" /> {tr('title')} ({selectedRolls.length})
             </button>
             {canEditRolls && canMatrix(permUser, 'sales.invoices', 'create') && (
               <button type="button" data-testid="btn-bulk-sell" onClick={() => openWithSelected('/invoices/sales/new')} className={BULK_BTN}>

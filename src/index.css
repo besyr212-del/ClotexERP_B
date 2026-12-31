@@ -305,8 +305,9 @@ html[data-appearance='dark'] .shadow-sm {
 main tbody tr[data-nav-selected] > td { background-color: rgba(99, 102, 241, 0.10) !important; }
 main tbody tr[data-nav-openable] { cursor: pointer; }
 
-/* إخفاء زر المحادثة/المساعد العائم عند فتح درج تفاصيل التوب لمنع التداخل */
+/* إخفاء زر المحادثة/المساعد العائم عند فتح درج تفاصيل التوب أو كشف الجرد لمنع التداخل */
 body[data-roll-drawer-open="1"] [data-floating-overlay-widget],
+body[data-rolls-report-open="1"] [data-floating-overlay-widget],
 body[data-side-window="1"] [data-floating-overlay-widget] {
   display: none !important;
 }

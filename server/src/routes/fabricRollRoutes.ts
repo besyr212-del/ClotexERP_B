@@ -496,6 +496,8 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const barcode = q.barcode?.trim() || '';
     const status = q.status?.trim() || '';
     const onlyAvailable = (q.onlyAvailable || '').toLowerCase() === 'true';
+    // المخزون الفعلي لكشف الجرد: كل ما هو موجود في المستودع بكمية (متاح، محجوز، تحت الفحص، تالف)
+    const inStock = !onlyAvailable && (q.inStock || '').toLowerCase() === 'true';
     const warehouseId = q.warehouseId?.trim() || '';
     const locationId = q.locationId?.trim() || '';
     const itemId = q.itemId?.trim() || '';
@@ -519,7 +521,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const page = Math.max(1, parseInt(q.page) || 1);
     const requestedPageSize = Math.max(1, parseInt(q.pageSize) || 30);
     /** قوائم «المتوفّر فقط» (مثل لصاقات الأتواب) تحتاج كل الأتواب دون تقطيع عند 200. */
-    const maxPageSize = onlyAvailable ? 50000 : 200;
+    const maxPageSize = onlyAvailable || inStock ? 50000 : 200;
     const pageSize = Math.min(maxPageSize, requestedPageSize);
     const offset = (page - 1) * pageSize;
 
@@ -552,6 +554,9 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
       if (!barcode) {
         conds.push(`fr.length_m > 0`);
       }
+    } else if (inStock) {
+      conds.push("fr.status IN ('AVAILABLE', 'RESERVED', 'DAMAGED')");
+      conds.push('fr.length_m > 0');
     } else if (status) {
       conds.push(`fr.status = $${p}`);
       params.push(status);

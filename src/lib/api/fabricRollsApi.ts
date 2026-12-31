@@ -124,6 +124,8 @@ export interface FabricRollListFilters {
   recentDays?: number;
   /** When true, server returns only AVAILABLE rolls with length_m > 0 (takes precedence over status). */
   onlyAvailable?: boolean;
+  /** المخزون الفعلي: كل توب موجود في المستودع بكمية (متاح، محجوز، تحت الفحص، تالف)، بلا مباع ولا معطل ولا منقول ولا ما هو عند مصنع. */
+  inStock?: boolean;
   /** عند true: يعيد الخادم الأتواب بلا تكلفة فقط (unit_cost IS NULL OR unit_cost <= 0) لمن يملك صلاحية التكلفة. */
   missingCost?: boolean;
   sortBy?: 'created_at' | 'item_name' | 'internal_code' | 'barcode';
@@ -287,6 +289,7 @@ export async function listFabricRolls(filters: FabricRollListFilters = {}): Prom
   if (filters.purchaseScope && filters.purchaseScope !== 'all') q.set('purchaseScope', filters.purchaseScope);
   if (filters.recentDays) q.set('recentDays', String(filters.recentDays));
   if (filters.onlyAvailable) q.set('onlyAvailable', 'true');
+  if (filters.inStock) q.set('inStock', 'true');
   if (filters.missingCost) q.set('missingCost', 'true');
   if (filters.sortBy) q.set('sortBy', filters.sortBy);
   if (filters.sortDir) q.set('sortDir', filters.sortDir);

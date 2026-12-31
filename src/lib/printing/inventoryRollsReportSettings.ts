@@ -1,8 +1,9 @@
 import { inventoryPrintDeviceKey } from './inventoryPrintSettings';
-import type { RollsReportKind, RollsReportOrientation } from './renderInventoryRollsReport';
+import { ROLLS_REPORT_KINDS, type RollsReportKind } from '../inventory/rollsReportModel';
+import type { RollsReportOrientation } from './renderInventoryRollsReport';
 
 /**
- * آخر إعدادات اختارها المستخدم لكشف جرد الأتواب (تفصيلي/إجمالي + اتجاه الورقة).
+ * آخر إعدادات اختارها المستخدم لكشف جرد الأتواب (نوع الكشف + اتجاه الورقة).
  * تُحفظ بمتصفح الجهاز (لا تُمسح بتسجيل الخروج) فيفتح الزر المعاينة مباشرة بها دون سؤال.
  */
 export interface RollsReportSettings {
@@ -19,7 +20,7 @@ export function loadRollsReportSettings(): RollsReportSettings {
     const raw = localStorage.getItem(storageKey());
     const saved = raw ? (JSON.parse(raw) as Partial<RollsReportSettings>) : {};
     return {
-      kind: saved.kind === 'summary' ? 'summary' : 'detail',
+      kind: saved.kind && ROLLS_REPORT_KINDS.includes(saved.kind) ? saved.kind : 'detail',
       orientation: saved.orientation === 'portrait' ? 'portrait' : 'landscape',
     };
   } catch {

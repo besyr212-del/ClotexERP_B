@@ -1,18 +1,20 @@
+import i18n from '../../i18n/config';
 import {
   buildRollsReportModel,
+  linesOfItem,
   netAvailable,
-  summaryLinesOf,
   type QtyUnit,
+  type RollsReportKind,
+  type RollsReportModel,
   type Totals,
 } from '../inventory/rollsReportModel';
 import type { FabricRollDto } from '../api/fabricRollsApi';
 import { documentFooterStyles, renderDocumentFooterHtml } from './renderDocumentFooter';
 
 /**
- * كشف جرد أتواب الأقمشة (شاشة المخزون ← أتواب الأقمشة): تفصيلي أو إجمالي، A4 عمودي/أفقي.
+ * كشف جرد أتواب الأقمشة (شاشة المخزون ← أتواب الأقمشة): أربعة أنواع، A4 عمودي/أفقي، بلغة الواجهة.
  * نفس هوية الكشف الحالي (الشعار، الخط الذهبي، ألوان العناوين)، مع تكرار رؤوس الجدول وعدم قطع الصفوف.
  */
-export type RollsReportKind = 'detail' | 'summary';
 export type RollsReportOrientation = 'portrait' | 'landscape';
 
 export interface RollsReportFilters {
@@ -26,15 +28,16 @@ export interface RollsReportFilters {
   lot?: string;
   /** نطاق العرض */
   scope: string;
+  /** المرحلة / الحالة / بلا تكلفة عند تطبيقها */
+  extra?: Array<[string, string]>;
   search?: string;
   color?: string;
   materialCode?: string;
 }
 
-export const ROLLS_REPORT_TITLES: Record<RollsReportKind, string> = {
-  detail: 'كشف جرد أتواب الأقمشة — تفصيلي',
-  summary: 'كشف جرد أتواب الأقمشة — إجمالي',
-};
+export const reportText = (key: string, vars?: Record<string, unknown>): string => i18n.t(key, { ns: 'rollsReport', ...vars });
+const t = reportText;
+export const rollsReportTitle = (kind: RollsReportKind): string => t(`doc.${kind}`);
 
 const NAVY = '#4C3890';
 const FONT = "Tahoma, Arial, 'Segoe UI', 'Arabic Typesetting', sans-serif";
@@ -43,7 +46,7 @@ const ITEM_TOTAL = '#e2d9f5';
 const GRAND = '#cfc2ee';
 const CELL_LINE = '#e3dcf1';
 const RESERVED_BG = '#fff0b8';
-const UNIT_LABEL: Record<QtyUnit, string> = { m: 'م', kg: 'كغ' };
+const unitLabel = (u: QtyUnit): string => t(`unit.${u}`);
 
 const esc = (s: unknown): string =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -58,32 +61,40 @@ export const formatReportDateTime = (d: Date): string =>
   `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 /** نص كمية الإجمالي بحسب الوحدة (م/كغ منفصلتان) */
-function unitText(t: Totals, pick: (u: Totals['m']) => number, lineBreak = false): string {
+function unitText(totals: Totals, pick: (u: Totals['m']) => number, lineBreak = false): string {
   const parts: string[] = [];
-  if (t.m.rolls > 0) parts.push(`<span class="n">${fmt(pick(t.m))}</span> ${UNIT_LABEL.m}`);
-  if (t.kg.rolls > 0) parts.push(`<span class="n">${fmt(pick(t.kg))}</span> ${UNIT_LABEL.kg}`);
+  if (totals.m.rolls > 0) parts.push(`<span class="nw"><span class="n">${fmt(pick(totals.m))}</span> ${unitLabel('m')}</span>`);
+  if (totals.kg.rolls > 0) parts.push(`<span class="nw"><span class="n">${fmt(pick(totals.kg))}</span> ${unitLabel('kg')}</span>`);
   return parts.join(lineBreak ? '<br>' : ' + ') || '—';
 }
-const reservedOf = (t: Totals) => t.m.reserved + t.kg.reserved;
-
-const legendHtml = `<span class="swatch"></span> الصفوف المظللة تمثل الأتواب المحجوزة`;
+const reservedOf = (totals: Totals) => totals.m.reserved + totals.kg.reserved;
 
 export function renderInventoryRollsReportHtml(opts: {
   rolls: FabricRollDto[];
+  /** نموذج جاهز من الصفوف نفسها، كي لا يُحسب مرتين */
+  model?: RollsReportModel;
   kind: RollsReportKind;
   orientation: RollsReportOrientation;
   filters: RollsReportFilters;
   /** الهوية البصرية (تُمرَّر من الواجهة: BRAND) — مستقلة عن Vite لتُختبر بـ tsx */
   brand: { name: string; logoSrc: string; tagline: string };
+  /** نطاق «المتاح للبيع»: عمودا المحجوز والمتاح يختفيان إن كانا مكررين */
+  availableOnly?: boolean;
+  /** الطباعة من المتصفح ترقّم الصفحات عبر @page، أما PDF الخادم فيضيف ترقيمه بنفسه */
+  browserPrint?: boolean;
 }): string {
   const { kind, filters } = opts;
   const landscape = opts.orientation === 'landscape';
   const pageW = landscape ? 297 : 210;
   const pageH = landscape ? 210 : 297;
-  const model = buildRollsReportModel(opts.rolls ?? []);
+  const model = opts.model ?? buildRollsReportModel(opts.rolls ?? []);
+  const lang = i18n.language?.startsWith('tr') ? 'tr' : 'ar';
+  const end = lang === 'tr' ? 'right' : 'left';
   const lots = model.hasLots;
   const anyReserved = reservedOf(model.grand) > 1e-6;
-  const title = ROLLS_REPORT_TITLES[kind];
+  const title = rollsReportTitle(kind);
+  const word = t('rollWord');
+  const units: Record<QtyUnit, string> = { m: unitLabel('m'), kg: unitLabel('kg') };
 
   /* ───────── الكشف التفصيلي ───────── */
   const detailCols = lots ? 8 : 7;
@@ -93,8 +104,8 @@ export function renderInventoryRollsReportHtml(opts: {
       const rowsHtml = color.rolls.map((p, idx) => {
         serial += 1;
         const partial = p.reserved > 1e-6 && p.reserved < p.qty - 1e-6;
-        const qtyCell = `<span class="n">${fmt(p.qty)}</span> <span class="u">${UNIT_LABEL[p.unit]}</span>`
-          + (partial ? ` <span class="rs">(محجوز ${fmt(p.reserved)} ${UNIT_LABEL[p.unit]})</span>` : '');
+        const qtyCell = `<span class="nw"><span class="n">${fmt(p.qty)}</span> <span class="u">${units[p.unit]}</span></span>`
+          + (partial ? ` <span class="rs">(${t('reservedShort')} ${fmt(p.reserved)} ${units[p.unit]})</span>` : '');
         const reserved = p.reserved > 1e-6;
         return `<tr class="line${reserved ? ' reserved' : ''}${idx === color.rolls.length - 1 ? ' last' : ''}">
           <td class="t">${esc(item.name)}</td>
@@ -108,90 +119,95 @@ export function renderInventoryRollsReportHtml(opts: {
         </tr>`;
       }).join('');
       const colorLabel = color.code && color.code !== '—' ? `${color.name} (${color.code})` : color.name;
-      const res = reservedOf(color.totals) > 1e-6 ? ` <span class="sep">—</span> منها محجوز: ${unitText(color.totals, (u) => u.reserved)}` : '';
-      return `${rowsHtml}<tr class="sub color-total"><td colspan="${detailCols}">إجمالي اللون ${esc(colorLabel)}: <b>${color.totals.rolls.toLocaleString('en')} ثوب</b> <span class="sep">—</span> <b>${unitText(color.totals, (u) => u.qty)}</b>${res}</td></tr>`;
+      const res = reservedOf(color.totals) > 1e-6 ? ` <span class="sep">—</span> ${t('ofReserved')}: ${unitText(color.totals, (u) => u.reserved)}` : '';
+      return `${rowsHtml}<tr class="sub color-total"><td colspan="${detailCols}">${t('colorTotal')} ${esc(colorLabel)}: <b>${color.totals.rolls.toLocaleString('en')} ${word}</b> <span class="sep">—</span> <b>${unitText(color.totals, (u) => u.qty)}</b>${res}</td></tr>`;
     }).join('');
     const itemLabel = item.code ? `${item.name} (${item.code})` : item.name;
-    const res = reservedOf(item.totals) > 1e-6 ? ` <span class="sep">—</span> منها محجوز: ${unitText(item.totals, (u) => u.reserved)}` : '';
-    return `${colorsHtml}<tr class="sub item-total"><td colspan="${detailCols}">إجمالي الخامة ${esc(itemLabel)}: <b>${item.totals.rolls.toLocaleString('en')} ثوب</b> <span class="sep">—</span> <b>${unitText(item.totals, (u) => u.qty)}</b>${res}</td></tr>`;
+    const res = reservedOf(item.totals) > 1e-6 ? ` <span class="sep">—</span> ${t('ofReserved')}: ${unitText(item.totals, (u) => u.reserved)}` : '';
+    return `${colorsHtml}<tr class="sub item-total"><td colspan="${detailCols}">${t('itemTotal')} ${esc(itemLabel)}: <b>${item.totals.rolls.toLocaleString('en')} ${word}</b> <span class="sep">—</span> <b>${unitText(item.totals, (u) => u.qty)}</b>${res}</td></tr>`;
   }).join('');
-  const grandRes = anyReserved ? ` <span class="sep">—</span> منها محجوز: ${unitText(model.grand, (u) => u.reserved)}` : '';
-  const detailGrand = `<tr class="sub grand-total"><td colspan="${detailCols}">الإجمالي العام: <b>${model.rollsCount.toLocaleString('en')} ثوب</b> <span class="sep">—</span> <b>${unitText(model.grand, (u) => u.qty)}</b>${grandRes}</td></tr>`;
+  const grandRes = anyReserved ? ` <span class="sep">—</span> ${t('ofReserved')}: ${unitText(model.grand, (u) => u.reserved)}` : '';
+  const detailGrand = `<tr class="sub grand-total"><td colspan="${detailCols}">${t('grandTotal')}: <b>${model.rollsCount.toLocaleString('en')} ${word}</b> <span class="sep">—</span> <b>${unitText(model.grand, (u) => u.qty)}</b>${grandRes}</td></tr>`;
   const detailW = lots ? [22, 11, 9, 15, 18, 4, 12, 9] : [24, 12, 10, 16, 21, 4, 13];
   const detailHead = `<colgroup>${detailW.map((w) => `<col style="width:${w}%">`).join('')}</colgroup>
-    <thead><tr><th>اسم الخامة</th><th>كود الدسان</th><th>كود اللون</th><th>اسم اللون</th><th>الكمية المتبقية</th><th>رقم التوب</th><th>الباركود</th>${lots ? '<th>رقم اللوط</th>' : ''}</tr></thead>`;
+    <thead><tr>${['item', 'pattern', 'colorCode', 'color', 'remaining', 'serial', 'barcode', ...(lots ? ['lotNo'] : [])].map((c) => `<th>${t(`col.${c}`)}</th>`).join('')}</tr></thead>`;
 
-  /* ───────── الكشف الإجمالي ───────── */
-  const sumCols = lots ? 9 : 8;
-  const summaryBody = model.items.map((item) => {
-    const lines = item.colors.flatMap((color) => summaryLinesOf(item, color, lots));
-    const rowsHtml = lines.map((l) => `<tr class="line">
+  /* ───────── الكشوف المجمّعة: حسب الخامة، أو اللون، أو اللون واللوط ───────── */
+  const withColor = kind !== 'item';
+  const withLot = kind === 'colorLot';
+  const unavailable = model.grand.m.unavailable + model.grand.kg.unavailable;
+  // في «المتاح للبيع» يكون المحجوز صفراً والمتاح تكراراً للكمية، فيذهب عرضهما للكمية
+  const withNet = !(opts.availableOnly && !anyReserved && unavailable <= 1e-6);
+  const keyCols = 2 + (withColor ? 2 : 0) + (withLot ? 1 : 0);
+  const qty = (n: number, unit: QtyUnit, cls = 'q') => `<td class="${cls}"><span class="nw"><span class="n">${fmt(n)}</span> <span class="u">${units[unit]}</span></span></td>`;
+  const totalRow = (cls: string, label: string, totals: Totals) => `<tr class="sub ${cls}">
+      <td colspan="${keyCols}">${label}</td>
+      <td class="c num">${totals.rolls.toLocaleString('en')}</td>
+      <td class="q">${unitText(totals, (u) => u.qty, true)}</td>
+      ${withNet ? `<td class="q">${unitText(totals, (u) => u.reserved, true)}</td><td class="q strong">${unitText(totals, (u) => netAvailable(u), true)}</td>` : ''}
+    </tr>`;
+  const groupedBody = kind === 'detail' ? '' : model.items.map((item) => {
+    const rowsHtml = linesOfItem(item, kind).map((l) => `<tr class="line">
       <td class="t">${esc(l.itemName)}</td>
       <td class="c mono">${esc(l.itemCode || '—')}</td>
-      <td class="c">${esc(l.colorName)}</td>
-      <td class="c mono">${esc(l.colorCode)}</td>
-      ${lots ? `<td class="c mono">${esc(l.lot || '—')}</td>` : ''}
+      ${withColor ? `<td class="c">${esc(l.colorName)}</td><td class="c mono">${esc(l.colorCode)}</td>` : ''}
+      ${withLot ? `<td class="c mono">${esc(l.lot || '—')}</td>` : ''}
       <td class="c num">${l.rolls.toLocaleString('en')}</td>
-      <td class="q"><span class="n">${fmt(l.qty)}</span> <span class="u">${UNIT_LABEL[l.unit]}</span></td>
-      <td class="q"><span class="n">${fmt(l.reserved)}</span> <span class="u">${UNIT_LABEL[l.unit]}</span></td>
-      <td class="q strong"><span class="n">${fmt(l.net)}</span> <span class="u">${UNIT_LABEL[l.unit]}</span></td>
+      ${qty(l.qty, l.unit)}
+      ${withNet ? qty(l.reserved, l.unit) + qty(l.net, l.unit, 'q strong') : ''}
     </tr>`).join('');
+    if (!withColor) return rowsHtml;
     const itemLabel = item.code ? `${item.name} (${item.code})` : item.name;
-    const keyCols = lots ? 5 : 4;
-    const totalRow = (cls: string, label: string, t: Totals) => `<tr class="sub ${cls}">
-      <td colspan="${keyCols}">${label}</td>
-      <td class="c num">${t.rolls.toLocaleString('en')}</td>
-      <td class="q">${unitText(t, (u) => u.qty, true)}</td>
-      <td class="q">${unitText(t, (u) => u.reserved, true)}</td>
-      <td class="q strong">${unitText(t, (u) => netAvailable(u), true)}</td>
-    </tr>`;
-    return `${rowsHtml}${totalRow('item-total', `إجمالي الخامة ${esc(itemLabel)}`, item.totals)}`;
+    return `${rowsHtml}${totalRow('item-total', `${t('itemTotal')} ${esc(itemLabel)}`, item.totals)}`;
   }).join('');
-  const unavailableNote = (model.grand.m.unavailable + model.grand.kg.unavailable) > 1e-6
-    ? ` <span class="rs">(منها غير متاح للبيع: ${unitText(model.grand, (u) => u.unavailable)})</span>` : '';
-  const summaryGrand = `<tr class="sub grand-total">
-      <td colspan="${lots ? 5 : 4}">الإجمالي العام${unavailableNote}</td>
-      <td class="c num">${model.rollsCount.toLocaleString('en')}</td>
-      <td class="q">${unitText(model.grand, (u) => u.qty, true)}</td>
-      <td class="q">${unitText(model.grand, (u) => u.reserved, true)}</td>
-      <td class="q strong">${unitText(model.grand, (u) => netAvailable(u), true)}</td>
-    </tr>`;
-  const sumW = lots ? [22, 11, 15, 9, 9, 8, 9, 9, 8] : [24, 12, 17, 10, 8, 10, 10, 9];
-  const sumHead = `<colgroup>${sumW.slice(0, sumCols).map((w) => `<col style="width:${w}%">`).join('')}</colgroup>
-    <thead><tr><th>اسم الخامة</th><th>كود الخامة</th><th>اسم اللون</th><th>كود اللون</th>${lots ? '<th>اللوت</th>' : ''}<th>عدد الأتواب</th><th>إجمالي الكمية</th><th>الكمية المحجوزة</th><th>صافي المتاح للبيع</th></tr></thead>`;
+  const unavailableNote = unavailable > 1e-6
+    ? ` <span class="rs">(${t('ofUnavailable')}: ${unitText(model.grand, (u) => u.unavailable)})</span>` : '';
+  const groupedGrand = totalRow('grand-total', `${t('grandTotal')}${unavailableNote}`, model.grand);
+  const groupedCols: Array<[string, number]> = [
+    ['item', 24], ['itemCode', 12],
+    ...(withColor ? [['color', 16], ['colorCode', 10]] as Array<[string, number]> : []),
+    ...(withLot ? [['lot', 10]] as Array<[string, number]> : []),
+    ['rolls', 8], ['qty', 12],
+    ...(withNet ? [['reserved', 12], ['net', 12]] as Array<[string, number]> : []),
+  ];
+  const widthSum = groupedCols.reduce((a, [, w]) => a + w, 0);
+  const groupedHead = `<colgroup>${groupedCols.map(([, w]) => `<col style="width:${((w / widthSum) * 100).toFixed(2)}%">`).join('')}</colgroup>
+    <thead><tr>${groupedCols.map(([c]) => `<th>${t(`col.${c}`)}</th>`).join('')}</tr></thead>`;
 
   /* ───────── الترويسة: الفلاتر المختارة ───────── */
   const metaItems: Array<[string, string]> = [
-    ['تاريخ ووقت الطباعة', formatReportDateTime(filters.printedAt)],
-    ['المستودعات', filters.warehouses || 'كل المستودعات'],
-    ['الموسم', filters.season || 'الكل'],
-    ['نمط القماش', filters.patterns || 'الكل'],
-    ...(filters.lot ? [['اللوت', filters.lot] as [string, string]] : []),
-    ['نطاق العرض', filters.scope || '—'],
-    ...(filters.search ? [['البحث', filters.search] as [string, string]] : []),
-    ...(filters.color ? [['اللون', filters.color] as [string, string]] : []),
-    ...(filters.materialCode ? [['كود الخامة', filters.materialCode] as [string, string]] : []),
-    ['إجمالي الأتواب', `${model.rollsCount.toLocaleString('en')} — ${unitText(model.grand, (u) => u.qty)}`],
+    [t('printedAt'), formatReportDateTime(filters.printedAt)],
+    [t('warehouses'), filters.warehouses || t('allWarehouses')],
+    [t('f.season'), filters.season || t('all')],
+    [t('f.pattern'), filters.patterns || t('all')],
+    ...(filters.lot ? [[t('col.lot'), filters.lot] as [string, string]] : []),
+    [t('scopeLabel'), filters.scope || '—'],
+    ...(filters.search ? [[t('f.search'), filters.search] as [string, string]] : []),
+    ...(filters.color ? [[t('f.color'), filters.color] as [string, string]] : []),
+    ...(filters.materialCode ? [[t('col.itemCode'), filters.materialCode] as [string, string]] : []),
+    ...(filters.extra ?? []),
   ];
-  const metaHtml = metaItems.map(([k, v]) => `<div class="mi"><span class="mk">${esc(k)}:</span> <span class="mv">${k === 'إجمالي الأتواب' ? v : esc(v)}</span></div>`).join('');
+  const metaRow = (k: string, v: string) => `<div class="mi"><span class="mk">${esc(k)}:</span> <span class="mv">${v}</span></div>`;
+  const metaHtml = metaItems.map(([k, v]) => metaRow(k, esc(v))).join('')
+    + metaRow(t('totalRolls'), `${model.rollsCount.toLocaleString('en')} — ${unitText(model.grand, (u) => u.qty)}`);
 
   const table = kind === 'detail'
     ? `<table class="data">${detailHead}<tbody>${detailBody}${detailGrand}</tbody></table>`
-    : `<table class="data">${sumHead}<tbody>${summaryBody}${summaryGrand}</tbody></table>`;
-  const empty = model.rollsCount === 0 ? '<p class="empty">لا توجد أتواب ضمن الفلاتر المختارة</p>' : '';
-  const legend = kind === 'detail' && anyReserved ? `<div class="legend">${legendHtml}</div>` : '';
+    : `<table class="data">${groupedHead}<tbody>${groupedBody}${groupedGrand}</tbody></table>`;
+  const empty = model.rollsCount === 0 ? '<p class="empty">' + esc(t('empty')) + '</p>' : '';
+  const legend = kind === 'detail' && anyReserved ? `<div class="legend"><span class="swatch"></span> ${t('legend')}</div>` : '';
 
   return `<!DOCTYPE html>
-<html lang="ar" dir="rtl" data-clotex-doc="inventory-rolls-report" data-report-kind="${kind}">
+<html lang="${lang}" dir="${lang === 'tr' ? 'ltr' : 'rtl'}" data-clotex-doc="inventory-rolls-report" data-report-kind="${kind}" data-page-label="${esc(t('page'))}" data-of-label="${esc(t('pageOf'))}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>${esc(title)}</title>
 <style>
-  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 8mm 8mm; }
+  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 8mm 8mm 12mm;${opts.browserPrint ? ` @bottom-${end} { content: "${t('page')} " counter(page) " ${t('pageOf')} " counter(pages); font: 9px Tahoma, Arial; color: #475569; }` : ''} }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { font-family: ${FONT}; color: #111; background: #fff; direction: rtl; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  body { width: ${pageW}mm; max-width: 100%; margin: 0 auto; }
+  html, body { font-family: ${FONT}; color: #111; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { width: ${pageW}mm; margin: 0 auto; }
   .page { padding: 6mm 8mm 4mm; min-height: ${pageH}mm; display: flex; flex-direction: column; }
   .page-body { flex: 1 1 auto; }
   .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px; }
@@ -204,15 +220,16 @@ export function renderInventoryRollsReportHtml(opts: {
   .mk { color: ${NAVY}; font-weight: 900; }
   .mv { font-weight: 600; }
   .legend { font-size: 10px; font-weight: 700; margin: 0 0 4px; color: #444; }
-  .swatch { display: inline-block; width: 22px; height: 10px; background: ${RESERVED_BG}; border: 1px solid #d9c36a; vertical-align: middle; margin-left: 4px; }
+  .swatch { display: inline-block; width: 22px; height: 10px; background: ${RESERVED_BG}; border: 1px solid #d9c36a; vertical-align: middle; margin-inline-end: 4px; }
   table.data { width: 100%; border-collapse: collapse; table-layout: fixed; border: 1px solid ${CELL_LINE}; }
   table.data thead { display: table-header-group; }
-  table.data thead th { background: ${NAVY}; color: #fff; font-size: ${landscape ? 10.5 : 9.5}px; font-weight: 900; padding: 4px 3px; text-align: center; border-left: 1px solid rgba(255,255,255,.22); line-height: 1.2; }
-  table.data tbody td { padding: 2px 4px; font-size: ${landscape ? 10 : 9}px; font-weight: 700; line-height: 1.2; border-bottom: 1px solid ${CELL_LINE}; border-left: 1px solid ${CELL_LINE}; vertical-align: middle; }
+  table.data thead th { background: ${NAVY}; color: #fff; font-size: ${landscape ? 10.5 : 9.5}px; font-weight: 900; padding: 4px 3px; text-align: center; overflow-wrap: anywhere; border-inline-end: 1px solid rgba(255,255,255,.22); line-height: 1.2; }
+  table.data tbody td { padding: 2px 4px; font-size: ${landscape ? 10 : 9}px; font-weight: 700; line-height: 1.2; border-bottom: 1px solid ${CELL_LINE}; border-inline-end: 1px solid ${CELL_LINE}; vertical-align: middle; }
   tr { break-inside: avoid; page-break-inside: avoid; }
-  .t { text-align: right; word-break: break-word; }
-  .c { text-align: center; word-break: break-word; }
-  .q { text-align: center; white-space: nowrap; }
+  .t { text-align: start; overflow-wrap: anywhere; }
+  .c { text-align: center; overflow-wrap: anywhere; }
+  .q { text-align: center; }
+  .nw { white-space: nowrap; }
   .strong { font-weight: 900; }
   .num, .mono, .n { font-family: Consolas, "Courier New", monospace; direction: ltr; unicode-bidi: embed; }
   .u { font-size: 8.5px; color: #555; }
@@ -243,7 +260,7 @@ export function renderInventoryRollsReportHtml(opts: {
       ${table}
       ${empty}
     </div>
-    ${renderDocumentFooterHtml('invoice', false, { slogan: 'كل متر محسوب.. وكل تفصيلة تفرق' })}
+    ${renderDocumentFooterHtml('invoice', false, lang === 'ar' ? { slogan: 'كل متر محسوب.. وكل تفصيلة تفرق' } : undefined)}
   </div>
 </body>
 </html>`;
@@ -251,5 +268,5 @@ export function renderInventoryRollsReportHtml(opts: {
 
 export function buildRollsReportFileName(kind: RollsReportKind, date = new Date()): string {
   const d = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  return `${kind === 'detail' ? 'جرد_أتواب_تفصيلي' : 'جرد_أتواب_إجمالي'}_${d}`;
+  return `${t(`file.${kind}`)}_${d}`;
 }

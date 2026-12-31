@@ -42,6 +42,7 @@ import arBulkPricing from '../locales/ar/bulkPricing.json';
 import arCartelaLabels from '../locales/ar/cartelaLabels.json';
 import arRollCut from '../locales/ar/rollCut.json';
 import arStockCut from '../locales/ar/stockCut.json';
+import arRollsReport from '../locales/ar/rollsReport.json';
 import arInspection from '../locales/ar/inspection.json';
 import arMaterialInquiry from '../locales/ar/materialInquiry.json';
 import arPartyBalances from '../locales/ar/partyBalances.json';
@@ -123,6 +124,7 @@ import trBulkPricing from '../locales/tr/bulkPricing.json';
 import trCartelaLabels from '../locales/tr/cartelaLabels.json';
 import trRollCut from '../locales/tr/rollCut.json';
 import trStockCut from '../locales/tr/stockCut.json';
+import trRollsReport from '../locales/tr/rollsReport.json';
 import trInspection from '../locales/tr/inspection.json';
 import trMaterialInquiry from '../locales/tr/materialInquiry.json';
 import trPartyBalances from '../locales/tr/partyBalances.json';
@@ -212,6 +214,7 @@ void i18n.use(initReactI18next).init({
       cartelaLabels: arCartelaLabels,
       rollCut: arRollCut,
       stockCut: arStockCut,
+      rollsReport: arRollsReport,
       inspection: arInspection,
       materialInquiry: arMaterialInquiry,
       partyBalances: arPartyBalances,
@@ -295,6 +298,7 @@ void i18n.use(initReactI18next).init({
       cartelaLabels: trCartelaLabels,
       rollCut: trRollCut,
       stockCut: trStockCut,
+      rollsReport: trRollsReport,
       inspection: trInspection,
       materialInquiry: trMaterialInquiry,
       partyBalances: trPartyBalances,
@@ -339,7 +343,7 @@ void i18n.use(initReactI18next).init({
   lng: initialLanguage,
   fallbackLng: DEFAULT_LANGUAGE,
   defaultNS: 'common',
-  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'customerStatement', 'supplierStatement', 'statements', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'stocktake', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'voucherForm', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'partyBalances', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut', 'stockCut', 'inspection'],
+  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'customerStatement', 'supplierStatement', 'statements', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'stocktake', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'voucherForm', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'partyBalances', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut', 'stockCut', 'inspection', 'rollsReport'],
   interpolation: {
     escapeValue: false,
   },
