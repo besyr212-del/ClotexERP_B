@@ -1845,7 +1845,7 @@ return (
       <div className="hidden overflow-hidden rounded-xl border border-[#E5E3EB] bg-white md:block">
         {/* الخط الأكبر يضيّق المكان المقاس بـrem: حشوة أقل والتفاف بدل التمرير الأفقي */}
         <div className="@container overflow-x-auto">
-          <table className="w-full text-[13px] @max-[72rem]:[&_:is(td,th)]:px-2! @max-[60rem]:[&_:is(td,th)]:whitespace-normal @max-[60rem]:[&_:is(td,th)]:px-1.5!">
+          <table className="w-full text-[13px] @max-[72rem]:[&_:is(td,th)]:px-2! @max-[66rem]:[&_:is(td,th)]:whitespace-normal @max-[66rem]:[&_:is(td,th)]:px-1.5!">
             <thead className="sticky top-0 z-10 border-b border-[#E5E3EB] bg-[#F4F3F8] text-[11px] font-bold text-[#5A5670]">
               <tr>
                 <th className="w-10 px-2.5 py-2 text-center">
@@ -1864,7 +1864,7 @@ return (
                     {sortBy === 'barcode' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
                   </button>
                 </th>
-                <th className="min-w-[190px] whitespace-nowrap px-3 @max-[60rem]:min-w-[7rem] py-2 text-start">
+                <th className="min-w-[190px] whitespace-nowrap px-3 @max-[66rem]:min-w-[7rem] py-2 text-start">
                   <button type="button" onClick={() => handleSort('item_name')} className="inline-flex items-center gap-1 hover:text-[#54349A]">
                     <span>{t('rolls.colMaterial')}</span>
                     {sortBy === 'item_name' && (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)}
@@ -1943,12 +1943,12 @@ return (
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono text-xs font-bold text-[#242333]" dir="ltr"><bdi>{roll.barcode}</bdi></span>
                         <CopyBarcodeButton barcode={roll.barcode} className="-my-1 h-7 w-7" />
-                        <span className="font-mono text-[10px] text-[#8E8AA3] @max-[60rem]:hidden">#{rollIdx + 1}</span>
+                        <span className="font-mono text-[10px] text-[#8E8AA3] @max-[66rem]:hidden">#{rollIdx + 1}</span>
                       </div>
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate font-semibold text-[#242333] @max-[60rem]:whitespace-normal">{roll.item_name ?? '—'}</span>
+                        <span className="truncate font-semibold text-[#242333] @max-[66rem]:whitespace-normal">{roll.item_name ?? '—'}</span>
                         <StageBadge stage={roll.item_fabric_stage} />
                       </div>
                       {itemCodeDisplay && (
@@ -1971,7 +1971,7 @@ return (
                         <span className="font-black text-[#242333]">
                           <bdi dir="ltr">{unitInfo.qtyFormatted}</bdi>{unitInfo.unit === 'kg' ? t('main.kgUnitSuffix') : unitInfo.unit === 'meter' ? t('main.metersUnitSuffix') : ' —'}
                         </span>
-                        <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold @max-[60rem]:hidden ${
+                        <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-bold @max-[66rem]:hidden ${
                           unitInfo.unit === 'kg'
                             ? 'bg-amber-50 text-amber-800 border border-amber-200'
                             : unitInfo.unit === 'meter'
@@ -1996,7 +1996,7 @@ return (
                         <div className="font-mono text-[10px] text-[#7A768F]"><bdi dir="ltr">GSM {unitInfo.gsm}</bdi></div>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-[#5A5670]" dir="ltr"><span className="@max-[60rem]:block @max-[60rem]:max-w-[7rem] @max-[60rem]:truncate" title={roll.lot_no ?? undefined}>{roll.lot_no || '—'}</span></td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs text-[#5A5670]" dir="ltr"><span className="@max-[66rem]:block @max-[66rem]:max-w-[7rem] @max-[66rem]:truncate" title={roll.lot_no ?? undefined}>{roll.lot_no || '—'}</span></td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs text-[#242333]">
                       <div>{roll.warehouse_name ?? '—'}</div>
                       {roll.location_name && <div className="text-[10px] text-[#7A768F]">{roll.location_name}</div>}
