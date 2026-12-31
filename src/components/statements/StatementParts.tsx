@@ -77,7 +77,7 @@ export const MovementQuantity = ({ row }: { row: AccountStatementDisplayRow }) =
   return (
     <>
       {rollsCount > 0 && <>{t('move.rolls', { count: rollsCount })} · </>}
-      {quantityLabel ? statementTypeLabel(quantityLabel) : <><bdi dir="ltr">{totalQuantity.toLocaleString('en-US', { maximumFractionDigits: 3 })}</bdi> {t(unit === 'kg' ? 'move.kg' : 'move.meter')}</>}
+      {quantityLabel ? statementTypeLabel(quantityLabel) : <span className="whitespace-nowrap"><bdi dir="ltr">{totalQuantity.toLocaleString('en-US', { maximumFractionDigits: 3 })}</bdi> {t(unit === 'kg' ? 'move.kg' : 'move.meter')}</span>}
     </>
   );
 };
@@ -89,7 +89,7 @@ export const MovementAmount = ({ row, currency }: { row: AccountStatementDisplay
   if (row.fabric && !row.fabric.moneyHidden) {
     return (
       <>
-        <bdi dir="ltr">{formatMoney2(row.fabric.totalAmount)} {own}</bdi>
+        <bdi dir="ltr" className="whitespace-nowrap">{formatMoney2(row.fabric.totalAmount)} {own}</bdi>
         <span className="block text-xs text-slate-600">
           <MovementQuantity row={row} />{!row.fabric.quantityLabel && <> × <bdi dir="ltr">{formatMoney2(row.fabric.unitPrice)}</bdi></>}
         </span>
@@ -102,7 +102,7 @@ export const MovementAmount = ({ row, currency }: { row: AccountStatementDisplay
   const original = Number(isDebit ? row.debitOriginal : row.creditOriginal);
   return (
     <>
-      <bdi dir="ltr">{formatMoney2(value)} {currency}</bdi>
+      <bdi dir="ltr" className="whitespace-nowrap">{formatMoney2(value)} {currency}</bdi>
       {own !== currency.toUpperCase() && original > 0 && <span className="block text-xs text-slate-600">{t('move.original')} <bdi dir="ltr">{formatMoney2(original)} {own}</bdi></span>}
       {row.fabric && <span className="block text-xs text-slate-600"><MovementQuantity row={row} /></span>}
     </>

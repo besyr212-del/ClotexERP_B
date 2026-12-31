@@ -49,7 +49,7 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
   const priceButton = (rows: AccountStatementDisplayRow[], index: number) => {
     const row = rows[index];
     if (!showPrices || row.sourceType !== invoiceType || !row.sourceId || rows[index - 1]?.sourceId === row.sourceId) return null;
-    return <button type="button" onClick={() => onEditPrices!(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{t('move.editPrices')}</button>;
+    return <button type="button" onClick={() => onEditPrices!(row.sourceId!)} data-testid="statement-edit-prices" className="min-h-9 whitespace-nowrap rounded-lg bg-amber-50 @max-[60rem]:whitespace-normal px-2.5 text-xs font-bold text-amber-800 hover:bg-amber-100">{t('move.editPrices')}</button>;
   };
 
   const numberAction = (row: AccountStatementDisplayRow) => (canOpen(row) ? () => onOpen(row) : onNumber?.(row) ?? null);
@@ -89,8 +89,9 @@ export const StatementMovements = ({ kind, tables, hidden, loading, error, empty
               numberAction={numberAction}
               extra={(row, index) => <>{rowActions?.(row)}{rowDetails?.(row)}{priceButton(rows, index)}{voucherLink(rows, index)}</>}
             />
-            <StickyTable className="hidden md:block">
-              <table className="w-full text-start text-sm">
+            {/* الخط الأكبر يضيّق المكان المقاس بـrem: حشوة أقل والتفاف بدل التمرير الأفقي */}
+            <StickyTable className="@container hidden md:block">
+              <table className="w-full text-start text-sm @max-[60rem]:[&_:is(td,th)]:px-1.5!">
                 <thead className="text-[13px] text-[#68657A]">
                   <tr className="[&>th]:px-3.5 [&>th]:py-2.5 [&>th]:text-start [&>th]:font-bold">
                     <th>{t('move.date')}</th>
