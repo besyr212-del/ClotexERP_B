@@ -888,10 +888,10 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
               {activeSheet.classificationConflicts.length > 0 && (
                 <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-3 text-sm space-y-2">
                   <div className="font-bold">
-                    تعارضات شجرة التصنيف ({activeSheet.classificationConflicts.length}) — يلزم قرارك لكل تعارض قبل الاعتماد
-                    {unresolvedConflicts > 0 ? ` (متبقٍ ${unresolvedConflicts})` : ' ✓'}
+                    {t('conflicts.title', { n: activeSheet.classificationConflicts.length })}
+                    {unresolvedConflicts > 0 ? ` (${t('conflicts.left', { n: unresolvedConflicts })})` : ' ✓'}
                   </div>
-                  <div className="text-xs">ضمن الخامة والكود نفسيهما: لكل لون كود واحد، ولكل كود لون واحد. لا يُحلّ أي تعارض تلقائياً.</div>
+                  <div className="text-xs">{t('conflicts.hint')}</div>
                   <ul className="space-y-1.5 max-h-60 overflow-auto">
                     {activeSheet.classificationConflicts.map((c) => {
                       const key = conflictKey(c);
@@ -902,9 +902,9 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                           <span className="font-semibold">{c.itemName}{c.itemCode ? ` / ${c.itemCode}` : ''}</span>
                           <span>
                             {c.kind === 'COLOR_MULTI_CODE'
-                              ? `اللون «${c.subject}» بأكثر من كود: ${c.values.join('، ')}`
-                              : `كود اللون «${c.subject}» لأكثر من لون: ${c.values.join('، ')}`}
-                            {` (${c.rowCount} صف)`}
+                              ? t('conflicts.multiCode', { x: c.subject, list: c.values.join(', ') })
+                              : t('conflicts.multiColor', { x: c.subject, list: c.values.join(', ') })}
+                            {` (${t('conflicts.rows', { n: c.rowCount })})`}
                           </span>
                           <select
                             className={`border rounded px-1 py-0.5 text-xs ${d ? '' : 'border-rose-400'}`}
@@ -917,11 +917,11 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                               }));
                             }}
                           >
-                            <option value="">— اختر القرار —</option>
-                            <option value="exclude">استبعاد الصفوف المتعارضة (تُحفظ للمراجعة)</option>
+                            <option value="">{t('conflicts.choose')}</option>
+                            <option value="exclude">{t('conflicts.exclude')}</option>
                             {c.values.map((v) => (
                               <option key={v} value={`set:${v}`}>
-                                {c.kind === 'COLOR_MULTI_CODE' ? `توحيد الكود على ${v}` : `توحيد اللون على «${v}»`}
+                                {c.kind === 'COLOR_MULTI_CODE' ? t('conflicts.setCode', { v }) : t('conflicts.setColor', { v })}
                               </option>
                             ))}
                           </select>
@@ -942,15 +942,15 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                 <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-3 text-sm space-y-1.5" role="alert">
                   {duplicateBarcodeInfo.codes.length > 0 && (
                     <div className="font-bold text-rose-800">
-                      ⚠️ تنبيه تكرار باركود داخل الملف ({fmtInt(duplicateBarcodeInfo.codes.length)} باركود مكرر — {fmtInt(duplicateBarcodeInfo.count)} صف):{' '}
+                      ⚠️ {t('duplicates.title', { n: fmtInt(duplicateBarcodeInfo.codes.length), rows: fmtInt(duplicateBarcodeInfo.count) })}{' '}
                       <span className="font-mono text-xs" dir="ltr">
-                        {duplicateBarcodeInfo.codes.slice(0, 5).map((c) => `${c.barcode} (صفوف ${c.rows.join(', ')})`).join(' · ')}
+                        {duplicateBarcodeInfo.codes.slice(0, 5).map((c) => `${c.barcode} (${t('duplicates.rows', { list: c.rows.join(', ') })})`).join(' · ')}
                       </span>
                     </div>
                   )}
                   {negativeRows.length > 0 && (
                     <div className="font-bold text-rose-700">
-                      ⛔ صفوف مرفوضة بسبب كمية سالبة: {fmtInt(negativeRows.length)} — تم استبعادها من إجمالي الكمية والقيمة المقبولة.
+                      ⛔ {t('negativeRows', { n: fmtInt(negativeRows.length) })}
                     </div>
                   )}
                 </div>
@@ -964,7 +964,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                   value={fmtInt(importableRows.length)}
                   hint={
                     negativeOrZeroRows.length > 0
-                      ? `مقبول ${fmtInt(importableRows.length)} من ${fmtInt(activeSheet.totalRows)} · مرفوض: ${fmtInt(negativeOrZeroRows.length)}`
+                      ? t('stats.accepted', { a: fmtInt(importableRows.length), b: fmtInt(activeSheet.totalRows), c: fmtInt(negativeOrZeroRows.length) })
                       : activeSheet.skippedRows
                         ? t('stats.skippedRowsHint', { count: fmtInt(activeSheet.skippedRows) })
                         : t('stats.noEmptyRowsHint')
@@ -996,7 +996,7 @@ export const StockExcelImportModal: React.FC<Props> = ({ open, onClose, onImport
                   icon={<Layers className="w-5 h-5" />}
                   label={t('stats.totalValue')}
                   value={fmt(ignorePrices ? 0 : (acceptedValue > 0 ? acceptedValue : activeSheet.totalValue), 2)}
-                  hint={ignorePrices ? 'استيراد بدون تسعير مفعّل' : t('stats.sumOfTotalColumnHint')}
+                  hint={ignorePrices ? t('stats.noPrices') : t('stats.sumOfTotalColumnHint')}
                   accent="sky"
                 />
                 <Stat

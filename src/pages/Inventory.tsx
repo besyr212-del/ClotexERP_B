@@ -72,7 +72,7 @@ import {
 import { RollSearchField } from '../components/inventory/RollSearchField';
 import { isRollStrictlyAvailableForSale } from '../lib/inventory/rollAvailability';
 import { isResultFor, latestOnly, materialOptions, rollsOfMaterial, visibleRolls, type RollSearchResult, type RollStatusFilter } from '../lib/inventory/rollSearchView';
-import { NumberExplainModal, rollMovementTypeLabelAr } from '../components/common/NumberExplainModal';
+import { NumberExplainModal, rollMovementTypeLabel } from '../components/common/NumberExplainModal';
 import { canSeeInventoryCostUser } from '../lib/priceAccess';
 import { usePermissions } from '../hooks/usePermissions';
 import { useTranslation } from 'react-i18next';
@@ -2273,30 +2273,30 @@ return (
             <NumberExplainModal
               open
               onClose={() => setExplainTarget(null)}
-              title="تفسير عدد الأتواب"
+              title={t('rolls.explainRolls')}
               valueLabel={t('main.statRollCount', { scope: SCOPE_LABELS[inventoryScope] })}
               formattedValue={total.toLocaleString('en-US')}
-              unitLabel="توب"
+              unitLabel={t('explain.roll')}
               scopeLabel={scopeLabel}
-              sourceLabel="ناتج مباشرةً من استعلام الأتواب المفلتر في جدول fabric_rolls وفق المستودع والمرحلة ونطاق العرض الحالي."
-              formula="العدد = عدد الأتواب المطابقة للفلاتر النشطة (بعد استبعاد المكرّر حسب معرّف التوب)"
+              sourceLabel={t('explain.srcRolls')}
+              formula={t('explain.fRolls')}
               breakdown={[
-                { label: 'أتواب فعلية (متاح + محجوز بطول موجب)', value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب` },
+                { label: t('explain.physRolls'), value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} ${t('explain.roll')}` },
                 {
-                  label: 'أتواب محجوزة (موحد)',
-                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
+                  label: t('explain.resRolls'),
+                  value: `${reservedSummary.total.toLocaleString('en-US')} ${t('explain.roll')}`,
                   emphasis: 'accent',
-                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط (inventory_roll_reservations) على حالة AVAILABLE`,
+                  note: t('rolls.reservedHint', { a: reservedSummary.byStatus, b: reservedSummary.byActiveReservationOnly }),
                 },
                 {
-                  label: 'أتواب متاحة للبيع (صارم)',
-                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب`,
+                  label: t('explain.availRolls'),
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} ${t('explain.roll')}`,
                   emphasis: 'positive',
-                  note: 'AVAILABLE فقط بلا حجز نشط وبلا تعليق فحص جودة وبكمية موجبة (مطابق للعرض الافتراضي)',
+                  note: t('explain.strictNote'),
                 },
-                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
-                ...(draftSaleRollCount > 0 ? [{ label: 'ضمن مسودات بيع غير مؤكدة', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const }] : []),
-                ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة (unit_cost فارغة أو ≤ 0)', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: t('explain.hold'), value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} ${t('explain.roll')}`, emphasis: 'warning' as const }] : []),
+                ...(draftSaleRollCount > 0 ? [{ label: t('explain.inDraft'), value: `${draftSaleRollCount.toLocaleString('en-US')} ${t('explain.roll')}`, emphasis: 'warning' as const }] : []),
+                ...(serverMissingCostCount !== null ? [{ label: t('explain.noCost'), value: `${serverMissingCostCount.toLocaleString('en-US')} ${t('explain.roll')}`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
               canSeeCost={canSeeCost}
             />
@@ -2308,18 +2308,18 @@ return (
             <NumberExplainModal
               open
               onClose={() => setExplainTarget(null)}
-              title="تفسير إجمالي الأمتار"
+              title={t('rolls.explainMeters')}
               valueLabel={t('main.statTotalMeters', { scope: SCOPE_LABELS[inventoryScope] })}
               formattedValue={stats.meters.toFixed(2)}
-              unitLabel="م"
+              unitLabel={t('explain.m')}
               scopeLabel={scopeLabel}
-              sourceLabel="مجموع طول الأتواب بوحدة البيع المترية الظاهرة حالياً. تُستبعد الأتواب المباعة بالكيلو (entry_basis = WEIGHT أو unit = kg)."
-              formula="إجمالي الأمتار = Σ length_m للأتواب المثبتة بوحدة المتر"
+              sourceLabel={t('explain.srcMeters')}
+              formula={t('explain.fMeters')}
               breakdown={[
-                { label: 'الأمتار الفعلية (متاح + محجوز)', value: `${availabilitySummary.meters.physical.toFixed(2)} م` },
-                { label: 'الأمتار المحجوزة', value: `${availabilitySummary.meters.reserved.toFixed(2)} م`, emphasis: 'accent' },
-                { label: 'الأمتار المتاحة للبيع (صارم)', value: `${strictAvailableSummary.meters.toFixed(2)} م`, emphasis: 'positive', note: 'AVAILABLE فقط بلا حجز نشط وبلا فحص جودة' },
-                ...(weightRollCount > 0 ? [{ label: 'أتواب وزنية مستبعدة من الأمتار', value: `${weightRollCount.toLocaleString('en-US')} توب`, note: 'تُتابع بالكيلوغرام فقط' }] : []),
+                { label: t('explain.physM'), value: `${availabilitySummary.meters.physical.toFixed(2)}${t('main.metersUnitSuffix')}` },
+                { label: t('explain.resM'), value: `${availabilitySummary.meters.reserved.toFixed(2)}${t('main.metersUnitSuffix')}`, emphasis: 'accent' },
+                { label: t('explain.availM'), value: `${strictAvailableSummary.meters.toFixed(2)}${t('main.metersUnitSuffix')}`, emphasis: 'positive', note: t('explain.strictNote') },
+                ...(weightRollCount > 0 ? [{ label: t('explain.kgOut'), value: `${weightRollCount.toLocaleString('en-US')} ${t('explain.roll')}`, note: t('explain.kgOnly') }] : []),
               ]}
               canSeeCost={canSeeCost}
             />
@@ -2332,17 +2332,17 @@ return (
             <NumberExplainModal
               open
               onClose={() => setExplainTarget(null)}
-              title="تفسير إجمالي الكيلوغرامات"
+              title={t('rolls.explainKg')}
               valueLabel={t('main.statTotalKg', { scope: SCOPE_LABELS[inventoryScope] })}
               formattedValue={stats.kg.toFixed(2)}
-              unitLabel="كغ"
+              unitLabel={t('explain.kg')}
               scopeLabel={scopeLabel}
-              sourceLabel="يعتمد كل توب على الوزن الفعلي الموزون (actual_weight_kg) عند توفره، وإلا الوزن المحسوب (calculated_weight_kg)."
-              formula="إجمالي كغ = Σ COALESCE(actual_weight_kg, calculated_weight_kg, 0)"
+              sourceLabel={t('explain.srcKg')}
+              formula={t('explain.fKg')}
               breakdown={[
-                { label: 'الوزن الفعلي (أتواب وزنية)', value: `${availabilitySummary.kg.physical.toFixed(2)} كغ` },
-                { label: 'أتواب لها وزن فعلي مسجّل', value: `${actualCount.toLocaleString('en-US')} توب`, emphasis: 'positive' },
-                { label: 'أتواب تعتمد على الوزن المحسوب', value: `${calcOnlyCount.toLocaleString('en-US')} توب` },
+                { label: t('explain.physKg'), value: `${availabilitySummary.kg.physical.toFixed(2)}${t('main.kgUnitSuffix')}` },
+                { label: t('explain.weighed'), value: `${actualCount.toLocaleString('en-US')} ${t('explain.roll')}`, emphasis: 'positive' },
+                { label: t('explain.calcOnly'), value: `${calcOnlyCount.toLocaleString('en-US')} ${t('explain.roll')}` },
               ]}
               canSeeCost={canSeeCost}
             />
@@ -2353,34 +2353,34 @@ return (
             <NumberExplainModal
               open
               onClose={() => setExplainTarget(null)}
-              title="تفسير ملخص التوفر والرصيد"
-              valueLabel={`المتاح للبيع (${SCOPE_LABELS[inventoryScope]})`}
-              formattedValue={`${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م`}
-              unitLabel={strictAvailableSummary.kg > 0 ? `· ${strictAvailableSummary.kg.toFixed(2)} كغ` : undefined}
+              title={t('explain.availTitle')}
+              valueLabel={t('explain.availValue', { scope: SCOPE_LABELS[inventoryScope] })}
+              formattedValue={`${strictAvailableSummary.count.toLocaleString('en-US')} ${t('explain.roll')} · ${strictAvailableSummary.meters.toFixed(2)}${t('main.metersUnitSuffix')}`}
+              unitLabel={strictAvailableSummary.kg > 0 ? `· ${strictAvailableSummary.kg.toFixed(2)}${t('main.kgUnitSuffix')}` : undefined}
               scopeLabel={scopeLabel}
-              sourceLabel="العداد الصارم لـ«المتاح للبيع» يطابق العرض الافتراضي (isRollStrictlyAvailableForSale)، والعداد الموحّد لـ«محجوز» يطابق شارة الصف وفلتر الحالة الدقيقة (RESERVED + الحجوزات النشطة غير المعلّقة بفحص)."
-              formula="المتاح (صارم) = AVAILABLE فقط − الحجوزات النشطة − فحص الجودة − الكميات الصفرية"
+              sourceLabel={t('explain.srcAvail')}
+              formula={t('explain.fAvail')}
               breakdown={[
                 {
-                  label: 'الرصيد الفعلي',
-                  value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} توب · ${availabilitySummary.meters.physical.toFixed(2)} م${availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)} كغ` : ''}`,
-                  note: 'الأتواب بحالة AVAILABLE أو RESERVED وبكمية موجبة',
+                  label: t('explain.phys'),
+                  value: `${availabilitySummary.rolls.physical.toLocaleString('en-US')} ${t('explain.roll')} · ${availabilitySummary.meters.physical.toFixed(2)}${t('main.metersUnitSuffix')}${availabilitySummary.kg.physical > 0 ? ` · ${availabilitySummary.kg.physical.toFixed(2)}${t('main.kgUnitSuffix')}` : ''}`,
+                  note: t('explain.physNote'),
                 },
                 {
-                  label: 'المحجوز (موحد مع الجدول)',
-                  value: `${reservedSummary.total.toLocaleString('en-US')} توب`,
+                  label: t('explain.res'),
+                  value: `${reservedSummary.total.toLocaleString('en-US')} ${t('explain.roll')}`,
                   emphasis: 'accent',
-                  note: `${reservedSummary.byStatus} بحالة RESERVED + ${reservedSummary.byActiveReservationOnly} بحجز نشط على AVAILABLE (مقابل ${availabilitySummary.rolls.reserved} بحالة RESERVED فقط في summarizeRollAvailability)`,
+                  note: t('rolls.reservedHint', { a: reservedSummary.byStatus, b: reservedSummary.byActiveReservationOnly }),
                 },
                 {
-                  label: 'المتاح للبيع (صارم)',
-                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} توب · ${strictAvailableSummary.meters.toFixed(2)} م${strictAvailableSummary.kg > 0 ? ` · ${strictAvailableSummary.kg.toFixed(2)} كغ` : ''}`,
+                  label: t('rolls.stAvailable'),
+                  value: `${strictAvailableSummary.count.toLocaleString('en-US')} ${t('explain.roll')} · ${strictAvailableSummary.meters.toFixed(2)}${t('main.metersUnitSuffix')}${strictAvailableSummary.kg > 0 ? ` · ${strictAvailableSummary.kg.toFixed(2)}${t('main.kgUnitSuffix')}` : ''}`,
                   emphasis: 'positive',
-                  note: 'مطابق للعرض الافتراضي (AVAILABLE فقط بلا حجز نشط وبلا فحص جودة وبكمية موجبة)',
+                  note: t('explain.strictNote'),
                 },
-                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: 'معلّقة بفحص الجودة', value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'مستبعدة من المتاح للبيع حتى قرار الفحص' }] : []),
-                ...(draftSaleRollCount > 0 ? [{ label: 'أتواب مرتبطة بمسودات بيع', value: `${draftSaleRollCount.toLocaleString('en-US')} توب`, emphasis: 'warning' as const, note: 'لا تُخصم نهائياً قبل اعتماد الفاتورة' }] : []),
-                ...(serverMissingCostCount !== null ? [{ label: 'أتواب بلا تكلفة ضمن النطاق', value: `${serverMissingCostCount.toLocaleString('en-US')} توب`, sensitive: true, emphasis: 'warning' as const }] : []),
+                ...(strictAvailableSummary.inspectionHoldCount > 0 ? [{ label: t('explain.hold'), value: `${strictAvailableSummary.inspectionHoldCount.toLocaleString('en-US')} ${t('explain.roll')}`, emphasis: 'warning' as const, note: t('explain.holdNote') }] : []),
+                ...(draftSaleRollCount > 0 ? [{ label: t('explain.draftLinked'), value: `${draftSaleRollCount.toLocaleString('en-US')} ${t('explain.roll')}`, emphasis: 'warning' as const, note: t('explain.draftNote') }] : []),
+                ...(serverMissingCostCount !== null ? [{ label: t('explain.noCostScope'), value: `${serverMissingCostCount.toLocaleString('en-US')} ${t('explain.roll')}`, sensitive: true, emphasis: 'warning' as const }] : []),
               ]}
               canSeeCost={canSeeCost}
             />
@@ -2397,37 +2397,37 @@ return (
         const widthNum = r.width_cm ? Number(r.width_cm) : null;
         const gsmNum = r.gsm ? Number(r.gsm) : null;
         const formulaText = isWeight
-          ? 'الأساس: بالوزن (كغ) — الطول المشتق لا يدخل في إجمالي الأمتار'
+          ? t('explain.basisKg')
           : widthNum && gsmNum
-            ? `الوزن النظري = (${lenNum.toFixed(2)} م × ${widthNum} سم × ${gsmNum} GSM) ÷ 100,000`
-            : 'الأساس: بالمتر (م) — الرصيد محفوظ في length_m ويتحدث مع كل حركة قص أو بيع';
+            ? t('explain.theory', { l: lenNum.toFixed(2), w: widthNum, g: gsmNum })
+            : t('explain.basisM');
         return (
           <NumberExplainModal
             open
             onClose={() => setExplainTarget(null)}
-            title={`تفسير التوب ${r.barcode}`}
-            subtitle={`${r.item_name ?? 'خامة'}${r.color_name_ar ? ` · ${r.color_name_ar}` : ''}`}
-            valueLabel={isWeight ? 'الوزن الحالي' : 'الطول الحالي'}
+            title={t('explain.rollTitle', { barcode: r.barcode })}
+            subtitle={`${r.item_name ?? '—'}${r.color_name_ar ? ` · ${r.color_name_ar}` : ''}`}
+            valueLabel={isWeight ? t('explain.curW') : t('explain.curL')}
             formattedValue={isWeight ? wtNum.toFixed(2) : lenNum.toFixed(2)}
-            unitLabel={isWeight ? 'كغ' : 'م'}
+            unitLabel={t(isWeight ? 'explain.kg' : 'explain.m')}
             scopeLabel={r.warehouse_name ?? STATUS_LABELS[r.status]}
-            sourceLabel={`سجل التوب المباشر في fabric_rolls (${STATUS_LABELS[r.status]})${r.reservation_no ? ` · محجوز برقم \u2066${r.reservation_no}\u2069` : ''}${r.lot_no ? ` · لوط \u2066${r.lot_no}\u2069` : ''}.`}
+            sourceLabel={`${t('explain.srcRoll', { status: STATUS_LABELS[r.status] })}${r.reservation_no ? ` · ${t('rolls.reservedCount')} \u2066${r.reservation_no}\u2069` : ''}${r.lot_no ? ` · ${t('main.colLot')} \u2066${r.lot_no}\u2069` : ''}`}
             formula={formulaText}
             breakdown={[
-              { label: 'الحالة الحالية', value: STATUS_LABELS[r.status], emphasis: r.status === 'AVAILABLE' ? 'positive' : r.status === 'RESERVED' ? 'accent' : 'default' },
-              { label: 'الطول / الوزن', value: isWeight ? `— / ${wtNum.toFixed(2)} كغ` : `${lenNum.toFixed(2)} م / ${wtNum.toFixed(2)} كغ` },
-              ...(isWeight && r.original_weight_kg ? [{ label: 'الوزن الأصلي عند الإدخال', value: `${(parseFloat(r.original_weight_kg) || 0).toFixed(2)} كغ` }] : []),
-              ...(r.reservation_no ? [{ label: 'رقم الحجز', value: r.reservation_no, emphasis: 'accent' as const, note: r.reservation_customer_name ?? undefined }] : []),
+              { label: t('explain.status'), value: STATUS_LABELS[r.status], emphasis: r.status === 'AVAILABLE' ? 'positive' : r.status === 'RESERVED' ? 'accent' : 'default' },
+              { label: t('explain.lenW'), value: isWeight ? `— / ${wtNum.toFixed(2)}${t('main.kgUnitSuffix')}` : `${lenNum.toFixed(2)}${t('main.metersUnitSuffix')} / ${wtNum.toFixed(2)}${t('main.kgUnitSuffix')}` },
+              ...(isWeight && r.original_weight_kg ? [{ label: t('explain.origW'), value: `${(parseFloat(r.original_weight_kg) || 0).toFixed(2)}${t('main.kgUnitSuffix')}` }] : []),
+              ...(r.reservation_no ? [{ label: t('explain.resNo'), value: r.reservation_no, emphasis: 'accent' as const, note: r.reservation_customer_name ?? undefined }] : []),
               {
-                label: 'تكلفة الوحدة',
-                value: hasValidCost ? `${unitCostNum.toFixed(4)} ${costCurrency}`.trim() : 'بلا تكلفة مسجّلة',
+                label: t('explain.unitCost'),
+                value: hasValidCost ? `${unitCostNum.toFixed(4)} ${costCurrency}`.trim() : t('explain.noUnitCost'),
                 sensitive: true,
                 emphasis: hasValidCost ? 'default' : 'warning',
-                note: hasValidCost ? `لكل ${isWeight ? 'كغ' : 'متر'}` : 'تُراجع من التسعير أو فاتورة الشراء',
+                note: hasValidCost ? t(isWeight ? 'explain.perKg' : 'explain.perM') : t('explain.costHint'),
               },
               {
-                label: 'القيمة التقديرية للتوب',
-                value: estValue !== null ? `${estValue.toFixed(2)} ${costCurrency}`.trim() : 'غير مقيّم',
+                label: t('explain.value'),
+                value: estValue !== null ? `${estValue.toFixed(2)} ${costCurrency}`.trim() : t('explain.noValue'),
                 sensitive: true,
                 emphasis: estValue !== null ? 'accent' : 'warning',
                 note: estValue !== null ? `${(isWeight ? wtNum : lenNum).toFixed(2)} × ${unitCostNum!.toFixed(4)}` : undefined,
@@ -2440,22 +2440,22 @@ return (
               const ld = parseFloat(mv.length_delta_m || '0') || 0;
               const wd = parseFloat(mv.weight_delta_kg || '0') || 0;
               const deltaParts: string[] = [];
-              if (!isWeight && Math.abs(ld) > 1e-6) deltaParts.push(`\u2066${ld > 0 ? '+' : ''}${ld.toFixed(2)}\u2069 م`);
-              if (Math.abs(wd) > 1e-6) deltaParts.push(`\u2066${wd > 0 ? '+' : ''}${wd.toFixed(2)}\u2069 كغ`);
+              if (!isWeight && Math.abs(ld) > 1e-6) deltaParts.push(`\u2066${ld > 0 ? '+' : ''}${ld.toFixed(2)}\u2069${t('main.metersUnitSuffix')}`);
+              if (Math.abs(wd) > 1e-6) deltaParts.push(`\u2066${wd > 0 ? '+' : ''}${wd.toFixed(2)}\u2069${t('main.kgUnitSuffix')}`);
               if (deltaParts.length === 0 && mv.old_status !== mv.new_status && mv.new_status) {
                 deltaParts.push(STATUS_LABELS[mv.new_status as keyof typeof STATUS_LABELS] ?? mv.new_status);
               }
               return {
                 id: mv.id,
                 date: mv.created_at,
-                typeLabel: rollMovementTypeLabelAr(mv.movement_type),
+                typeLabel: rollMovementTypeLabel(t, mv.movement_type),
                 deltaLabel: deltaParts.join(' · ') || '—',
                 refNo: mv.reference_no,
                 note: mv.notes,
               };
             })}
             canSeeCost={canSeeCost}
-            actionLink={{ to: `/inventory/rolls/${r.id}`, label: 'فتح صفحة التوب الكاملة' }}
+            actionLink={{ to: `/inventory/rolls/${r.id}`, label: t('drawer.openPage') }}
           />
         );
       })()}

@@ -3,23 +3,18 @@
   "sheetKind.incoming": "الوارد",
   "sheetKind.outgoing": "الصادر",
   "sheetKind.unknown": "غير محدد",
-
   "modal.title": "استيراد المخزون من ملف Excel",
   "modal.subtitle": "معاينة محتوى الملف قبل الاستيراد — كميات، أطوال، خامات، ألوان، أعداد",
   "modal.closeAriaLabel": "إغلاق",
-
   "drop.chooseTitle": "اختر ملف Excel للاستيراد",
   "drop.dragOrClick": "اسحب الملف هنا أو اضغط للاختيار — يدعم",
   "drop.chooseFileCta": "اختيار ملف",
   "drop.localOnlyHint": "الملف لن يُرفع لأي خادم في هذه المرحلة — تتم القراءة محلياً داخل التطبيق فقط للمعاينة.",
-
   "parsing.title": "جاري قراءة الملف...",
   "parsing.hint": "قد يستغرق الأمر بضع ثوانٍ للملفات الكبيرة",
-
   "error.title": "خطأ في قراءة الملف",
   "error.retry": "إعادة المحاولة",
   "error.readFileFailed": "تعذر قراءة ملف Excel",
-
   "success.title": "تم الاستيراد بنجاح",
   "success.toWarehouseLabel": "إلى المستودع:",
   "success.batchLabel": "دفعة:",
@@ -33,10 +28,8 @@
   "success.clampedValues": "⚙ قيم مضبوطة لنطاق آمن: {{count}}",
   "success.failedRowsLabel": "صفوف فشلت:",
   "success.rowFailed": "صف #{{row}} — {{reason}}",
-
   "progress.runningBg": "جاري تنفيذ الاستيراد في الخلفية",
   "progress.startedHint": "تم بدء دفعة الاستيراد بنجاح، وتجري الآن المعالجة على الخادم مع متابعة الحالة تلقائياً.",
-
   "importError.warningTitle": "تنبيه أثناء الاستيراد",
   "importError.failedTitle": "فشل الاستيراد",
   "importError.statusReconnecting": "تأخر تحديث حالة الاستيراد. أحاول إعادة الاتصال بالخادم ومتابعة العملية دون فقدان الدفعة...",
@@ -45,36 +38,28 @@
   "importError.connectionLost": "انقطع اتصال الخادم أثناء بدء الاستيراد. جاري إعادة تشغيل الاتصال ثم إعادة المحاولة...",
   "importError.importFailedGeneric": "فشل الاستيراد",
   "importError.backgroundProgress": "جاري تنفيذ الاستيراد في الخلفية... تمت معالجة {{processed}} من {{total}} صف.",
-
   "warehouse.targetLabel": "المستودع المستهدف للاستيراد",
   "warehouse.loadingWarehouses": "جارٍ تحميل المستودعات...",
   "warehouse.autoMainHint": "سيُستخدم المستودع الرئيسي تلقائياً (سيُنشَأ إن لم يوجد)",
   "warehouse.chooseOrMain": "اختاري المستودع — أو اتركيه على الرئيسي",
   "warehouse.autoMainOption": "المستودع الرئيسي (تلقائي)",
   "warehouse.mainSuffix": " — الرئيسي",
-
   "supplier.selectTitle": "اختيار المورد لربط الاستيراد بكشفه المحاسبي",
   "supplier.loadingSuppliers": "جاري تحميل الموردين...",
   "supplier.noSupplierOption": "بدون مورد محاسبي",
-
   "ignorePrices.label": "استيراد بدون تسعير",
-
   "sourceType.openingStock": "مواد أول مدة",
   "sourceType.openingStockHint": "لا تنشئ ديناً على المورد",
   "sourceType.purchaseInvoice": "فاتورة شراء",
   "sourceType.purchaseInvoiceHint": "تتبع كمصدر شراء",
   "sourceType.directImport": "مخزون مباشر",
   "sourceType.directImportHint": "للحالات الخاصة فقط",
-
   "smartImportHint": "💡 الاستيراد ذكي: ستتم إضافة أيّ خامة أو لون أو رمز خامة أو رمز لون غير موجود في النظام تلقائياً، وسيُولَّد باركود فريد لكل ثوب. أيّ صف فيه اسم خامة سيُستورد حتى لو غابت الكمّية أو السعر أو اللون — يمكن إكمال البيانات الناقصة لاحقاً من شاشة المخزون.",
-
   "fileInfo.sizeAndSheets": "الحجم: {{size}} · عدد الأوراق: {{count}}",
   "fileInfo.chooseAnotherFile": "اختيار ملف آخر",
-
   "sheetWarnings.title": "تنبيهات",
   "sheetRestriction.prefix": "يتم السماح بالاستيراد من ورقة",
   "sheetRestriction.suffix": "فقط. يمكنك معاينة باقي الأوراق، لكن زر التأكيد سيبقى معطلاً خارج هذه الورقة.",
-
   "stats.rowCount": "عدد الصفوف",
   "stats.skippedRowsHint": "تم تخطي {{count}} صف فارغ",
   "stats.noEmptyRowsHint": "لا توجد صفوف فارغة",
@@ -88,11 +73,9 @@
   "stats.sumOfTotalColumnHint": "مجموع عمود الإجمالي",
   "stats.sheetKind": "نوع الورقة",
   "stats.headerRowHint": "صف العنوان: {{row}}",
-
   "detectedColumns.title": "الأعمدة المكتشفة في الملف",
   "detectedColumns.countSuffix": "{{count}} عمود",
   "detectedColumns.emptyColumn": "(فارغ {{index}})",
-
   "itemBreakdown.title": "تفصيل حسب الخامة",
   "itemBreakdown.countSuffix": "أعلى {{shown}} من {{total}}",
   "itemBreakdown.colItemName": "اسم الخامة",
@@ -101,11 +84,9 @@
   "itemBreakdown.colTotalQty": "إجمالي الكمية",
   "itemBreakdown.colTotalValue": "إجمالي القيمة",
   "itemBreakdown.colColors": "الألوان",
-
   "colorBreakdown.title": "تفصيل حسب اللون",
   "colorBreakdown.colColorName": "اسم اللون",
   "colorBreakdown.colColorCode": "رمز اللون",
-
   "rawRows.title": "الصفوف التفصيلية",
   "rawRows.countSuffix": "{{shown}} من {{total}}",
   "rawRows.searchPlaceholder": "بحث في الخامة، اللون، الكود، التاريخ...",
@@ -129,7 +110,6 @@
   "rawRows.colTotal": "الإجمالي",
   "rawRows.noMatchingRows": "لا توجد صفوف مطابقة",
   "rawRows.showingLimited": "يتم عرض {{shown}} صف فقط — استخدم خيار عرض الكل لرؤية البقية ({{rest}}+)",
-
   "footer.createdSummary": "تم إنشاء {{count}} ثوب في المستودع",
   "footer.withNewMaterials": " — مع {{count}} خامة جديدة",
   "footer.withNewColors": " و {{count}} لون جديد",
@@ -144,5 +124,20 @@
   "footer.doneCloseButton": "تم — إغلاق",
   "footer.confirmButton": "تأكيد استيراد {{count}} ثوب",
   "footer.importingGeneric": "جارٍ الاستيراد...",
-  "footer.batchProgress": "دفعة {{current}} / {{total}}"
+  "footer.batchProgress": "دفعة {{current}} / {{total}}",
+  "conflicts.title": "تعارضات شجرة التصنيف ({{n}}) — يلزم قرارك لكل تعارض قبل الاعتماد",
+  "conflicts.left": "متبقٍ {{n}}",
+  "conflicts.hint": "ضمن الخامة والكود نفسيهما: لكل لون كود واحد، ولكل كود لون واحد. لا يُحلّ أي تعارض تلقائياً.",
+  "conflicts.multiCode": "اللون «{{x}}» بأكثر من كود: {{list}}",
+  "conflicts.multiColor": "كود اللون «{{x}}» لأكثر من لون: {{list}}",
+  "conflicts.rows": "{{n}} صف",
+  "conflicts.choose": "— اختر القرار —",
+  "conflicts.exclude": "استبعاد الصفوف المتعارضة (تُحفظ للمراجعة)",
+  "conflicts.setCode": "توحيد الكود على {{v}}",
+  "conflicts.setColor": "توحيد اللون على «{{v}}»",
+  "duplicates.title": "تنبيه تكرار باركود داخل الملف ({{n}} باركود مكرر — {{rows}} صف):",
+  "duplicates.rows": "صفوف {{list}}",
+  "negativeRows": "صفوف مرفوضة بسبب كمية سالبة: {{n}} — تم استبعادها من إجمالي الكمية والقيمة المقبولة.",
+  "stats.accepted": "مقبول {{a}} من {{b}} · مرفوض: {{c}}",
+  "stats.noPrices": "استيراد بدون تسعير مفعّل"
 }

@@ -3,23 +3,18 @@
   "sheetKind.incoming": "Gelen",
   "sheetKind.outgoing": "Çıkan",
   "sheetKind.unknown": "Belirsiz",
-
   "modal.title": "Excel Dosyasından Stok İçe Aktar",
   "modal.subtitle": "İçe aktarmadan önce dosya içeriğini önizleyin — miktarlar, uzunluklar, kumaşlar, renkler, sayılar",
   "modal.closeAriaLabel": "Kapat",
-
   "drop.chooseTitle": "İçe aktarmak için bir Excel dosyası seçin",
   "drop.dragOrClick": "Dosyayı buraya sürükleyin veya seçmek için tıklayın — desteklenen formatlar",
   "drop.chooseFileCta": "Dosya Seç",
   "drop.localOnlyHint": "Dosya bu aşamada hiçbir sunucuya yüklenmez — okuma işlemi yalnızca önizleme için uygulama içinde yerel olarak yapılır.",
-
   "parsing.title": "Dosya okunuyor...",
   "parsing.hint": "Büyük dosyalar için bu birkaç saniye sürebilir",
-
   "error.title": "Dosya okuma hatası",
   "error.retry": "Tekrar Dene",
   "error.readFileFailed": "Excel dosyası okunamadı",
-
   "success.title": "İçe aktarma başarılı",
   "success.toWarehouseLabel": "Depoya:",
   "success.batchLabel": "Parti:",
@@ -33,10 +28,8 @@
   "success.clampedValues": "⚙ Güvenli aralığa ayarlanan değerler: {{count}}",
   "success.failedRowsLabel": "Başarısız satırlar:",
   "success.rowFailed": "Satır #{{row}} — {{reason}}",
-
   "progress.runningBg": "İçe aktarma arka planda çalışıyor",
   "progress.startedHint": "İçe aktarma partisi başarıyla başlatıldı, işlem şu anda sunucuda durumu otomatik olarak takip edilerek sürüyor.",
-
   "importError.warningTitle": "İçe aktarma sırasında uyarı",
   "importError.failedTitle": "İçe aktarma başarısız",
   "importError.statusReconnecting": "İçe aktarma durumu güncellemesi geciktirdi. Partiyi kaybetmeden sunucuya yeniden bağlanıp işleme devam etmeye çalışıyorum...",
@@ -45,36 +38,28 @@
   "importError.connectionLost": "İçe aktarma başlarken sunucu bağlantısı kesildi. Bağlantı yeniden başlatılıp tekrar deneniyor...",
   "importError.importFailedGeneric": "İçe aktarma başarısız",
   "importError.backgroundProgress": "İçe aktarma arka planda çalışıyor... {{total}} satırdan {{processed}} işlendi.",
-
   "warehouse.targetLabel": "İçe aktarma için hedef depo",
   "warehouse.loadingWarehouses": "Depolar yükleniyor...",
   "warehouse.autoMainHint": "Ana depo otomatik olarak kullanılacak (yoksa oluşturulacak)",
   "warehouse.chooseOrMain": "Depo seçin — veya ana depoda bırakın",
   "warehouse.autoMainOption": "Ana Depo (otomatik)",
   "warehouse.mainSuffix": " — Ana",
-
   "supplier.selectTitle": "İçe aktarmayı muhasebe ekstresine bağlamak için tedarikçi seçin",
   "supplier.loadingSuppliers": "Tedarikçiler yükleniyor...",
   "supplier.noSupplierOption": "Muhasebe tedarikçisi yok",
-
   "ignorePrices.label": "Fiyatlandırma olmadan içe aktar",
-
   "sourceType.openingStock": "Açılış Stoku",
   "sourceType.openingStockHint": "Tedarikçiye borç oluşturmaz",
   "sourceType.purchaseInvoice": "Alış Faturası",
   "sourceType.purchaseInvoiceHint": "Satın alma kaynağı olarak takip edilir",
   "sourceType.directImport": "Doğrudan Stok",
   "sourceType.directImportHint": "Yalnızca özel durumlar için",
-
   "smartImportHint": "💡 Akıllı içe aktarma: Sistemde bulunmayan herhangi bir kumaş, renk, kumaş kodu veya renk kodu otomatik olarak eklenecek ve her top için benzersiz bir barkod oluşturulacaktır. Kumaş adı olan herhangi bir satır, miktar, fiyat veya renk eksik olsa bile içe aktarılır — eksik veriler daha sonra stok ekranından tamamlanabilir.",
-
   "fileInfo.sizeAndSheets": "Boyut: {{size}} · Sayfa sayısı: {{count}}",
   "fileInfo.chooseAnotherFile": "Başka Dosya Seç",
-
   "sheetWarnings.title": "Uyarılar",
   "sheetRestriction.prefix": "İçe aktarmaya yalnızca",
   "sheetRestriction.suffix": "sayfasından izin verilir. Diğer sayfaları önizleyebilirsiniz, ancak onay düğmesi bu sayfa dışında devre dışı kalır.",
-
   "stats.rowCount": "Satır Sayısı",
   "stats.skippedRowsHint": "{{count}} boş satır atlandı",
   "stats.noEmptyRowsHint": "Boş satır yok",
@@ -88,11 +73,9 @@
   "stats.sumOfTotalColumnHint": "Toplam sütununun toplamı",
   "stats.sheetKind": "Sayfa Türü",
   "stats.headerRowHint": "Başlık satırı: {{row}}",
-
   "detectedColumns.title": "Dosyada Algılanan Sütunlar",
   "detectedColumns.countSuffix": "{{count}} sütun",
   "detectedColumns.emptyColumn": "(boş {{index}})",
-
   "itemBreakdown.title": "Kumaşa Göre Döküm",
   "itemBreakdown.countSuffix": "{{total}} içinden en üstteki {{shown}}",
   "itemBreakdown.colItemName": "Kumaş Adı",
@@ -101,11 +84,9 @@
   "itemBreakdown.colTotalQty": "Toplam Miktar",
   "itemBreakdown.colTotalValue": "Toplam Değer",
   "itemBreakdown.colColors": "Renkler",
-
   "colorBreakdown.title": "Renge Göre Döküm",
   "colorBreakdown.colColorName": "Renk Adı",
   "colorBreakdown.colColorCode": "Renk Kodu",
-
   "rawRows.title": "Ayrıntılı Satırlar",
   "rawRows.countSuffix": "{{total}} içinden {{shown}}",
   "rawRows.searchPlaceholder": "Kumaş, renk, kod veya tarihte ara...",
@@ -129,7 +110,6 @@
   "rawRows.colTotal": "Toplam",
   "rawRows.noMatchingRows": "Eşleşen satır yok",
   "rawRows.showingLimited": "Yalnızca {{shown}} satır gösteriliyor — kalanını görmek için Tümünü Göster'i kullanın ({{rest}}+)",
-
   "footer.createdSummary": "Depoda {{count}} top oluşturuldu",
   "footer.withNewMaterials": " — {{count}} yeni kumaşla",
   "footer.withNewColors": " ve {{count}} yeni renkle",
@@ -144,5 +124,20 @@
   "footer.doneCloseButton": "Tamam — Kapat",
   "footer.confirmButton": "{{count}} top içe aktarmayı onayla",
   "footer.importingGeneric": "İçe aktarılıyor...",
-  "footer.batchProgress": "Parti {{current}} / {{total}}"
+  "footer.batchProgress": "Parti {{current}} / {{total}}",
+  "conflicts.title": "Sınıf ağacı çakışmaları ({{n}}): onaydan önce her biri için karar verin",
+  "conflicts.left": "{{n}} kaldı",
+  "conflicts.hint": "Aynı kumaş ve kodda her rengin tek kodu, her kodun tek rengi olur. Çakışmalar kendiliğinden çözülmez.",
+  "conflicts.multiCode": "«{{x}}» renginin birden fazla kodu var: {{list}}",
+  "conflicts.multiColor": "«{{x}}» renk kodu birden fazla renkte: {{list}}",
+  "conflicts.rows": "{{n}} satır",
+  "conflicts.choose": "Karar seçin",
+  "conflicts.exclude": "Çakışan satırları çıkar (inceleme için saklanır)",
+  "conflicts.setCode": "Kodu {{v}} yap",
+  "conflicts.setColor": "Rengi «{{v}}» yap",
+  "duplicates.title": "Dosyada tekrarlanan barkod var ({{n}} barkod, {{rows}} satır):",
+  "duplicates.rows": "satır {{list}}",
+  "negativeRows": "Miktarı eksi olduğu için reddedilen satır: {{n}}. Toplam miktar ve değere katılmadı.",
+  "stats.accepted": "{{b}} satırdan {{a}} kabul · {{c}} ret",
+  "stats.noPrices": "Fiyatsız aktarım açık"
 }
