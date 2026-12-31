@@ -129,10 +129,12 @@ export async function getIncomeStatement(companyId: string, q: { fromDate?: stri
     `SELECT COUNT(*)::int AS invoices,
             COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM journal_entries je WHERE je.company_id=si.company_id AND je.source_type='SALES_INVOICE' AND je.source_id=si.id))::int AS no_gl,
             COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM journal_entries je JOIN journal_lines jl ON jl.entry_id=je.id JOIN gl_accounts a ON a.id=jl.gl_account_id AND a.system_key=$${dp.length + 1}
-                                                WHERE je.company_id=si.company_id AND je.source_type='SALES_INVOICE' AND je.source_id=si.id))::int AS no_cogs
+                                                WHERE je.company_id=si.company_id AND ((je.source_type='SALES_INVOICE' AND je.source_id=si.id)
+                                                   OR (je.source_type='LATE_COGS' AND je.source_id IN (SELECT l.id FROM sales_invoice_lines l WHERE l.invoice_id=si.id AND l.company_id=si.company_id))))
+                             OR EXISTS (SELECT 1 FROM sales_invoice_lines l WHERE l.invoice_id=si.id AND l.company_id=si.company_id AND l.cost_missing IS TRUE))::int AS no_cogs
        FROM sales_invoices si WHERE ${dw}`, [...dp, GL_KEYS.COGS])).rows[0];
   if (cov.no_gl > 0) warnings.push(`${cov.no_gl} من ${cov.invoices} فاتورة مبيعات معتمدة في الفترة بلا قيد محاسبي: الإيرادات ناقصة.`);
-  if (cov.no_cogs > 0) warnings.push(`${cov.no_cogs} من ${cov.invoices} فاتورة مبيعات بلا سطر تكلفة بضاعة (لا تكلفة وحدة معروفة للرولات): مجمل الربح مبالغ فيه بهذا القدر.`);
+  if (cov.no_cogs > 0) warnings.push(`${cov.no_cogs} من ${cov.invoices} فاتورة مبيعات كلها أو بعض بنودها بلا تكلفة بعد: مجمل الربح مبالغ فيه حتى تُعتمد تكلفتها.`);
   for (const c of by.values()) {
     if (sum(c.sales) > 0 && c.currency !== 'USD' && c.totalCostOfSales === 0) warnings.push(`عملة ${c.currency}: مبيعات بلا أي تكلفة بضاعة، لأن تكلفة البضاعة تُرحَّل دائماً بالدولار ولا تُجمع مع عملة أخرى — لا يُعتمد مجمل الربح لهذه العملة.`);
   }
@@ -213,6 +215,13 @@ export async function getEntrySource(db: Db, companyId: string, entryId: string)
       if (r) summary = { docNo: r.settlement_no, date: d10(r.settlement_date), party: null, amount: Number(r.total_amount), currency: r.currency_code, status: r.status, description: r.notes, openPath: `/custody?open=${r.custody_id}` };
     } else if (st === 'VOUCHER' || st === 'VOUCHER_REVERSAL') {
       summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/bonds/records/${sid}` };
+    } else if (st === 'LATE_COGS' || st === 'LATE_COGS_REVERSAL') {
+      const r = await one(`SELECT i.id AS invoice_id, i.invoice_no AS doc_no, i.invoice_date AS doc_date, l.cost_total_usd AS amount, i.document_status AS status
+          FROM sales_invoice_lines l JOIN sales_invoices i ON i.id=l.invoice_id AND i.company_id=l.company_id WHERE l.id=$1 AND l.company_id=$2`)
+        ?? await one(`SELECT NULL AS invoice_id, i.return_no AS doc_no, i.return_date AS doc_date, NULL AS amount, i.status
+          FROM inventory_movements m JOIN return_invoices i ON i.id=m.reference_id AND i.company_id=m.company_id WHERE m.id=$1 AND m.company_id=$2 AND m.reference_type='RETURN_INVOICE'`);
+      if (r) summary = { docNo: r.doc_no, date: d10(r.doc_date), party: null, amount: r.amount == null ? null : Number(r.amount), currency: r.amount == null ? null : 'USD', status: r.status,
+        description: 'تكلفة وصلت بعد اعتماد تكلفة الإنتاج', openPath: r.invoice_id ? `/invoices/sales/${r.invoice_id}/edit` : '/invoices/returns' };
     } else if (st === 'SALES_INVOICE' || st === 'SALES_INVOICE_REVERSAL') {
       summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/sales/${sid}/edit` };
     } else if (st === 'PURCHASE_INVOICE' || st === 'PURCHASE_INVOICE_REVERSAL') {

@@ -57,6 +57,8 @@
   "errors.saveFailed": "Kayıt kaydedilemedi",
 
   "sourceType.voucher": "Tahsilat / Ödeme Fişi",
+  "sourceType.lateCogs": "Satılan mal için geç gelen maliyet",
+  "sourceType.lateCogsReversal": "Geç gelen maliyet iptali",
   "sourceType.voucherReversal": "Fiş Ters Kaydı",
   "sourceType.returnInvoice": "İade Faturası",
   "sourceType.returnInvoiceReversal": "İade Ters Kaydı",

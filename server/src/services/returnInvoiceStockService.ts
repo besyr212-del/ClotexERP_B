@@ -3,6 +3,7 @@ import { quantityToMeters } from './salesInvoiceService.js';
 import { purchaseReturnBlock } from './returnInvoiceEligibilityService.js';
 import { getRollReservation } from './rollReservationService.js';
 import { rollRestoreBlock } from './rollRestoreGuard.js';
+import { isProductionCostPending } from './uncostedProductionService.js';
 import { resolveCutForSalesLine } from './rollCutLinkHelper.js';
 
 const EPS = 1e-4;
@@ -145,7 +146,7 @@ export async function applyReturnInvoiceInventory(
     const curActualW = roll.actual_weight_kg != null ? Number(roll.actual_weight_kg) : null;
     const curCalcW = roll.calculated_weight_kg != null ? Number(roll.calculated_weight_kg) : null;
     const curStatus = roll.status;
-    const uc = roll.unit_cost != null ? Number(roll.unit_cost) : null;
+    const uc = roll.unit_cost != null && !(await isProductionCostPending(client, input.companyId, ln.fabricRollId)) ? Number(roll.unit_cost) : null;
     linesForCogs.push({ quantityMeters: qtyM, unitCostPerMeter: uc });
 
     // قطعة مقصوصة من قص مؤجّل/إرسالية: وزنها المتناسب محفوظ على سجل القطعة نفسها عند الإنشاء (حتى وهي SOLD وطولها 0)

@@ -328,6 +328,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   PURCHASE_INVOICE: 'فاتورة مشتريات', PURCHASE_INVOICE_REVERSAL: 'عكس فاتورة مشتريات', CUSTOMER_DISCOUNT: 'حسم عميل', CUSTOMER_DISCOUNT_REVERSAL: 'عكس حسم',
   OPERATING_EXPENSE: 'مصروف تشغيلي', OPERATING_EXPENSE_REVERSAL: 'عكس مصروف', EXTERNAL_JOB_FEE: 'أجرة خارجية', EXTERNAL_JOB_FEE_REVERSAL: 'عكس أجرة خارجية', EXTERNAL_JOB_FEE_ADJUSTMENT: 'تسوية فاتورة مصنعية',
   CHECK_DEPOSIT: 'إيداع شيك', CHECK_RETURN: 'ارتجاع شيك', PARTNER_TXN: 'حركة شريك', PARTNER_TXN_REVERSAL: 'عكس حركة شريك',
+  LATE_COGS: 'تكلفة متأخرة', LATE_COGS_REVERSAL: 'عكس تكلفة متأخرة',
   CUSTODY_SETTLEMENT: 'تسوية عهدة', CUSTODY_SETTLEMENT_REVERSAL: 'عكس تسوية عهدة',
 };
 

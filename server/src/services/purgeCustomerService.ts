@@ -298,7 +298,15 @@ export async function purgeCustomerAccount(
     ).rows.map((r) => r.id);
     const allVoucherIds = vouchers.rows.map((r) => r.id);
     const allReturnIds = activeReturns.rows.map((r) => r.id);
-    const sourceIds = [...allInvoiceIds, ...allVoucherIds, ...allReturnIds];
+    // قيود التكلفة المتأخرة مصدرها سطر البيع أو حركة المرتجع لا رقم المستند
+    const lateCogsIds = (
+      await client.query<{ id: string }>(
+        `SELECT id FROM sales_invoice_lines WHERE company_id=$1 AND invoice_id = ANY($2::uuid[])
+         UNION ALL SELECT id FROM inventory_movements WHERE company_id=$1 AND reference_type='RETURN_INVOICE' AND reference_id = ANY($3::uuid[])`,
+        [companyId, allInvoiceIds, allReturnIds],
+      )
+    ).rows.map((r) => r.id);
+    const sourceIds = [...allInvoiceIds, ...allVoucherIds, ...allReturnIds, ...lateCogsIds];
 
     summary.deletedJournalEntries += await deleteJournalEntriesForSourceIds(client, companyId, sourceIds);
     summary.deletedCashboxMovements += await deleteCashboxMovementsForSourceIds(client, companyId, sourceIds);

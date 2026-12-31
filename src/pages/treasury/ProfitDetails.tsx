@@ -28,6 +28,9 @@ const fmtMoney = (value: unknown) => `${Number(value || 0).toLocaleString('en-US
   maximumFractionDigits: 2,
 })} USD`;
 
+/** ربح غير معروف (بضاعة بلا تكلفة بعد) يُكتب صراحة بدل رقم مضلل. */
+const fmtProfit = (value: unknown) => (value == null ? i18n.t('costQuality.missing', { ns: 'profitDetails' }) : fmtMoney(value));
+
 const fmtMeters = (value: unknown) => `${Number(value || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -764,9 +767,9 @@ const InvoiceTable = ({ rows, loading }: { rows: Record<string, unknown>[]; load
             <div className="font-mono">{fmtMoney(row.cost_amount)}</div>
             <CostBadge row={row} />
           </td>
-          <td className="p-3 font-mono font-bold">{fmtMoney(row.gross_profit)}</td>
-          <td className="p-3 font-mono text-emerald-700">{fmtMoney(row.realized_profit)}</td>
-          <td className="p-3 font-mono text-amber-700">{fmtMoney(row.receivable_profit)}</td>
+          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit)}</td>
+          <td className="p-3 font-mono text-emerald-700">{fmtProfit(row.realized_profit)}</td>
+          <td className="p-3 font-mono text-amber-700">{fmtProfit(row.receivable_profit)}</td>
         </tr>
       ))}
       {!loading && rows.length === 0 && (
@@ -826,7 +829,7 @@ const LineTable = ({ rows, loading }: { rows: Record<string, unknown>[]; loading
           <td className="p-3 font-mono">{dash(row.quantity_meters)}</td>
           <td className="p-3 font-mono">{fmtMoney(row.sales_amount)}</td>
           <td className="p-3 font-mono">{fmtMoney(row.cost_amount)}</td>
-          <td className="p-3 font-mono font-bold">{fmtMoney(row.gross_profit)}</td>
+          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit)}</td>
           <td className="p-3 font-mono text-emerald-700">{fmtMoney(row.paid_amount)}</td>
           <td className="p-3 font-mono text-amber-700">{fmtMoney(row.remaining_amount)}</td>
           <td className="p-3"><CostBadge row={row} /></td>

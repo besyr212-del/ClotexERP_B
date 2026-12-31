@@ -62,6 +62,7 @@ type Report = {
         roll_no: string;
         barcode: string;
         length_m: string;
+        sold_m?: string;
         status: string;
     }>;
     unrated?: number;
@@ -149,7 +150,7 @@ export function ManufacturingCostPanel() {
     const exportReport = () => {
         if (!report)
             return;
-        const rows: unknown[][] = [['أمر الإنتاج', report.work.work_order_no], ['حالة التكلفة', report.closure ? 'معتمدة' : 'تحت المراجعة'], ['بنود غير مسعرة', report.unrated ?? ''], ['الإجمالي USD', report.totalUsd ?? ''], ['الناتج م', report.acceptedLengthM ?? ''], ['تكلفة المتر USD', report.unitCostUsd ?? ''], [], ['نوع الحركة', 'المرحلة', 'الوزن كغ', 'الهالك كغ', 'السعر', 'العملة', 'الملاحظات'], ...report.materials.map(m => [m.kind, m.weaving_run_id ? 'WEAVING' : 'SIZING', m.weight_kg, m.waste_kg, m.unit_cost ?? '', m.currency_code ?? '', m.notes]), [], ['البند', 'المبلغ', 'العملة', 'الملاحظات'], ...(report.charges ?? []).map(c => [c.kind, c.amount, c.currency_code, c.notes]), [], ['المصنعية', 'الحالة'], ...report.external.map(j => [j.job_no, j.lifecycle_closed_at ? 'مغلقة' : 'قيد التنفيذ']), [], ['الرول', 'الباركود', 'الطول م', 'الحالة'], ...report.rolls.map(r => [r.roll_no, r.barcode, r.length_m, r.status])];
+        const rows: unknown[][] = [['أمر الإنتاج', report.work.work_order_no], ['حالة التكلفة', report.closure ? 'معتمدة' : 'تحت المراجعة'], ['بنود غير مسعرة', report.unrated ?? ''], ['الإجمالي USD', report.totalUsd ?? ''], ['الناتج م', report.acceptedLengthM ?? ''], ['تكلفة المتر USD', report.unitCostUsd ?? ''], [], ['نوع الحركة', 'المرحلة', 'الوزن كغ', 'الهالك كغ', 'السعر', 'العملة', 'الملاحظات'], ...report.materials.map(m => [m.kind, m.weaving_run_id ? 'WEAVING' : 'SIZING', m.weight_kg, m.waste_kg, m.unit_cost ?? '', m.currency_code ?? '', m.notes]), [], ['البند', 'المبلغ', 'العملة', 'الملاحظات'], ...(report.charges ?? []).map(c => [c.kind, c.amount, c.currency_code, c.notes]), [], ['المصنعية', 'الحالة'], ...report.external.map(j => [j.job_no, j.lifecycle_closed_at ? 'مغلقة' : 'قيد التنفيذ']), [], ['الرول', 'الباركود', 'الطول م', 'المباع م', 'الحالة'], ...report.rolls.map(r => [r.roll_no, r.barcode, r.length_m, r.sold_m ?? '', r.status])];
         const csv = '\ufeff' + rows.map(row => row.map(v => { let s = String(v ?? ''); if (/^[=+@-]/.test(s))
             s = "'" + s; return '"' + s.replaceAll('"', '""') + '"'; }).join(',')).join('\r\n');
         const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -189,10 +190,10 @@ export function ManufacturingCostPanel() {
     {options?.canPrice && !frozen && <div className="flex flex-wrap gap-2"><select aria-label="المصنعية الخارجية" className={css} value={job} onChange={e => setJob(e.target.value)}><option value="">ربط مهمة مصنعية موجودة</option>{options.jobs.map(j => <option key={j.id} value={j.id}>{j.job_no}</option>)}</select><button className={button} disabled={busy || !job} onClick={() => void post('external-link', { jobId: job })}>ربط والتحقق من مصدر الرولات</button></div>}
     <p className="text-sm text-slate-500">إنشاء وإرسال واستلام وفحص وتسعير المصنعية يتم من شاشة المهام الخارجية الحالية. الربط هنا يحفظ تتبع الرولات ويضم أجرة المهمة مرة واحدة إلى تكلفة أمر الإنتاج.</p>
     {report.external.map(j => <div key={j.id} className="rounded border p-2">{j.job_no} — {j.lifecycle_closed_at ? 'مغلقة' : 'قيد التنفيذ'} <a className="text-indigo-600 underline" href="/purchases/external-jobs">فتح المهام الخارجية</a></div>)}
-    {options?.canPrice && !frozen && <button className={button} disabled={busy || Boolean(report.unrated) || Boolean(report.unapprovedCharges) || report.work.status !== 'COMPLETED'} onClick={() => { if (confirm('اعتماد تكلفة الإنتاج وتوزيعها على الرولات النهائية المتاحة؟ لا يمكن تعديل التكاليف بعد الاعتماد.'))
+    {options?.canPrice && !frozen && <button className={button} disabled={busy || Boolean(report.unrated) || Boolean(report.unapprovedCharges) || report.work.status !== 'COMPLETED'} onClick={() => { if (confirm('اعتماد تكلفة الإنتاج وتوزيعها على الرولات النهائية، المتاح منها والمباع؟ لا يمكن تعديل التكاليف بعد الاعتماد.'))
                 void post('finalize', {}); }}>اعتماد التكلفة وتحديث تكلفة الرولات</button>}
    </>}
-   <h3 className="font-bold">الرولات النهائية وتتبع الناتج</h3><table className="w-full text-sm [&_td]:px-2 [&_th]:px-2"><tbody>{report.rolls.map(r => <tr key={r.id} className="border-b"><td className="py-2">{r.roll_no}</td><td>{r.barcode}</td><td>{n(r.length_m)} م</td><td>{r.status}</td></tr>)}</tbody></table>
+   <h3 className="font-bold">الرولات النهائية وتتبع الناتج</h3><table className="w-full text-sm [&_td]:px-2 [&_th]:px-2"><tbody>{report.rolls.map(r => <tr key={r.id} className="border-b"><td className="py-2">{r.roll_no}</td><td>{r.barcode}</td><td>{n(r.length_m)} م{Number(r.sold_m) > 0 && ` (مباع ${n(r.sold_m)} م)`}</td><td>{r.status}</td></tr>)}</tbody></table>
   </>}
  </div>;
 }

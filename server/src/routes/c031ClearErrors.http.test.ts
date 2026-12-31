@@ -100,12 +100,12 @@ test('C-031: clear refusals and yarn barcodes', { skip: process.env.CLOTEX_MANUF
       assert.doesNotMatch(r.raw, /secret/);
     });
 
-    await t.test('منع بيع وحجز وقص توب إنتاج قبل اعتماد تكلفته: 409 بالسبب لا «خطأ في الخادم»', async () => {
+    await t.test('رفض حارس القاعدة للبيع والحجز والقص: 409 بالسبب لا «خطأ في الخادم»', async () => {
       const reason = 'يجب اعتماد تكلفة أمر الإنتاج قبل حجز أو بيع الرولات';
       const roll = await id("INSERT INTO fabric_rolls(company_id,barcode,item_id,warehouse_id,length_m,actual_weight_kg,status) VALUES ($1,'PROD1',$2,$3,50,10,'AVAILABLE')", [co, itA, fin]);
-      // الحارس نفسه بشرط مبسّط: أمر إنتاج كامل خارج نطاق هذا الاختبار
+      // المنع نفسه أُلغي (C-045)؛ يبقى الاختبار على وصول رسالة أي حارس قاعدة عربي واضحةً عبر هذه المسارات الثلاثة
       const [{ def }] = await q("SELECT pg_get_functiondef('guard_manufacturing_uncosted_sale'::regproc) AS def");
-      assert.ok(String(def).includes(reason) && /ERRCODE\s*=\s*'23514'/.test(String(def)), 'نص الحارس ورمزه كما هما في القاعدة');
+      assert.ok(!String(def).includes('RAISE'), 'C-045: البيع قبل التكلفة مسموح');
       await q(`CREATE FUNCTION c031_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.barcode='PROD1' THEN RAISE EXCEPTION '${reason}' USING ERRCODE='23514'; END IF; RETURN NEW; END $$`);
       await q('CREATE TRIGGER c031_guard BEFORE UPDATE ON fabric_rolls FOR EACH ROW EXECUTE FUNCTION c031_guard()');
       const sale = await post('/api/sales-invoices', { invoiceNo: 'AUTO', invoiceDate: '2026-12-30', customerId: cust, warehouseId: fin, currencyCode: 'USD', subtotal: 100, discountTotal: 0, taxTotal: 0, totalAmount: 100, paidAmount: 0, remainingAmount: 100, paymentStatus: 'unpaid', confirm: true,

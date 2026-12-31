@@ -352,7 +352,8 @@ test('real manufacturing HTTP workflow: yarn to inspected warehouse rolls', {
         assert.equal(row.movement_type, 'INTERNAL_PRODUCTION');
       }
       const costRoll=(await admin.query('SELECT result_fabric_roll_id id FROM manufacturing_raw_roll_outputs WHERE production_batch_id=$1 LIMIT 1',[batch.id])).rows[0].id;
-      await assert.rejects(admin.query("UPDATE fabric_rolls SET status='SOLD' WHERE id=$1",[costRoll]),(e:unknown)=>(e as {code?:string}).code==='23514');
+      // C-045: البيع قبل اعتماد التكلفة لم يعد ممنوعاً (المسار الكامل في c045SellBeforeCost.http.test.ts)
+      await admin.query('BEGIN');await admin.query("UPDATE fabric_rolls SET status='SOLD' WHERE id=$1",[costRoll]);await admin.query('ROLLBACK');
       await call('POST', `/orders/${order.id}/transition`, { targetStatus: 'COMPLETED', version: 3 }, 400);
       await call('POST', `/orders/${order.id}/transition`, { targetStatus: 'COMPLETED', version: 3, reason: '10m rejected by quality' });
       if(!withSizing){
@@ -414,7 +415,11 @@ test('real manufacturing HTTP workflow: yarn to inspected warehouse rolls', {
         await call('POST','/zones/group-rolls',{barcodes:['missing-barcode']},400);
       }
       await call('POST',`/cost/${order.id}/charges`,{requestId:randomUUID(),kind:'ENERGY',amount:1,currencyCode:'USD',notes:'Forbidden after cost closure'},400);
-      if(!withSizing)await call('POST','/external/processing',{supplierId:supplier,fabricStage:'RAW',preparationTypeId:prep,sourceWarehouseId:warehouse,rollIds:[costRoll],traceabilityOnly:true},400);
+      // C-045: الإرسال بعد اعتماد التكلفة مسموح، ولا تعود أجرته إلى الأمر المعتمد
+      if(!withSizing){
+        const after=await call('POST','/external/processing',{supplierId:supplier,fabricStage:'RAW',preparationTypeId:prep,sourceWarehouseId:warehouse,rollIds:[costRoll],traceabilityOnly:true},201);
+        assert.equal((await admin.query('SELECT 1 FROM manufacturing_external_cost_shares WHERE job_id=$1',[after.id])).rows.length,0);
+      }
     }
     assert.equal(Number((await getPool().query('SELECT weight_kg FROM yarn_lots WHERE id=$1', [yarn])).rows[0].weight_kg), 64);
     assert.equal(Number((await getPool().query('SELECT weight_kg FROM yarn_lots WHERE id=$1', [weft])).rows[0].weight_kg),84);

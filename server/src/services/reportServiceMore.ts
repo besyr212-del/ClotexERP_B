@@ -34,6 +34,12 @@ const SQL_NET_LINE_REVENUE_USD = `
     4
   )::numeric`;
 
+/** ربح السطر/الفاتورة: مجهول (NULL) ما دام فيها بضاعة بلا تكلفة بعد، فلا يظهر ثمن البيع كاملاً على أنه ربح. */
+const LINE_PROFIT_USD = `(CASE WHEN cost_quality = 'MISSING_COST' THEN NULL ELSE sales_amount - cost_amount END)`;
+/** الهامش يُحسب على المبيعات المعروفة تكلفتها فقط؛ ثمن ما بيع بلا تكلفة بعد يظهر في عمود مستقل. */
+const MARGIN_COSTED_REVENUE = `((COALESCE(s.revenue, 0) - COALESCE(s.uncosted, 0)) - (COALESCE(r.ret_revenue, 0) - COALESCE(r.ret_uncosted, 0)))`;
+const INVOICE_PROFIT_USD = `(CASE WHEN missing_cost_count > 0 THEN NULL ELSE sales_amount - cost_amount END)`;
+
 const SQL_LINE_COST_USD = `
   CASE
     WHEN sil.cost_source IS NOT NULL
@@ -809,6 +815,7 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
     `WITH sales_agg AS (
        SELECT COALESCE(fi.name, sil.description, 'بدون خامة') AS item,
               COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0) AS revenue,
+              COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}) FILTER (WHERE sil.cost_missing IS TRUE), 0) AS uncosted,
               COALESCE(SUM(${SQL_LINE_COST_USD}), 0) AS cost
          FROM sales_invoice_lines sil
          JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
@@ -826,7 +833,14 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
                 END
               ), 0) AS ret_revenue,
               COALESCE(SUM(
+                CASE WHEN COALESCE(ri.subtotal, 0) > 0
+                  THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
+                  ELSE COALESCE(ril.line_total_usd, 0)
+                END
+              ) FILTER (WHERE os.cost_missing IS TRUE), 0) AS ret_uncosted,
+              COALESCE(SUM(
                 CASE
+                  WHEN os.cost_missing IS TRUE THEN 0
                   WHEN ril.unit = 'kg' THEN COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
                   WHEN ril.unit = 'yard' THEN COALESCE(ril.quantity, 0) * 0.9144 * COALESCE(fr.unit_cost, 0)
                   ELSE COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
@@ -834,6 +848,7 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
               ), 0) AS ret_cost
          FROM return_invoice_lines ril
          JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
+         LEFT JOIN sales_invoice_lines os ON os.id = ril.original_sales_invoice_line_id AND os.company_id = ril.company_id
          LEFT JOIN fabric_rolls fr ON fr.id = ril.fabric_roll_id AND fr.company_id = ril.company_id
          LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
         WHERE ${retConds}
@@ -842,26 +857,28 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
      SELECT COALESCE(s.item, r.item) AS item,
             ROUND((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0))::numeric, 2) AS revenue,
             ROUND((COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0))::numeric, 2) AS cost,
-            ROUND(((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0)))::numeric, 2) AS margin,
-            CASE WHEN (COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) > 0
-              THEN ROUND((((COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0)) - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0))) / (COALESCE(s.revenue, 0) - COALESCE(r.ret_revenue, 0))) * 100, 2)
+            ROUND((COALESCE(s.uncosted, 0) - COALESCE(r.ret_uncosted, 0))::numeric, 2) AS uncosted,
+            ROUND((${MARGIN_COSTED_REVENUE} - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0)))::numeric, 2) AS margin,
+            CASE WHEN ${MARGIN_COSTED_REVENUE} > 0
+              THEN ROUND(((${MARGIN_COSTED_REVENUE} - (COALESCE(s.cost, 0) - COALESCE(r.ret_cost, 0))) / ${MARGIN_COSTED_REVENUE}) * 100, 2)
               ELSE 0 END AS margin_pct
        FROM sales_agg s
        FULL OUTER JOIN returns_agg r ON r.item = s.item
       ORDER BY margin DESC`,
     params,
   );
-  const sum = (k: 'revenue' | 'cost' | 'margin') =>
+  const sum = (k: 'revenue' | 'uncosted' | 'cost' | 'margin') =>
     Math.round(data.rows.reduce((a, row) => a + (Number(row[k]) || 0), 0) * 100) / 100;
   return buildReportPayload({
     key: 'sa_margins',
     title: 'تحليل هوامش الربح',
     generatedAt: nowIso(),
     filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
-    columns: [textCol('item', 'الخامة / البند'), moneyCol('revenue', 'الإيراد (USD)'), moneyCol('cost', 'التكلفة (USD)'), moneyCol('margin', 'الهامش (USD)'), numCol('margin_pct', 'نسبة الهامش %')],
+    columns: [textCol('item', 'الخامة / البند'), moneyCol('revenue', 'الإيراد (USD)'), moneyCol('uncosted', 'مبيعات بلا تكلفة بعد (USD)'), moneyCol('cost', 'التكلفة (USD)'), moneyCol('margin', 'الهامش (USD)'), numCol('margin_pct', 'نسبة الهامش %')],
     rows: data.rows as Record<string, unknown>[],
     totals: {
       revenue: sum('revenue'),
+      uncosted: sum('uncosted'),
       cost: sum('cost'),
       margin: sum('margin'),
     },
@@ -877,7 +894,7 @@ function buildCostWarnings(input: { missingCostCount: number; fallbackCostCount:
     warnings.push({
       code: 'MISSING_COST',
       count: input.missingCostCount,
-      message: 'توجد فواتير أو بنود بدون تكلفة مثبتة، لذلك قد لا يكون الربح مكتملاً.',
+      message: 'توجد فواتير أو بنود بلا تكلفة بعد: لم تدخل في الربح حتى تُعرف تكلفتها.',
     });
   }
   if (input.fallbackCostCount > 0) {
@@ -982,6 +999,7 @@ async function queryProfitTopCustomerInsight(
         ${itemCodeDisplaySql('fi')} AS material_code,
         ${SQL_NET_LINE_REVENUE_USD} AS sales_amount,
         ${SQL_LINE_COST_USD} AS cost_amount,
+        CASE WHEN sil.cost_missing IS TRUE THEN 'MISSING_COST' ELSE '' END AS cost_quality,
         (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters,
         (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg,
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_meters,
@@ -1004,7 +1022,7 @@ async function queryProfitTopCustomerInsight(
             customer_name,
             ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
             ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
-            ROUND(COALESCE(SUM(sales_amount - cost_amount), 0), 2)::text AS gross_profit,
+            ROUND(COALESCE(SUM(${LINE_PROFIT_USD}), 0), 2)::text AS gross_profit,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS paid_amount,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS remaining_amount,
             ROUND(COALESCE(SUM(quantity_meters), 0), 2)::text AS sold_meters,
@@ -1224,14 +1242,14 @@ async function reportProfitDetailsByLine(
             ROUND(unit_price, 4)::text AS unit_price,
             ROUND(sales_amount, 2)::text AS sales_amount,
             ROUND(cost_amount, 2)::text AS cost_amount,
-            ROUND(sales_amount - cost_amount, 2)::text AS gross_profit,
+            ROUND(${LINE_PROFIT_USD}, 2)::text AS gross_profit,
             CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((paid_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS paid_amount,
             CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((remaining_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS remaining_amount,
             cost_quality,
             CASE cost_quality
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تكلفة تقديرية'
-              WHEN 'MISSING_COST' THEN 'تكلفة مفقودة'
+              WHEN 'MISSING_COST' THEN 'بلا تكلفة بعد'
               WHEN 'PARTIAL_COST' THEN 'تكلفة جزئية'
               ELSE 'غير معروف'
             END AS cost_quality_label,
@@ -1252,7 +1270,7 @@ async function reportProfitDetailsByLine(
     `${baseSql}
      SELECT ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
             ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
-            ROUND(COALESCE(SUM(sales_amount - cost_amount), 0), 2)::text AS gross_profit,
+            ROUND(COALESCE(SUM${LINE_PROFIT_USD}, 0), 2)::text AS gross_profit,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS paid_amount,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS remaining_amount,
             ROUND(COALESCE(SUM(quantity_meters), 0), 2)::text AS sold_meters,
@@ -1270,8 +1288,8 @@ async function reportProfitDetailsByLine(
               ),
               2
             )::text AS remaining_receivable_meters,
-            ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS realized_profit,
-            ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS receivable_profit,
+            ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
+            ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
             COUNT(*) FILTER (WHERE cost_quality = 'MISSING_COST')::int AS missing_cost_count,
             COUNT(*) FILTER (WHERE cost_quality = 'CURRENT_COST_FALLBACK')::int AS fallback_cost_count,
             COUNT(*) FILTER (WHERE cost_quality = 'HISTORICAL_SNAPSHOT')::int AS historical_snapshot_count,
@@ -1290,7 +1308,7 @@ async function reportProfitDetailsByLine(
                     ${lineGroupExpr.label} AS group_label,
                     ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
                     ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
-                    ROUND(COALESCE(SUM(sales_amount - cost_amount), 0), 2)::text AS gross_profit,
+                    ROUND(COALESCE(SUM${LINE_PROFIT_USD}, 0), 2)::text AS gross_profit,
                     ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS paid_amount,
                     ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS remaining_amount,
                     ROUND(COALESCE(SUM(quantity_meters), 0), 2)::text AS sold_meters,
@@ -1308,8 +1326,8 @@ async function reportProfitDetailsByLine(
                       ),
                       2
                     )::text AS remaining_receivable_meters,
-                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS realized_profit,
-                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS receivable_profit,
+                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
+                    ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
                     COUNT(DISTINCT invoice_id)::int AS invoice_count,
                     COUNT(*)::int AS line_count,
                     COUNT(*) FILTER (WHERE cost_quality = 'MISSING_COST')::int AS missing_cost_count,
@@ -1368,7 +1386,7 @@ async function reportProfitDetailsByLine(
       { label: 'إجمالي الكيلوغرامات المباعة', value: `${totalRow.sold_kg ?? '0.00'} كغ` },
       { label: 'الكيلوغرامات المرتجعة', value: `${totalRow.returned_kg ?? '0.00'} كغ` },
       { label: 'صافي الكيلوغرامات', value: `${totalRow.net_kg ?? '0.00'} كغ` },
-      { label: 'بنود تكلفة مفقودة', value: missingCostCount },
+      { label: 'بنود بلا تكلفة بعد', value: missingCostCount },
     ],
     columns: [
       dateCol('invoice_date', 'التاريخ'),
@@ -1541,7 +1559,7 @@ export async function reportProfitDetails(
             ROUND(paid_amount, 2)::text AS paid_amount,
             ROUND(remaining_amount, 2)::text AS remaining_amount,
             ROUND(cost_amount, 2)::text AS cost_amount,
-            ROUND(sales_amount - cost_amount, 2)::text AS gross_profit,
+            ROUND(${INVOICE_PROFIT_USD}, 2)::text AS gross_profit,
             ROUND(sold_meters, 2)::text AS sold_meters,
             ROUND(sold_kg, 2)::text AS sold_kg,
             ROUND(returned_meters, 2)::text AS returned_meters,
@@ -1549,13 +1567,13 @@ export async function reportProfitDetails(
             ROUND(sold_meters - returned_meters, 2)::text AS net_meters,
             ROUND(sold_kg - returned_kg, 2)::text AS net_kg,
             ROUND(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * sold_meters ELSE 0 END, 2)::text AS remaining_receivable_meters,
-            ROUND(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END, 2)::text AS realized_profit,
-            ROUND(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END, 2)::text AS receivable_profit,
+            ROUND(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END, 2)::text AS realized_profit,
+            ROUND(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END, 2)::text AS receivable_profit,
             cost_quality,
             CASE cost_quality
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تكلفة تقديرية'
-              WHEN 'MISSING_COST' THEN 'تكلفة مفقودة'
+              WHEN 'MISSING_COST' THEN 'بلا تكلفة بعد'
               WHEN 'PARTIAL_COST' THEN 'تكلفة جزئية'
               ELSE 'غير معروف'
             END AS cost_quality_label,
@@ -1577,7 +1595,7 @@ export async function reportProfitDetails(
             ROUND(COALESCE(SUM(paid_amount), 0), 2)::text AS paid_amount,
             ROUND(COALESCE(SUM(remaining_amount), 0), 2)::text AS remaining_amount,
             ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
-            ROUND(COALESCE(SUM(sales_amount - cost_amount), 0), 2)::text AS gross_profit,
+            ROUND(COALESCE(SUM${INVOICE_PROFIT_USD}, 0), 2)::text AS gross_profit,
             ROUND(COALESCE(SUM(sold_meters), 0), 2)::text AS sold_meters,
             ROUND(COALESCE(SUM(sold_kg), 0), 2)::text AS sold_kg,
             ROUND(COALESCE(SUM(returned_meters), 0), 2)::text AS returned_meters,
@@ -1585,8 +1603,8 @@ export async function reportProfitDetails(
             ROUND(COALESCE(SUM(sold_meters - returned_meters), 0), 2)::text AS net_meters,
             ROUND(COALESCE(SUM(sold_kg - returned_kg), 0), 2)::text AS net_kg,
             ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * sold_meters ELSE 0 END), 0), 2)::text AS remaining_receivable_meters,
-            ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS realized_profit,
-            ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS receivable_profit,
+            ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
+            ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
             COALESCE(SUM(missing_cost_count), 0)::int AS missing_cost_count,
             COALESCE(SUM(fallback_cost_count), 0)::int AS fallback_cost_count,
             COALESCE(SUM(historical_snapshot_count), 0)::int AS historical_snapshot_count,
@@ -1607,7 +1625,7 @@ export async function reportProfitDetails(
                     ROUND(COALESCE(SUM(paid_amount), 0), 2)::text AS paid_amount,
                     ROUND(COALESCE(SUM(remaining_amount), 0), 2)::text AS remaining_amount,
                     ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
-                    ROUND(COALESCE(SUM(sales_amount - cost_amount), 0), 2)::text AS gross_profit,
+                    ROUND(COALESCE(SUM${INVOICE_PROFIT_USD}, 0), 2)::text AS gross_profit,
                     ROUND(COALESCE(SUM(sold_meters), 0), 2)::text AS sold_meters,
                     ROUND(COALESCE(SUM(sold_kg), 0), 2)::text AS sold_kg,
                     ROUND(COALESCE(SUM(returned_meters), 0), 2)::text AS returned_meters,
@@ -1615,8 +1633,8 @@ export async function reportProfitDetails(
                     ROUND(COALESCE(SUM(sold_meters - returned_meters), 0), 2)::text AS net_meters,
                     ROUND(COALESCE(SUM(sold_kg - returned_kg), 0), 2)::text AS net_kg,
                     ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * sold_meters ELSE 0 END), 0), 2)::text AS remaining_receivable_meters,
-                    ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS realized_profit,
-                    ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * (sales_amount - cost_amount) ELSE 0 END), 0), 2)::text AS receivable_profit,
+                    ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
+                    ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
                     COUNT(DISTINCT id)::int AS invoice_count,
                     COALESCE(SUM(line_count), 0)::int AS line_count,
                     COALESCE(SUM(missing_cost_count), 0)::int AS missing_cost_count,
@@ -1698,6 +1716,7 @@ export async function reportProfitDetails(
       moneyCol('gross_profit', 'الربح الكلي'),
       moneyCol('realized_profit', 'ربح محصل'),
       moneyCol('receivable_profit', 'ربح مع الذمم'),
+      textCol('cost_quality_label', 'جودة التكلفة'),
     ],
     rows: data.rows as Record<string, unknown>[],
     totals: totalRow,

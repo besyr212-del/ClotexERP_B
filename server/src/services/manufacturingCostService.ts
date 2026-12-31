@@ -1,4 +1,6 @@
 import {payrollCostBasis,payrollAllocationSnapshot} from './manufacturingFinancialSourcesService.js';
+import { productionOrdersOfRolls } from './uncostedProductionService.js';
+import { applyLateProductionCost } from './lateManufacturingCostService.js';
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -125,19 +127,32 @@ export async function addManufacturingCharge(db: Db, company: string, user: stri
 }
 export const manufacturingGenealogy = `WITH RECURSIVE lineage(id) AS (
  SELECT o.result_fabric_roll_id FROM manufacturing_raw_roll_outputs o JOIN manufacturing_weaving_runs r ON r.id=o.weaving_run_id AND r.company_id=o.company_id WHERE r.company_id=$1 AND r.work_order_id=$2 AND o.result_fabric_roll_id IS NOT NULL
- UNION SELECT q.result_roll_id FROM external_job_return_sources q JOIN lineage p ON p.id=q.source_roll_id WHERE q.company_id=$1
+ UNION SELECT n.child_id FROM lineage p CROSS JOIN LATERAL (
+  SELECT q.result_roll_id AS child_id FROM external_job_return_sources q WHERE q.company_id=$1 AND q.source_roll_id=p.id
+  UNION ALL SELECT f.id FROM fabric_rolls f WHERE f.company_id=$1 AND f.cut_from_roll_id=p.id
+ ) n
 )`;
+/**
+ * الأوامر التي لم تُعتمد تكلفتها بعد (تُقفل للتحديث). الأمر المعتمد التكلفة لا يمنع إرسال رولاته: أجرة الإرسالية الجديدة
+ * تُحمَّل على الرولات من فوترة المصنعية ولا تعود إلى تكلفة الأمر، فلا تُحسب مرتين. لا يُجمع معتمد وغير معتمد في مهمة واحدة.
+ */
+export async function openDispatchOrders(db: Db, company: string, orders: string[]): Promise<string[]> {
+    const rows = (await db.query(`SELECT w.id FROM manufacturing_work_orders w WHERE w.company_id=$1 AND w.id=ANY($2::uuid[]) ORDER BY w.id FOR UPDATE OF w`, [company, orders])).rows;
+    const closed = new Set((await db.query('SELECT work_order_id FROM manufacturing_cost_closures WHERE company_id=$1 AND work_order_id=ANY($2::uuid[])', [company, orders])).rows.map(r => String(r.work_order_id)));
+    const open = rows.map(r => String(r.id)).filter(id => !closed.has(id));
+    if (open.length && closed.size)
+        fail('افصل رولات الإنتاج المعتمدة تكلفته عن رولات الإنتاج غير المعتمدة في مهمتي مصنعية مستقلتين');
+    for (const id of open) await lockCostOrder(db, company, id);
+    return open;
+}
 export async function manufacturingDispatchOrder(db: Db, company: string, rollIds: string[]): Promise<string | null> {
-    const orders = (await db.query(`WITH RECURSIVE ancestors(id) AS (
-    SELECT unnest($2::uuid[]) UNION SELECT q.source_roll_id FROM external_job_return_sources q JOIN ancestors a ON a.id=q.result_roll_id WHERE q.company_id=$1
-   ) SELECT DISTINCT r.work_order_id FROM ancestors a JOIN manufacturing_raw_roll_outputs o ON o.result_fabric_roll_id=a.id AND o.company_id=$1
-   JOIN manufacturing_weaving_runs r ON r.id=o.weaving_run_id AND r.company_id=o.company_id`, [company, rollIds])).rows;
-    if (orders.length > 1)
-        fail('افصل رولات أوامر الإنتاج المختلفة في مهام مصنعية مستقلة لضمان توزيع التكلفة');
+    const orders = [...new Set((await productionOrdersOfRolls(db, company, rollIds)).map(o => o.workOrderId))];
     if (!orders.length)
         return null;
-    await lockCostOrder(db, company, orders[0].work_order_id);
-    return orders[0].work_order_id;
+    const open = await openDispatchOrders(db, company, orders);
+    if (open.length > 1)
+        fail('افصل رولات أوامر الإنتاج المختلفة في مهام مصنعية مستقلة لضمان توزيع التكلفة');
+    return open[0] ?? null;
 }
 export async function linkManufacturingExternal(db: Db, company: string, user: string, order: string, jobId: string) {
     uuid.parse(jobId);
@@ -213,10 +228,19 @@ export async function manufacturingCostReport(db: Db, company: string, order: st
         else
             externalUsd += Number(j.fee_amount) / Number(j.fee_exchange_rate_to_usd);
     }
-    const rolls = (await db.query(`${manufacturingGenealogy} SELECT r.id,r.roll_no,r.barcode,r.length_m,r.status FROM lineage p JOIN fabric_rolls r ON r.id=p.id AND r.company_id=$1 WHERE r.length_m>0 AND r.cut_from_roll_id IS NULL AND r.status IN ('AVAILABLE','RESERVED','SOLD')
-    AND NOT EXISTS(SELECT 1 FROM external_job_return_lines q WHERE q.company_id=$1 AND q.result_roll_id=r.id AND q.defective AND (q.resolution IS NULL OR q.resolution='WRITE_OFF'))
-    AND NOT EXISTS(SELECT 1 FROM external_job_lines l JOIN external_jobs j ON j.id=l.job_id AND j.company_id=l.company_id WHERE l.roll_id=r.id AND l.company_id=$1 AND j.document_status='CONFIRMED' AND l.line_status<>'CANCELLED')`, [company, order])).rows;
-    const acceptedLengthM = rolls.reduce((s, r) => s + Number(r.length_m), 0), totalUsd = money(warpUsd + materialUsd + chargeUsd + externalUsd);
+    // كمية الناتج = الموجود الآن + المباع قبل اعتماد التكلفة (صافي حركات البيع والإلغاء والمرتجع والقص المؤجّل)، فتشمل التكلفة المباع أيضاً.
+    const rolls = (await db.query(`${manufacturingGenealogy}, family AS (
+     SELECT r.id,r.roll_no,r.barcode,r.length_m,r.status,r.created_at,
+      CASE WHEN r.length_m>0 AND r.status IN ('AVAILABLE','RESERVED','SOLD')
+       AND NOT EXISTS(SELECT 1 FROM external_job_return_lines q WHERE q.company_id=$1 AND q.result_roll_id=r.id AND q.defective AND (q.resolution IS NULL OR q.resolution='WRITE_OFF'))
+       AND NOT EXISTS(SELECT 1 FROM external_job_lines l JOIN external_jobs j ON j.id=l.job_id AND j.company_id=l.company_id WHERE l.roll_id=r.id AND l.company_id=$1 AND j.document_status='CONFIRMED' AND l.line_status<>'CANCELLED')
+       THEN r.length_m ELSE 0 END AS stock_m,
+      COALESCE((SELECT -SUM(m.length_delta_m) FROM inventory_movements m WHERE m.company_id=$1 AND m.roll_id=r.id AND (
+        m.reference_type IN ('SALES_INVOICE','SALES_INVOICE_VOID','SALES_INVOICE_EDIT','ROLL_CUT','ROLL_CUT_CANCEL')
+        OR (m.reference_type IN ('RETURN_INVOICE','RETURN_INVOICE_REVERSAL') AND EXISTS(SELECT 1 FROM return_invoices x WHERE x.company_id=$1 AND x.id=m.reference_id AND x.return_type='SALES_RETURN')))),0) AS sold_m
+     FROM lineage p JOIN fabric_rolls r ON r.id=p.id AND r.company_id=$1
+    ) SELECT id,roll_no,barcode,length_m,status,sold_m,stock_m+sold_m AS costed_m FROM family WHERE stock_m+sold_m>0 ORDER BY created_at,id`, [company, order])).rows;
+    const acceptedLengthM = Math.round(rolls.reduce((s, r) => s + Number(r.costed_m), 0) * 1000) / 1000, totalUsd = money(warpUsd + materialUsd + chargeUsd + externalUsd);
     const closure = (await db.query('SELECT * FROM manufacturing_cost_closures WHERE company_id=$1 AND work_order_id=$2', [company, order])).rows[0] ?? null;
     const materialBalances = materials.filter(m => m.kind === 'ISSUE').map(m => ({ id: m.id, basis: m.consumption_basis, ...materialBalance(m, returnedWeights.get(m.id) ?? 0, consumptions.filter(c => c.source_entry_id === m.id)) }));
     return { costStatus: closure ? 'APPROVED' : 'UNAPPROVED', unapprovedCharges, accountingPosted: false, materialBalances, consumptions, work, warp, materials, charges, external, rolls, closure, unrated, acceptedLengthM: closure ? Number(closure.accepted_length_m) : acceptedLengthM, totalUsd: closure ? Number(closure.total_usd) : totalUsd, unitCostUsd: closure ? Number(closure.unit_cost_usd) : acceptedLengthM > 0 ? totalUsd / acceptedLengthM : null,
@@ -231,6 +255,8 @@ export async function finalizeManufacturingCost(db: Db, company: string, user: s
     if (w.status !== 'COMPLETED')
         fail('أغلق أمر الإنتاج تشغيلياً قبل اعتماد تكلفته');
     await db.query(`SELECT j.id FROM external_jobs j WHERE j.company_id=$1 AND (EXISTS(SELECT 1 FROM manufacturing_external_links l WHERE l.company_id=j.company_id AND l.job_id=j.id AND l.work_order_id=$2) OR EXISTS(SELECT 1 FROM manufacturing_external_cost_shares a WHERE a.company_id=j.company_id AND a.job_id=j.id AND a.work_order_id=$2)) ORDER BY j.id FOR UPDATE OF j`, [company, order]);
+    // قفل كل رولات الأمر (المتاح والمحجوز والمباع وقطع القص) قبل قراءة الكميات: بيع متزامن إما يُحسب هنا أو يقرأ التكلفة بعد الاعتماد.
+    const family = (await db.query(`SELECT id FROM fabric_rolls WHERE company_id=$1 AND id IN (${manufacturingGenealogy} SELECT id FROM lineage) ORDER BY id FOR UPDATE`, [company, order])).rows.map(r => String(r.id));
     const report = await manufacturingCostReport(db, company, order);
     if (report.materialBalances.some(b => b.basis === 'RECORDED' && (b.custodyKg??0) > 0)) fail('توجد مواد بعهدة الإنتاج لم تسجل كمستهلك أو مرتجع أو هالك');
     if (report.unapprovedCharges) fail('توجد تحميلات تكلفة غير معتمدة');
@@ -238,18 +264,20 @@ export async function finalizeManufacturingCost(db: Db, company: string, user: s
         fail('توجد مواد غير مسعرة أو مصنعية خارجية غير مغلقة');
     if (!report.acceptedLengthM || report.totalUsd < 0)
         fail('كمية الناتج أو إجمالي التكلفة غير صالح');
-    const locked = await db.query('SELECT id,status FROM fabric_rolls WHERE company_id=$1 AND id=ANY($2::uuid[]) ORDER BY id FOR UPDATE', [company, report.rolls.map(r => r.id)]);
-    if (locked.rows.some(r => r.status !== 'AVAILABLE'))
-        fail('يجب اعتماد التكلفة قبل حجز أو بيع الناتج');
     // Freeze original breakdown and allocate the entire amount, including waste, exactly once.
     await db.query(`INSERT INTO manufacturing_cost_closures(company_id,work_order_id,total_usd,accepted_length_m,unit_cost_usd,breakdown,created_by_user_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)`, [company, order, report.totalUsd, report.acceptedLengthM, report.unitCostUsd, JSON.stringify(report.breakdown), user]);
     let allocated = 0;
     for (const [i, roll] of report.rolls.entries()) {
-        const amount = i === report.rolls.length - 1 ? money(report.totalUsd - allocated) : money(report.totalUsd * Number(roll.length_m) / report.acceptedLengthM);
+        const amount = i === report.rolls.length - 1 ? money(report.totalUsd - allocated) : money(report.totalUsd * Number(roll.costed_m) / report.acceptedLengthM);
         allocated = money(allocated + amount);
-        await db.query('INSERT INTO manufacturing_cost_allocations(company_id,work_order_id,roll_id,length_m,allocated_usd) VALUES($1,$2,$3,$4,$5)', [company, order, roll.id, roll.length_m, amount]);
-        await db.query("UPDATE fabric_rolls SET unit_cost=$3,currency_code='USD',updated_at=now() WHERE company_id=$1 AND id=$2", [company, roll.id, amount / Number(roll.length_m)]);
+        await db.query('INSERT INTO manufacturing_cost_allocations(company_id,work_order_id,roll_id,length_m,allocated_usd) VALUES($1,$2,$3,$4,$5)', [company, order, roll.id, roll.costed_m, amount]);
+        await db.query("UPDATE fabric_rolls SET unit_cost=$3,currency_code='USD',updated_at=now() WHERE company_id=$1 AND id=$2", [company, roll.id, amount / Number(roll.costed_m)]);
     }
+    // رولات العائلة بلا كمية محسوبة (قطعة قص مباعة طولها صفر مثلاً): تأخذ تكلفة المتر نفسها ليصح مرتجعها لاحقاً.
+    await db.query(`UPDATE fabric_rolls r SET unit_cost=$3,currency_code='USD',updated_at=now() WHERE r.company_id=$1 AND r.id=ANY($2::uuid[]) AND r.status IN ('AVAILABLE','RESERVED','SOLD')
+      AND NOT EXISTS(SELECT 1 FROM manufacturing_cost_allocations a WHERE a.company_id=$1 AND a.work_order_id=$4 AND a.roll_id=r.id)`, [company, family, report.unitCostUsd, order]);
+    // ما بيع أو أُرجع قبل الاعتماد يأخذ تكلفته وقيده الآن، مرة واحدة.
+    await applyLateProductionCost(db as PoolClient, { companyId: company, userId: user, rollIds: family });
     return { totalUsd: report.totalUsd, acceptedLengthM: report.acceptedLengthM, unitCostUsd: report.unitCostUsd };
 }
 

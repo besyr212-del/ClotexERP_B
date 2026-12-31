@@ -1,20 +1,20 @@
 import type {PoolClient} from 'pg';
 import {z} from 'zod';
-import {lockCostOrder} from './manufacturingCostService.js';
+import {lockCostOrder,openDispatchOrders} from './manufacturingCostService.js';
+import {productionOrdersOfRolls} from './uncostedProductionService.js';
 type Db=Pick<PoolClient,'query'>;
 export async function assertExternalCostUnfrozen(db:Db,company:string,job:string){
   const frozen=await db.query(`SELECT 1 FROM manufacturing_cost_closures c WHERE c.company_id=$1 AND c.work_order_id IN (SELECT work_order_id FROM manufacturing_external_links WHERE company_id=$1 AND job_id=$2 UNION SELECT work_order_id FROM manufacturing_external_cost_shares WHERE company_id=$1 AND job_id=$2) LIMIT 1`,[company,job]);
   if(frozen.rows.length)throw Object.assign(new Error('تكلفة الإنتاج معتمدة؛ لا يمكن إلغاء المصنعية أو تعديل أجرتها'),{code:'INVALID_STATE'});
 }
 export async function mixedExternalOrigins(db:Db,company:string,rollIds:string[]){
-  const rows=(await db.query(`WITH RECURSIVE ancestors(seed,id) AS (SELECT r,r FROM unnest($2::uuid[]) r
-    UNION SELECT a.seed,q.source_roll_id FROM external_job_return_sources q JOIN ancestors a ON a.id=q.result_roll_id WHERE q.company_id=$1)
-    SELECT DISTINCT a.seed,r.work_order_id FROM ancestors a JOIN manufacturing_raw_roll_outputs o ON o.company_id=$1 AND o.result_fabric_roll_id=a.id
-    JOIN manufacturing_weaving_runs r ON r.company_id=o.company_id AND r.id=o.weaving_run_id ORDER BY r.work_order_id`,[company,rollIds])).rows;
-  if(rollIds.some(id=>new Set(rows.filter(r=>r.seed===id).map(r=>r.work_order_id)).size>1))throw Object.assign(new Error('مصدر إحدى الرولات متعدد وغير محسوم؛ راجع التتبع قبل توزيع التكلفة'),{code:'VALIDATION'});
-  const orders=[...new Set(rows.map(r=>String(r.work_order_id)))].sort();
-  for(const id of orders)await lockCostOrder(db,company,id);
-  return [...orders,...(rollIds.some(id=>!rows.some(r=>r.seed===id))?[null]:[])];
+  const rows=await productionOrdersOfRolls(db,company,rollIds);
+  if(rollIds.some(id=>new Set(rows.filter(r=>r.seed===id).map(r=>r.workOrderId)).size>1))throw Object.assign(new Error('مصدر إحدى الرولات متعدد وغير محسوم؛ راجع التتبع قبل توزيع التكلفة'),{code:'VALIDATION'});
+  const all=[...new Set(rows.map(r=>r.workOrderId))];
+  const open=await openDispatchOrders(db,company,all);
+  // كل الأوامر معتمدة التكلفة: لا حصص على الأوامر؛ الأجرة تُحمَّل على الرولات نفسها من فوترة المصنعية
+  if(all.length&&!open.length)return [];
+  return [...open,...(rollIds.some(id=>!rows.some(r=>r.seed===id))?[null]:[])];
 }
 export async function registerMixedCost(db:Db,company:string,job:string,origins:Array<string|null>){
   for(const order of origins)await db.query('INSERT INTO manufacturing_external_cost_shares(company_id,job_id,work_order_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[company,job,order]);
