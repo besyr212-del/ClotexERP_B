@@ -2529,6 +2529,20 @@ export async function updatePurchaseInvoiceConfirmed(
         code: 'INVALID_STOCK',
       });
     }
+    const extInspBlocks = await checkPurchaseInvoiceRollsExternalAndInspectionBlocks(
+      client,
+      companyId,
+      invoiceId,
+      invoiceNo,
+      modifiedOrRemovedRollIds,
+    );
+    if (!extInspBlocks.ok) {
+      const first = extInspBlocks.blocks[0];
+      const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
+      throw Object.assign(new Error(`لا يمكن تعديل الفاتورة — خامات مرتبطة بمصنعية أو فحص${detail}`), {
+        code: 'INVALID_STOCK',
+      });
+    }
   }
 
   for (const rollId of oldRollIds) {
@@ -2960,6 +2974,105 @@ async function checkPurchaseInvoiceRollsCutBlocks(
   return { ok: blocks.length === 0, blocks };
 }
 
+/**
+ * C-084: فحص منفصل يمنع إلغاء فاتورة الشراء (أو حذف/استبدال/تغيير كمية التوب) إذا كان التوب
+ * AT_EXTERNAL_JOB، أو في مهمة مصنعية خارجية مؤكدة غير ملغاة (ولو استُلم وصار توباً آخر)، أو محجوزاً للفحص.
+ */
+async function checkPurchaseInvoiceRollsExternalAndInspectionBlocks(
+  client: PoolClient,
+  companyId: string,
+  invoiceId: string,
+  invoiceNo: string,
+  filterRootRollIds?: string[],
+): Promise<{ ok: boolean; blocks: PurchaseInvoiceStockBlock[] }> {
+  const blocks: PurchaseInvoiceStockBlock[] = [];
+  const filter = filterRootRollIds && filterRootRollIds.length > 0 ? filterRootRollIds : null;
+
+  const rows = await client.query<{
+    roll_id: string;
+    barcode: string;
+    status: string;
+    hold_ref: string | null;
+    job_no: string | null;
+    insp_dispatch_no: string | null;
+  }>(
+    `WITH RECURSIVE tree AS (
+       SELECT DISTINCT fr.id
+         FROM fabric_rolls fr
+         LEFT JOIN purchase_invoice_lines pil
+           ON pil.fabric_roll_id = fr.id AND pil.company_id = fr.company_id AND pil.invoice_id = $2
+        WHERE fr.company_id = $1
+          AND (
+            ($4::uuid[] IS NOT NULL AND fr.id = ANY($4::uuid[]))
+            OR ($4::uuid[] IS NULL AND (
+              pil.invoice_id IS NOT NULL
+              OR fr.purchase_invoice_id = $2
+              OR NULLIF(trim(fr.purchase_invoice_no), '') = NULLIF(trim($3), '')
+            ))
+          )
+       UNION
+       SELECT child.id
+         FROM fabric_rolls child
+         JOIN tree ON child.cut_from_roll_id = tree.id
+        WHERE child.company_id = $1
+     )
+     SELECT fr.id AS roll_id,
+            COALESCE(NULLIF(trim(fr.barcode), ''), NULLIF(trim(fr.roll_no), ''), fr.id::text) AS barcode,
+            fr.status,
+            NULLIF(btrim(COALESCE(fr.inspection_hold_ref, '')), '') AS hold_ref,
+            (
+              SELECT ej.job_no
+                FROM external_job_lines ejl
+                JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = ejl.company_id
+               WHERE ejl.roll_id = fr.id
+                 AND ejl.company_id = fr.company_id
+                 AND ej.document_status = 'CONFIRMED'
+                 AND ejl.line_status <> 'CANCELLED'
+               ORDER BY ej.created_at DESC
+               LIMIT 1
+            ) AS job_no,
+            (
+              SELECT idp.dispatch_no
+                FROM inspection_dispatch_lines idl
+                JOIN inspection_dispatches idp ON idp.id = idl.dispatch_id AND idp.company_id = idl.company_id
+               WHERE idl.roll_id = fr.id
+                 AND idl.company_id = fr.company_id
+                 AND idp.status <> 'VOID'
+                 AND idl.line_status NOT IN ('RETURNED', 'CANCELLED')
+               ORDER BY idp.created_at DESC
+               LIMIT 1
+            ) AS insp_dispatch_no
+       FROM tree t
+       JOIN fabric_rolls fr ON fr.id = t.id AND fr.company_id = $1`,
+    [companyId, invoiceId, invoiceNo, filter],
+  );
+
+  for (const r of rows.rows) {
+    if (r.job_no) {
+      blocks.push({
+        rollId: r.roll_id,
+        barcode: r.barcode,
+        reason: `مرتبط بمهمة مصنعية خارجية (${r.job_no})`,
+      });
+    } else if (r.status === 'AT_EXTERNAL_JOB') {
+      blocks.push({
+        rollId: r.roll_id,
+        barcode: r.barcode,
+        reason: 'عند المصبغة أو التشغيل الخارجي',
+      });
+    } else if (r.hold_ref || r.insp_dispatch_no) {
+      const ref = r.hold_ref ?? r.insp_dispatch_no!;
+      blocks.push({
+        rollId: r.roll_id,
+        barcode: r.barcode,
+        reason: `محجوز للفحص (${ref})`,
+      });
+    }
+  }
+
+  return { ok: blocks.length === 0, blocks };
+}
+
 export async function voidPurchaseInvoice(
   client: PoolClient,
   companyId: string,
@@ -2998,6 +3111,20 @@ export async function voidPurchaseInvoice(
     const first = cutBlocks.blocks[0];
     const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
     throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة — خامات مرتبطة بقص أو حركة${detail}`), {
+      code: 'INVALID_STOCK',
+    });
+  }
+
+  const extInspBlocks = await checkPurchaseInvoiceRollsExternalAndInspectionBlocks(
+    client,
+    companyId,
+    invoiceId,
+    invoiceNo,
+  );
+  if (!extInspBlocks.ok) {
+    const first = extInspBlocks.blocks[0];
+    const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
+    throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة — خامات مرتبطة بمصنعية أو فحص${detail}`), {
       code: 'INVALID_STOCK',
     });
   }
