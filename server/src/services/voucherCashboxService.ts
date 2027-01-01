@@ -411,6 +411,30 @@ export async function applyVoucherCancellation(
 }
 
 /** Cancel a confirmed voucher (GL + cashbox reversal) and mark it CANCELLED. No-op if already cancelled. */
+const CHECK_STATUS_TEXT: Record<string, string> = {
+  RECEIVED: 'مستلم وغير محصّل', DEPOSITED: 'مودَع — تحت التحصيل', CLEARED: 'محصّل', RETURNED: 'مرتجع', PAID_OUT: 'مسلّم للمورد', CANCELLED: 'ملغى',
+};
+
+/**
+ * C-074: سند دفع بشيك لا يُلغى إلا والشيك ما زال مسلّماً بهذا السند نفسه. بعد ارتجاعه أو تحصيله
+ * عُكس أثره من خزينة الشيكات، فالإلغاء يعيده إلى الخزينة ويدفع ذمة المورد مرة ثانية.
+ */
+export async function assertPaymentChecksStillOut(client: PoolClient, companyId: string, voucherId: string): Promise<void> {
+  const checks = await client.query<{ check_no: string; status: string; ours: boolean }>(
+    `SELECT k.check_no, k.status, (k.used_in_voucher_line_id IS NOT DISTINCT FROM vl.id) AS ours
+       FROM voucher_lines vl JOIN checks k ON k.id = vl.check_id AND k.company_id = vl.company_id
+      WHERE vl.company_id=$1 AND vl.voucher_id=$2 ORDER BY k.id FOR UPDATE OF k`,
+    [companyId, voucherId],
+  );
+  const moved = checks.rows.find((c) => c.status !== 'PAID_OUT' || !c.ours);
+  if (moved) {
+    throw Object.assign(
+      new Error(`لا يمكن إلغاء السند: الشيك ${moved.check_no} حالته ${CHECK_STATUS_TEXT[moved.status] ?? moved.status}. عالجه من خزينة الشيكات`),
+      { code: 'INVALID_STATE' },
+    );
+  }
+}
+
 export async function cancelConfirmedVoucher(
   client: PoolClient,
   input: {
@@ -427,6 +451,7 @@ export async function cancelConfirmedVoucher(
   const row = v.rows[0];
   await assertFreshVersion(client, 'vouchers', input.companyId, input.voucherId, row.row_version);
   if (row.status === 'CANCELLED') return;
+  if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, input.companyId, input.voucherId);
 
   if (row.status === 'CONFIRMED' && row.cashbox_id) {
     const existingLines = await loadVoucherConfirmationLines(client, input.companyId, input.voucherId);

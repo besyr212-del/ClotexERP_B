@@ -15,6 +15,7 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
   applyVoucherCancellation,
   applyVoucherConfirmation,
+  assertPaymentChecksStillOut,
   loadVoucherConfirmationLines,
 } from '../services/voucherCashboxService.js';
 import {
@@ -1406,6 +1407,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, companyId, id);
+
       const cancellationLines = await loadVoucherConfirmationLines(client, companyId, id);
       if (row.status === 'CONFIRMED' && (row.cashbox_id || cancellationLines.length > 0)) {
         await applyVoucherCancellation(client, {
@@ -1506,6 +1509,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'INVALID_STATE') return sendError(reply, 400, err.message || ArabicErrors.validation, 'INVALID_STATE');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       if (err?.code === 'GL_UNBALANCED') return sendError(reply, 400, err.message || 'قيد محاسبي غير متوازن', 'GL_UNBALANCED');
       if (err?.code === '22P02') return sendError(reply, 400, 'معرّف غير صالح', 'VALIDATION');

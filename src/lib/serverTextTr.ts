@@ -254,10 +254,17 @@ const stage = (s: string) => (s === 'خام' ? 'ham' : 'mamul');
 /** رسالة رفض من الخادم بلغة الشاشة. أسماء الألوان والمستودعات تبقى كما كُتبت، وغير المعروف يُعرض كما وصل. */
 const SLIP_ROLLS_USED = /^لا يمكن إلغاء الإرسالية (\S+)، أتواب منها استُعملت بعد الإدخال: (.+)$/s;
 
+const CHECK_MOVED = /^لا يمكن إلغاء السند: الشيك (.+) حالته (.+)\. عالجه من خزينة الشيكات$/s;
+const CHECK_STATUS_TR: Record<string, string> = {
+  'مستلم وغير محصّل': 'Alındı, tahsil edilmedi', 'مودَع — تحت التحصيل': 'Bankaya yatırıldı', 'محصّل': 'Tahsil edildi', 'مرتجع': 'İade edildi', 'مسلّم للمورد': 'Tedarikçiye verildi', 'ملغى': 'İptal',
+};
+
 export function serverErrorText(message: string): string {
   if (!isTr() || !message) return message;
   if (ERROR_TEXTS[message]) return ERROR_TEXTS[message];
   for (const [re, out] of ERROR_PATTERNS) if (re.test(message)) return message.replace(re, out);
+  const moved = CHECK_MOVED.exec(message);
+  if (moved) return `Fiş iptal edilemez: ${moved[1]} numaralı çekin durumu «${CHECK_STATUS_TR[moved[2]] ?? moved[2]}». Çek kasasından işlem yapın`;
   const used = SLIP_ROLLS_USED.exec(message);
   if (used) {
     const list = used[2].split(' | ').map((part) => {
