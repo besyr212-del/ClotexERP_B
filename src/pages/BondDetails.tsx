@@ -12,6 +12,7 @@ import { TelegramSendButton } from '../components/telegram/TelegramSendButton';
 import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
 import { voucherPurposeAr } from '../lib/voucherPurpose';
 import { AuditTrailModal } from '../components/accounts/AuditTrailModal';
+import { cashboxNameText } from '../lib/serverTextTr';
 
 function typeLabel(t: ReturnType<typeof useTranslation>['t'], voucherType: string) {
   return voucherType === 'RECEIPT' ? t('type.receipt') : t('type.payment');
@@ -287,7 +288,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                 <div className="flex justify-between gap-4">
                   <span className="text-slate-500">{t('party.cashbox')}</span>
                   <span className="font-semibold text-slate-900">
-                    {bond.cashbox_name || (bond.payment_method === 'CHECK' || (bond.payment_method === 'OTHER' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK' || l.check_no))) ? 'حافظة الشيكات — قيد التحصيل' : '—')}
+                    {bond.cashbox_name ? cashboxNameText(bond.cashbox_name) : (bond.payment_method === 'CHECK' || (bond.payment_method === 'OTHER' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK' || l.check_no))) ? t('party.checksPortfolio') : '—')}
                   </span>
                 </div>
                 <div className="flex justify-between gap-4">

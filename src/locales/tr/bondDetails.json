@@ -57,7 +57,8 @@
     "partyType": "Taraf türü",
     "purpose": "İşlem amacı",
     "cashbox": "Kasa",
-    "cashboxCode": "Kasa kodu"
+    "cashboxCode": "Kasa kodu",
+    "checksPortfolio": "Çek Kasası"
   },
   "notes": {
     "title": "Açıklama ve notlar",

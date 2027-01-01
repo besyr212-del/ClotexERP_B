@@ -8,6 +8,7 @@ import {
 import { voucherPurposeAr } from '../voucherPurpose';
 import i18n from '../../i18n/config';
 import { getBranchPrintInfo } from './branchPrintInfo';
+import { cashboxNameText } from '../serverTextTr';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 const amountToWords = (amount: number, currencyCode: string) =>
@@ -42,8 +43,8 @@ export type VoucherPrintData = {
   purpose?: string | null;
   description?: string | null;
   representative?: string | null;
-  /** شيكات استُلمت/دُفعت بهذا السند — تظهر بالطباعة كإثبات (رقم، بنك، استحقاق). */
-  checks?: { checkNo: string; bankName: string; dueDate?: string | null; holder?: string | null; beneficiary?: string | null }[];
+  /** شيكات استُلمت/دُفعت بهذا السند — تظهر بالطباعة كإثبات (رقم، بنك، استحقاق، وحالة الشيك الحالية). */
+  checks?: { checkNo: string; bankName: string; dueDate?: string | null; holder?: string | null; beneficiary?: string | null; status?: string | null }[];
   /** طرق الدفع على مستوى بنود السند (للسندات بشيك أو المقسّمة). */
   lineMethods?: { paymentMethod?: string | null }[];
 };
@@ -346,17 +347,22 @@ export function renderVoucherA5BodyHtml(data: VoucherPrintData, options: Voucher
   const partyName = displayField(data.partyName);
   const cashboxName = displayField(
     data.cashboxName?.trim()
-      ? data.cashboxName
-      : (data.paymentMethod === 'CHECK' || data.checks?.length ? 'حافظة الشيكات — قيد التحصيل' : undefined),
+      ? cashboxNameText(data.cashboxName)
+      : (data.paymentMethod === 'CHECK' || data.checks?.length ? t('voucher.checksPortfolio') : undefined),
   );
   const checksHtml = (data.checks ?? [])
-    .map((c) => [
-      `${esc(t('voucher.checkNoShort'))} <b class="ltr">${esc(c.checkNo)}</b>`,
-      `${esc(t('voucher.checkBankLabel'))}: ${esc(c.bankName)}`,
-      c.dueDate ? `${esc(t('voucher.checkDueShort'))}: <span class="ltr">${esc(normalizeVoucherDate(c.dueDate))}</span>` : '',
-      c.holder ? `${esc(t('voucher.checkHolderLabel'))}: ${esc(c.holder)}` : '',
-      c.beneficiary ? `${esc(t('voucher.checkBeneficiaryLabel'))}: ${esc(c.beneficiary)}` : '',
-    ].filter(Boolean).join(' — '))
+    .map((c) => {
+      const statusCode = String(c.status ?? '').trim().toUpperCase();
+      const checkStatusText = statusCode ? t(`voucher.checkStatus.${statusCode}`, { defaultValue: statusCode }) : '';
+      return [
+        `${esc(t('voucher.checkNoShort'))} <b class="ltr">${esc(c.checkNo)}</b>`,
+        `${esc(t('voucher.checkBankLabel'))}: ${esc(c.bankName)}`,
+        c.dueDate ? `${esc(t('voucher.checkDueShort'))}: <span class="ltr">${esc(normalizeVoucherDate(c.dueDate))}</span>` : '',
+        c.holder ? `${esc(t('voucher.checkHolderLabel'))}: ${esc(c.holder)}` : '',
+        c.beneficiary ? `${esc(t('voucher.checkBeneficiaryLabel'))}: ${esc(c.beneficiary)}` : '',
+        checkStatusText ? `${esc(t('voucher.checkStatusLabel'))}: <b>${esc(checkStatusText)}</b>` : '',
+      ].filter(Boolean).join(' — ');
+    })
     .join('<br/>');
   const invoiceNo = displayField(data.referenceDocumentNo);
   const purposeLabel = displayField(voucherPurposeAr(data.purpose));
@@ -478,6 +484,7 @@ export function voucherRowToPrintData(voucher: {
     check_no?: string | null;
     check_bank_name?: string | null;
     check_due_date?: string | null;
+    check_status?: string | null;
     check_details?: { checkNo?: string; bankName?: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate?: string | null } | null;
   }>;
 }): VoucherPrintData {
@@ -488,6 +495,7 @@ export function voucherRowToPrintData(voucher: {
       dueDate: l.check_due_date ?? l.check_details?.dueDate ?? null,
       holder: l.check_details?.accountHolderName ?? null,
       beneficiary: l.check_details?.beneficiaryName ?? null,
+      status: l.check_status ?? null,
     }))
     .filter((c) => c.checkNo);
   const lineMethods = (voucher.lines ?? [])

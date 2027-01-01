@@ -57,7 +57,8 @@
     "partyType": "نوع الجهة",
     "purpose": "غرض العملية",
     "cashbox": "الصندوق",
-    "cashboxCode": "كود الصندوق"
+    "cashboxCode": "كود الصندوق",
+    "checksPortfolio": "حافظة الشيكات"
   },
   "notes": {
     "title": "البيان والملاحظات",

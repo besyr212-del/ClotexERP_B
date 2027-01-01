@@ -422,7 +422,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       const listLines = await pool.query(
         `SELECT vl.voucher_id, vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
                 vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
-                vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
+                vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date, chk.status AS check_status,
                 (vl.check_details - 'imageData') AS check_details
          FROM voucher_lines vl
          LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
