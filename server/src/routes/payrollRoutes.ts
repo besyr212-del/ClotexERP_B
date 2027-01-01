@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import { listHrAudit } from '../services/hr/hrAuditLog.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
@@ -583,7 +584,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           action: 'PAYROLL_EMPLOYEE_WAGE_CHANGED',
           entityType: 'payroll_employee',
           entityId: id,
-          details: { previousBaseSalary: pr.base_salary, newBaseSalary: structure.comprehensive, notes: d.wageChangeNotes ?? null },
+          details: { previousBaseSalary: pr.base_salary, newBaseSalary: structure.comprehensive, currencyCode: pr.currency_code, notes: d.wageChangeNotes ?? null },
         });
       }
       await client.query('COMMIT');
@@ -1541,32 +1542,12 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     });
   });
 
-  const HR_AUDIT_ENTITY_TYPES = [
-    'payroll_run',
-    'payroll_employee',
-    'payroll_employee_advance',
-    'advance_installment',
-    'attendance_daily_record',
-    'monthly_attendance_review',
-  ];
-
   app.get('/audit-log', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!requirePermission(req.user, 'payroll.view')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId } = req.user!;
     const q = req.query as Record<string, string>;
     const limit = Math.min(200, Math.max(1, parseInt(q.limit || '100', 10) || 100));
-    const pool = getPool();
-    const rows = await pool.query(
-      `SELECT al.id, al.action, al.entity_type, al.entity_id, al.details, al.created_at,
-              u.full_name AS user_name
-       FROM audit_logs al
-       LEFT JOIN users u ON u.id = al.user_id
-       WHERE al.company_id=$1 AND al.entity_type = ANY($2::text[])
-       ORDER BY al.created_at DESC
-       LIMIT $3`,
-      [companyId, HR_AUDIT_ENTITY_TYPES, limit],
-    );
-    return reply.send({ ok: true, data: rows.rows });
+    return reply.send({ ok: true, data: await listHrAudit(getPool(), companyId, limit) });
   });
 
   app.get('/runs', { preHandler: authenticateRequest }, async (req, reply) => {

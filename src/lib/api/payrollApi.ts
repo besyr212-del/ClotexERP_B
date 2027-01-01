@@ -489,14 +489,32 @@ export async function markAdvanceInstallmentPaid(installmentId: string) {
   });
 }
 
+/** C-071: حقائق جاهزة للعرض بلا معرّفات ولا أسماء حقول؛ الأصل الكامل يبقى في قاعدة البيانات. */
 export interface PayrollAuditLogEntry {
   id: string;
   action: string;
-  entity_type: string;
-  entity_id: string | null;
-  details: Record<string, unknown>;
-  created_at: string;
-  user_name: string | null;
+  createdAt: string;
+  userName: string | null;
+  employeeName: string | null;
+  employeeCode: string | null;
+  documentNo: string | null;
+  currency: string | null;
+  before: number | null;
+  after: number | null;
+  amount: number | null;
+  days: number | null;
+  daysBefore: number | null;
+  daysAfter: number | null;
+  period: string | null;
+  date: string | null;
+  from: string | null;
+  to: string | null;
+  effectiveFrom: string | null;
+  statusCode: string | null;
+  count: number | null;
+  missingDays: number | null;
+  reason: string | null;
+  exceptionReason: string | null;
 }
 
 export async function listPayrollAuditLog(limit = 100) {
