@@ -1856,16 +1856,24 @@ async function collectPurchaseInvoiceRollIds(
   invoiceNo: string,
 ): Promise<string[]> {
   const rows = await client.query<{ id: string }>(
-    `SELECT DISTINCT fr.id
-     FROM fabric_rolls fr
-     LEFT JOIN purchase_invoice_lines pil
-       ON pil.fabric_roll_id = fr.id AND pil.company_id = fr.company_id AND pil.invoice_id = $2
-     WHERE fr.company_id = $1
-       AND (
-         pil.invoice_id IS NOT NULL
-         OR fr.purchase_invoice_id = $2
-         OR NULLIF(trim(fr.purchase_invoice_no), '') = NULLIF(trim($3), '')
-       )`,
+    `WITH RECURSIVE tree AS (
+       SELECT DISTINCT fr.id
+         FROM fabric_rolls fr
+         LEFT JOIN purchase_invoice_lines pil
+           ON pil.fabric_roll_id = fr.id AND pil.company_id = fr.company_id AND pil.invoice_id = $2
+        WHERE fr.company_id = $1
+          AND (
+            pil.invoice_id IS NOT NULL
+            OR fr.purchase_invoice_id = $2
+            OR NULLIF(trim(fr.purchase_invoice_no), '') = NULLIF(trim($3), '')
+          )
+       UNION
+       SELECT child.id
+         FROM fabric_rolls child
+         JOIN tree ON child.cut_from_roll_id = tree.id
+        WHERE child.company_id = $1
+     )
+     SELECT id FROM tree`,
     [companyId, invoiceId, invoiceNo],
   );
   return rows.rows.map((r) => r.id);
@@ -2082,7 +2090,7 @@ async function createRollFromPurchaseLine(
   return rollId;
 }
 
-type SavedPurchaseLine = { id: string; unit: string; unit_cost: string; metadata: unknown; description: string | null };
+type SavedPurchaseLine = { id: string; unit: string; unit_cost: string; quantity?: string; metadata: unknown; description: string | null };
 
 async function syncExistingPurchaseRoll(
   client: PoolClient,
@@ -2109,8 +2117,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean }>(
-    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; calc_weight_kg: string | null; act_weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean }>(
+    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.calculated_weight_kg::text AS calc_weight_kg, fr.actual_weight_kg::text AS act_weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
@@ -2163,7 +2171,20 @@ async function syncExistingPurchaseRoll(
   if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, keptCode ? roll.item_name : materialName, keptCode || designCode, colorName, colorCode, stage);
 
   const prevLen = parseFloat(String(cur.rows[0].length_m));
-  const delta = round2(lengthM - prevLen);
+  const lineQtyUntouched = Boolean(savedLine)
+    && savedLine!.quantity != null
+    && Math.abs(Number(savedLine!.quantity) - qty) <= EPS
+    && String(savedLine!.unit || 'meter').trim().toLowerCase() === String(ln.unit || 'meter').trim().toLowerCase();
+  const preservePhysicalRoll = lineQtyUntouched && (
+    Math.abs(lengthM - prevLen) > EPS
+    || roll.status !== 'AVAILABLE'
+    || (inv.warehouse_id != null && roll.warehouse_id !== inv.warehouse_id)
+  );
+  const effectiveLengthM = preservePhysicalRoll ? prevLen : lengthM;
+  const effectiveCalcWt = preservePhysicalRoll ? (roll.calc_weight_kg == null ? null : Number(roll.calc_weight_kg)) : calcWt;
+  const effectiveActualWt = preservePhysicalRoll ? (roll.act_weight_kg == null ? null : Number(roll.act_weight_kg)) : actualWeight;
+  const effectiveWarehouseId = preservePhysicalRoll ? (roll.warehouse_id ?? targetWarehouseId) : targetWarehouseId;
+  const delta = preservePhysicalRoll ? 0 : round2(lengthM - prevLen);
 
   // توب يحمل السعر العام: سعر الفاتورة يحل محله إن أُدخل، وإلا بقي السعر العام
   const generalPriced = roll.general_base != null;
@@ -2184,7 +2205,7 @@ async function syncExistingPurchaseRoll(
     const sameCurrency = !roll.currency_code || roll.currency_code.trim().toUpperCase() === nextCurrency.trim().toUpperCase();
     if (!savedLine || !sameCurrency) return now || null;
     const oldPrice = Number(savedLine.unit_cost);
-    const editedFrom = rollUnitCostFromLinePrice(roll, savedLine.unit, oldPrice) ?? oldPrice;
+    const editedFrom = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, savedLine.unit, oldPrice) ?? oldPrice;
     return (nextRollCost({ current, now, editedFrom, missed: roll.loaded ? [] : legacyCosts(current, oldPrice, editedFrom) }) ?? current) || null;
   };
 
@@ -2209,12 +2230,12 @@ async function syncExistingPurchaseRoll(
       companyId,
       itemId,
       colorId,
-      targetWarehouseId,
-      lengthM,
+      effectiveWarehouseId,
+      effectiveLengthM,
       widthCm,
       gsm,
-      calcWt,
-      actualWeight,
+      effectiveCalcWt,
+      effectiveActualWt,
       generalPriced ? roll.unit_cost : syncedCost(),
       invoiceId,
       invoiceNo,
@@ -2470,11 +2491,45 @@ export async function updatePurchaseInvoiceConfirmed(
     }
   }
 
-  const newRollIds = new Set(
-    linesToSave
-      .map((ln) => ln.fabricRollId)
-      .filter((x): x is string => x != null && x.length > 0),
-  );
+  const newLineByRoll = new Map<string, PurchaseLine>();
+  for (const ln of linesToSave) {
+    if (ln.fabricRollId) newLineByRoll.set(ln.fabricRollId, ln);
+  }
+  const newRollIds = new Set(newLineByRoll.keys());
+
+  const modifiedOrRemovedRollIds: string[] = [];
+  for (const rollId of oldRollIds) {
+    const oldLn = oldLineByRoll.get(rollId);
+    const nextLn = newLineByRoll.get(rollId);
+    if (!nextLn) {
+      modifiedOrRemovedRollIds.push(rollId);
+      continue;
+    }
+    const oldQty = Number(oldLn?.quantity ?? 0);
+    const nextQty = Number(nextLn.quantity ?? 0);
+    const oldUnit = String(oldLn?.unit || 'meter').trim().toLowerCase();
+    const nextUnit = String(nextLn.unit || 'meter').trim().toLowerCase();
+    if (Math.abs(oldQty - nextQty) > EPS || oldUnit !== nextUnit) {
+      modifiedOrRemovedRollIds.push(rollId);
+    }
+  }
+  if (modifiedOrRemovedRollIds.length > 0) {
+    const cutBlocks = await checkPurchaseInvoiceRollsCutBlocks(
+      client,
+      companyId,
+      invoiceId,
+      invoiceNo,
+      (inv.warehouse_id as string | null) ?? targetWarehouseId,
+      modifiedOrRemovedRollIds,
+    );
+    if (!cutBlocks.ok) {
+      const first = cutBlocks.blocks[0];
+      const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
+      throw Object.assign(new Error(`لا يمكن تعديل الفاتورة — خامات مرتبطة بقص أو حركة${detail}`), {
+        code: 'INVALID_STOCK',
+      });
+    }
+  }
 
   for (const rollId of oldRollIds) {
     if (!newRollIds.has(rollId)) {
@@ -2734,6 +2789,177 @@ export async function checkPurchaseInvoiceStockEditable(
   return { ok: blocks.length === 0, blocks };
 }
 
+/**
+ * C-083: فحص منفصل للإلغاء وللتعديل الذي يحذف التوب أو يبدله أو يغيّر كميته فقط
+ * (يبقى تسعير الفاتورة المؤكدة مسموحاً دون مساس بـ checkPurchaseInvoiceStockEditable).
+ */
+async function checkPurchaseInvoiceRollsCutBlocks(
+  client: PoolClient,
+  companyId: string,
+  invoiceId: string,
+  invoiceNo: string,
+  expectedWarehouseId: string | null,
+  filterRootRollIds?: string[],
+): Promise<{ ok: boolean; blocks: PurchaseInvoiceStockBlock[] }> {
+  const blocks: PurchaseInvoiceStockBlock[] = [];
+  const filter = filterRootRollIds && filterRootRollIds.length > 0 ? filterRootRollIds : null;
+
+  const activeCuts = await client.query<{
+    original_roll_id: string;
+    original_barcode: string;
+    cut_barcode: string;
+  }>(
+    `WITH RECURSIVE tree AS (
+       SELECT fr.id AS id, fr.id AS root_id
+         FROM fabric_rolls fr
+         LEFT JOIN purchase_invoice_lines pil
+           ON pil.fabric_roll_id = fr.id AND pil.company_id = fr.company_id AND pil.invoice_id = $2
+        WHERE fr.company_id = $1
+          AND (
+            ($4::uuid[] IS NOT NULL AND fr.id = ANY($4::uuid[]))
+            OR ($4::uuid[] IS NULL AND (
+              pil.invoice_id IS NOT NULL
+              OR fr.purchase_invoice_id = $2
+              OR NULLIF(trim(fr.purchase_invoice_no), '') = NULLIF(trim($3), '')
+            ))
+          )
+       UNION
+       SELECT child.id, tree.root_id
+         FROM fabric_rolls child
+         JOIN tree ON child.cut_from_roll_id = tree.id
+        WHERE child.company_id = $1
+     )
+     SELECT rc.original_roll_id, rc.original_barcode, rc.cut_barcode
+       FROM fabric_roll_cuts rc
+      WHERE rc.company_id = $1
+        AND rc.pricing_status <> 'CANCELLED'
+        AND (
+          rc.original_roll_id IN (SELECT id FROM tree)
+          OR rc.cut_piece_roll_id IN (SELECT id FROM tree)
+        )
+      ORDER BY rc.created_at ASC
+      LIMIT 5`,
+    [companyId, invoiceId, invoiceNo, filter],
+  );
+
+  for (const rc of activeCuts.rows) {
+    blocks.push({
+      rollId: rc.original_roll_id,
+      barcode: rc.original_barcode,
+      reason: `قُصّ من التوب ${rc.original_barcode} القطعة ${rc.cut_barcode}`,
+    });
+  }
+  if (blocks.length > 0) return { ok: false, blocks };
+
+  // فحص جميع القطع الفرعية (ومنها قطع القص المخزني STOCK_CUT والقطع المعادة بعد إلغاء قص)
+  const pieces = await client.query<{
+    piece_id: string;
+    barcode: string;
+    status: string;
+    warehouse_id: string | null;
+    inspection_hold_ref: string | null;
+    has_sale: boolean;
+    has_movement: boolean;
+    has_reservation: boolean;
+    has_external_or_slip: boolean;
+  }>(
+    `WITH RECURSIVE roots AS (
+       SELECT DISTINCT fr.id
+         FROM purchase_invoice_lines pil
+         JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
+        WHERE pil.company_id = $1
+          AND pil.invoice_id = $2
+          AND pil.fabric_roll_id IS NOT NULL
+          AND ($4::uuid[] IS NULL OR fr.id = ANY($4::uuid[]))
+     ),
+     tree AS (
+       (
+         SELECT r.id, r.id AS root_id, false AS is_piece FROM roots r
+         UNION
+         SELECT extra.id, extra.id AS root_id, true AS is_piece
+           FROM fabric_rolls extra
+          WHERE extra.company_id = $1
+            AND $4::uuid[] IS NULL
+            AND (extra.purchase_invoice_id = $2 OR NULLIF(trim(extra.purchase_invoice_no), '') = NULLIF(trim($3), ''))
+            AND extra.id NOT IN (SELECT id FROM roots)
+       )
+       UNION
+       SELECT child.id, tree.root_id, true AS is_piece
+         FROM fabric_rolls child
+         JOIN tree ON child.cut_from_roll_id = tree.id
+        WHERE child.company_id = $1
+     )
+     SELECT DISTINCT ON (fr.id)
+            fr.id AS piece_id,
+            COALESCE(NULLIF(trim(fr.barcode), ''), NULLIF(trim(fr.roll_no), ''), fr.id::text) AS barcode,
+            fr.status,
+            fr.warehouse_id,
+            fr.inspection_hold_ref,
+            (
+              fr.status = 'SOLD'
+              OR EXISTS (
+                SELECT 1 FROM sales_invoice_lines sil
+                JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+                WHERE sil.fabric_roll_id = fr.id AND sil.company_id = fr.company_id
+                  AND si.document_status IN ('DRAFT', 'CONFIRMED')
+              )
+              OR EXISTS (
+                SELECT 1 FROM inventory_movements im
+                WHERE im.roll_id = fr.id AND im.company_id = fr.company_id AND im.movement_type = 'SALE'
+              )
+            ) AS has_sale,
+            (
+              fr.status IN ('TRANSFERRED', 'DAMAGED', 'INACTIVE')
+              OR ($5::uuid IS NOT NULL AND fr.warehouse_id IS DISTINCT FROM $5::uuid)
+              OR EXISTS (
+                SELECT 1 FROM inventory_movements im
+                WHERE im.roll_id = fr.id AND im.company_id = fr.company_id
+                  AND im.movement_type IN ('TRANSFER_OUT', 'DAMAGE')
+              )
+            ) AS has_movement,
+            (
+              fr.status = 'RESERVED'
+              OR EXISTS (
+                SELECT 1 FROM stock_reservation_rolls srr
+                WHERE srr.roll_id = fr.id AND srr.company_id = fr.company_id
+                  AND srr.removed_at IS NULL AND srr.sold_at IS NULL
+              )
+              OR EXISTS (
+                SELECT 1 FROM inventory_roll_reservations irr
+                WHERE irr.roll_id = fr.id AND irr.company_id = fr.company_id
+              )
+            ) AS has_reservation,
+            (
+              fr.status = 'AT_EXTERNAL_JOB'
+              OR NULLIF(btrim(COALESCE(fr.inspection_hold_ref, '')), '') IS NOT NULL
+              OR EXISTS (
+                SELECT 1 FROM external_job_lines ejl
+                JOIN external_jobs ej ON ej.id = ejl.job_id AND ej.company_id = ejl.company_id
+                WHERE ejl.roll_id = fr.id AND ejl.company_id = fr.company_id
+                  AND ej.document_status = 'CONFIRMED' AND ejl.line_status <> 'CANCELLED'
+              )
+            ) AS has_external_or_slip
+       FROM tree t
+       JOIN fabric_rolls fr ON fr.id = t.id AND fr.company_id = $1
+      WHERE t.is_piece = true`,
+    [companyId, invoiceId, invoiceNo, filter, expectedWarehouseId],
+  );
+
+  for (const p of pieces.rows) {
+    if (p.has_sale) {
+      blocks.push({ rollId: p.piece_id, barcode: p.barcode, reason: 'بيعت قطعة مقصوصة من الفاتورة' });
+    } else if (p.has_reservation) {
+      blocks.push({ rollId: p.piece_id, barcode: p.barcode, reason: 'قطعة مقصوصة محجوزة' });
+    } else if (p.has_movement) {
+      blocks.push({ rollId: p.piece_id, barcode: p.barcode, reason: 'قطعة مقصوصة نُقلت أو تحركت من مستودعها' });
+    } else if (p.has_external_or_slip || p.status !== 'AVAILABLE') {
+      blocks.push({ rollId: p.piece_id, barcode: p.barcode, reason: 'قطعة مقصوصة أُرسلت أو تحركت بعد القص' });
+    }
+  }
+
+  return { ok: blocks.length === 0, blocks };
+}
+
 export async function voidPurchaseInvoice(
   client: PoolClient,
   companyId: string,
@@ -2757,6 +2983,21 @@ export async function voidPurchaseInvoice(
     const first = stock.blocks[0];
     const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
     throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة — خامات مرتبطة ببيع أو حركة${detail}`), {
+      code: 'INVALID_STOCK',
+    });
+  }
+
+  const cutBlocks = await checkPurchaseInvoiceRollsCutBlocks(
+    client,
+    companyId,
+    invoiceId,
+    invoiceNo,
+    (inv.warehouse_id as string | null) ?? null,
+  );
+  if (!cutBlocks.ok) {
+    const first = cutBlocks.blocks[0];
+    const detail = first?.barcode ? ` (${first.barcode}: ${first.reason})` : first?.reason ? ` (${first.reason})` : '';
+    throw Object.assign(new Error(`لا يمكن إلغاء الفاتورة — خامات مرتبطة بقص أو حركة${detail}`), {
       code: 'INVALID_STOCK',
     });
   }
