@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowRight, Briefcase, Filter, Loader2, RotateCcw, Search } from 'lucide-react';
 import { listPayrollSalaryLog, reversePayrollRun, type PayrollSalaryLogRow } from '../lib/api/payrollApi';
 import { ApiRequestError } from '../lib/api/client';
+import { ReasonDialog } from '../components/hr/ReasonDialog';
 
 function money(value: string | number, currency = 'USD'): string {
   return `${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
@@ -21,7 +22,7 @@ export const PayrollSalaryLog = () => {
   const [searchParams] = useSearchParams();
   const [rows, setRows] = useState<PayrollSalaryLogRow[]>([]);
   const [totalsByCurrency, setTotalsByCurrency] = useState<Record<string, number>>({});
-  const [total, setTotal] = useState(0);
+  const [activeTotal, setActiveTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
@@ -29,7 +30,7 @@ export const PayrollSalaryLog = () => {
   const [dateTo, setDateTo] = useState('');
   const [sortBy, setSortBy] = useState<'date' | 'name'>('date');
   const [paymentType, setPaymentType] = useState<'ALL' | 'SALARY' | 'ADVANCE'>('ALL');
-  const [reversingId, setReversingId] = useState<string | null>(null);
+  const [reversing, setReversing] = useState<PayrollSalaryLogRow | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,7 +45,7 @@ export const PayrollSalaryLog = () => {
         pageSize: 200,
       });
       setRows(res.data);
-      setTotal(res.total);
+      setActiveTotal(res.activeTotal);
       setTotalsByCurrency(res.totalsByCurrency ?? {});
     } catch (e) {
       setError(e instanceof ApiRequestError ? e.message : t('loadError'));
@@ -93,7 +94,7 @@ export const PayrollSalaryLog = () => {
             <div key={currency} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-xs text-slate-500 font-bold">{t('totalPaidLabel', { currency })}</p>
               <p className="mt-1 text-xl font-black text-emerald-700">{money(sum, currency)}</p>
-              <p className="text-xs text-slate-400 mt-1">{t('operationsInLog', { count: total })}</p>
+              <p className="text-xs text-slate-400 mt-1">{t('operationsInLog', { count: activeTotal })}</p>
             </div>
           ))}
         </div>
@@ -190,9 +191,9 @@ export const PayrollSalaryLog = () => {
                 </tr>
               ) : (
                 rows.map((row) => (
-                  <tr key={`${row.payment_type}-${row.id}`} className="hover:bg-slate-50">
+                  <tr key={`${row.payment_type}-${row.id}`} data-reversed={row.reversed_at ? 'true' : undefined} className={row.reversed_at ? 'bg-slate-50 text-slate-400 [&_.strike]:line-through' : 'hover:bg-slate-50'}>
                     <td className="px-5 py-4">
-                      <div className="font-bold text-slate-900">{row.full_name}</div>
+                      <div className={`strike font-bold ${row.reversed_at ? 'text-slate-500' : 'text-slate-900'}`}>{row.full_name}</div>
                       <div className="text-xs text-slate-400 font-mono">{row.employee_code}</div>
                     </td>
                     <td className="px-5 py-4">
@@ -205,45 +206,39 @@ export const PayrollSalaryLog = () => {
                       >
                         {paymentTypeLabel(row.payment_type)}
                       </span>
+                      {row.reversed_at && <span className="ms-1 rounded bg-rose-100 px-2 py-1 text-xs font-bold text-rose-700">{t('reverse.cancelled')}</span>}
                     </td>
-                    <td className="px-5 py-4 text-slate-700 whitespace-nowrap">
+                    <td className="strike px-5 py-4 whitespace-nowrap">
                       {format(new Date(row.payment_date), 'PP', { locale: dateLocale })}
                     </td>
-                    <td className="px-5 py-4 text-slate-600 whitespace-nowrap">
+                    <td className="strike px-5 py-4 whitespace-nowrap">
                       {row.period_month}/{row.period_year}
                     </td>
-                    <td className="px-5 py-4 font-mono text-xs text-slate-600">
+                    <td className="strike px-5 py-4 font-mono text-xs">
                       {row.document_no || row.payroll_no}
                     </td>
-                    <td className="px-5 py-4 font-bold text-emerald-700 whitespace-nowrap">
+                    <td className={`strike px-5 py-4 font-bold whitespace-nowrap ${row.reversed_at ? 'text-slate-400' : 'text-emerald-700'}`}>
                       {money(row.net_salary, row.currency_code)}
                     </td>
-                    <td className="px-5 py-4 text-slate-600">{row.cashbox_name ?? '—'}</td>
-                    <td className="px-5 py-4 text-slate-600 max-w-xs truncate" title={row.line_notes || row.run_notes || ''}>
+                    <td className="strike px-5 py-4">{row.cashbox_name ?? '—'}</td>
+                    <td className="px-5 py-4 text-slate-600 max-w-xs" title={row.line_notes || row.run_notes || ''}>
+                      {row.reversed_at && (
+                        <p className="mb-1 whitespace-normal text-xs font-bold text-rose-700">
+                          {t('reverse.info', { reason: row.reversal_reason || '—', by: row.reversed_by || '—', at: format(new Date(row.reversed_at), 'PPp', { locale: dateLocale }) })}
+                        </p>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate">{row.line_notes || row.run_notes || '—'}</span>
-                        {row.payment_type === 'SALARY' && row.payroll_run_id && (
+                        {row.payment_type === 'SALARY' && row.payroll_run_id && !row.reversed_at && (
                           <button
                             type="button"
-                            disabled={reversingId === row.payroll_run_id}
-                            onClick={async () => {
-                              const runId = row.payroll_run_id!;
-                              setReversingId(runId);
-                              setError(null);
-                              try {
-                                await reversePayrollRun(runId, `عكس دفعة راتب ${row.document_no || row.payroll_no || ''}`.trim());
-                                await load();
-                              } catch (e) {
-                                setError(e instanceof ApiRequestError ? e.message : 'تعذّر عكس الدفعة');
-                              } finally {
-                                setReversingId(null);
-                              }
-                            }}
-                            title="إلغاء / عكس دفعة الراتب"
-                            className="shrink-0 inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                            data-testid="reverse-salary"
+                            onClick={() => setReversing(row)}
+                            title={t('reverse.hint')}
+                            className="shrink-0 inline-flex min-h-9 items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
                           >
                             <RotateCcw className="w-3 h-3" />
-                            عكس
+                            {t('reverse.button')}
                           </button>
                         )}
                       </div>
@@ -256,7 +251,7 @@ export const PayrollSalaryLog = () => {
               <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-200">
                 <tr>
                   <td colSpan={5} className="px-5 py-4 text-slate-700">
-                    {t('totalRecords', { count: total })}
+                    {t('totalRecords', { count: activeTotal })}
                   </td>
                   <td colSpan={3} className="px-5 py-4">
                     {Object.entries(totalsByCurrency).map(([currency, sum]) => (
@@ -271,6 +266,33 @@ export const PayrollSalaryLog = () => {
           </table>
         </div>
       </div>
+
+      {reversing && (
+        <ReasonDialog
+          danger
+          title={t('reverse.title')}
+          confirmLabel={t('reverse.confirm')}
+          onClose={() => setReversing(null)}
+          onConfirm={async (reason) => {
+            await reversePayrollRun(reversing.payroll_run_id!, reason);
+            setReversing(null);
+            await load();
+          }}
+        >
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-slate-50 p-3">
+            <dt className="text-slate-500">{t('table.employeeName')}</dt><dd className="font-bold">{reversing.full_name}</dd>
+            <dt className="text-slate-500">{t('table.amount')}</dt><dd className="font-bold">{money(reversing.net_salary, reversing.currency_code)}</dd>
+            <dt className="text-slate-500">{t('table.cashbox')}</dt><dd className="font-bold">{reversing.cashbox_name ?? '—'}</dd>
+            <dt className="text-slate-500">{t('table.documentNo')}</dt><dd className="font-mono">{reversing.document_no}</dd>
+          </dl>
+          {(reversing.run_employees ?? 1) > 1 && (
+            <p role="note" className="rounded-lg bg-amber-50 p-3 font-bold text-amber-900">
+              {t('reverse.wholeRun', { count: reversing.run_employees ?? 0, total: money(reversing.run_total ?? 0, reversing.currency_code) })}
+            </p>
+          )}
+          <p className="text-slate-600">{t('reverse.effect')}</p>
+        </ReasonDialog>
+      )}
     </div>
   );
 };

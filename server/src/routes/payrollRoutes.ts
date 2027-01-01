@@ -1381,7 +1381,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const pageSize = Math.min(200, Math.max(1, parseInt(q.pageSize || '50', 10) || 50));
     const offset = (page - 1) * pageSize;
 
-    const salaryConds = ['l.company_id = $1', "pr.status = 'PAID'"];
+    const salaryConds = ['l.company_id = $1', "(pr.status = 'PAID' OR (pr.status = 'CANCELLED' AND pr.reversed_at IS NOT NULL))"];
     const advanceConds = ['a.company_id = $1'];
     const params: unknown[] = [companyId];
     let p = 2;
@@ -1435,12 +1435,19 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
                l.net_salary,
                l.notes AS line_notes,
                pr.currency_code,
-               cb.name AS cashbox_name,
-               pr.notes AS run_notes
+               CASE WHEN bb.id IS NOT NULL THEN concat_ws(' + ', cb.name, bb.name) ELSE cb.name END AS cashbox_name,
+               pr.notes AS run_notes,
+               pr.reversed_at,
+               pr.reversal_reason,
+               COALESCE(NULLIF(ru.full_name, ''), ru.username) AS reversed_by,
+               pr.total_net AS run_total,
+               (SELECT COUNT(*)::int FROM payroll_run_lines x WHERE x.payroll_run_id = pr.id AND x.company_id = pr.company_id) AS run_employees
         FROM payroll_run_lines l
         JOIN payroll_runs pr ON pr.id = l.payroll_run_id AND pr.company_id = l.company_id
         JOIN payroll_employees e ON e.id = l.employee_id AND e.company_id = l.company_id
         LEFT JOIN cashboxes cb ON cb.id = pr.paid_cashbox_id AND cb.company_id = l.company_id
+        LEFT JOIN cashboxes bb ON bb.id = pr.paid_bank_cashbox_id AND bb.company_id = l.company_id AND bb.id IS DISTINCT FROM pr.paid_cashbox_id
+        LEFT JOIN users ru ON ru.id = pr.reversed_by_user_id
         WHERE ${salaryConds.join(' AND ')}
       `);
     }
@@ -1463,7 +1470,12 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
                a.notes AS line_notes,
                a.currency_code,
                cb.name AS cashbox_name,
-               v.description AS run_notes
+               v.description AS run_notes,
+               NULL::timestamptz AS reversed_at,
+               NULL::text AS reversal_reason,
+               NULL::text AS reversed_by,
+               NULL::numeric AS run_total,
+               NULL::int AS run_employees
         FROM payroll_employee_advances a
         JOIN payroll_employees e ON e.id = a.employee_id AND e.company_id = a.company_id
         LEFT JOIN cashboxes cb ON cb.id = a.cashbox_id AND cb.company_id = a.company_id
@@ -1477,6 +1489,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         ok: true,
         data: [],
         total: 0,
+        activeTotal: 0,
         page,
         pageSize,
         totalsByCurrency: {},
@@ -1501,9 +1514,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         `SELECT COUNT(*)::text AS total FROM (${unionSql}) payments`,
         params,
       ),
-      pool.query<{ currency_code: string; total: string }>(
-        `SELECT currency_code, COALESCE(SUM(net_salary), 0)::text AS total
+      // C-069: الدفعة الملغاة تظهر في السجل ولا تدخل في أي مجموع.
+      pool.query<{ currency_code: string; total: string; n: number }>(
+        `SELECT currency_code, COALESCE(SUM(net_salary), 0)::text AS total, COUNT(*)::int AS n
          FROM (${unionSql}) payments
+         WHERE reversed_at IS NULL
          GROUP BY currency_code
          ORDER BY currency_code`,
         params,
@@ -1519,6 +1534,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       ok: true,
       data: rows.rows,
       total: Number(countRow.rows[0]?.total ?? 0),
+      activeTotal: totalsRows.rows.reduce((sum, row) => sum + row.n, 0),
       page,
       pageSize,
       totalsByCurrency,
@@ -2294,7 +2310,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     }
     const { companyId, sub: userId } = req.user!;
     const { id } = req.params as { id: string };
-    const reason = String((req.body as any)?.reason ?? 'إلغاء وعكس دفعة راتب').trim() || 'إلغاء وعكس دفعة راتب';
+    // C-069: العكس يعيد المال ويلغي المسير، فلا يمر بلا سبب يكتبه من نفّذه.
+    const reason = String((req.body as { reason?: unknown } | null)?.reason ?? '').trim().slice(0, 500);
+    if (reason.length < 3) return sendError(reply, 400, 'سبب عكس دفعة الراتب إلزامي (3 أحرف على الأقل)', 'VALIDATION');
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');

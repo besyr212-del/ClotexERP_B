@@ -37,5 +37,15 @@
   "paymentType": {
     "advance": "Avans",
     "salary": "Maaş"
+  },
+  "reverse": {
+    "button": "Geri al",
+    "hint": "Maaş ödemesini iptal et ve tutarı kasaya iade et",
+    "title": "Maaş ödemesini geri al",
+    "confirm": "Geri almayı onayla",
+    "effect": "Tutar kasaya iade edilir; ödeme kayıtta üstü çizili kalır ve toplamlara dahil edilmez.",
+    "wholeRun": "Bu ödeme {{count}} çalışanlı bir bordronun parçası. Geri alma bordronun tamamını kapsar: {{total}}.",
+    "cancelled": "İptal edildi",
+    "info": "Neden: {{reason}} — {{by}}, {{at}}"
   }
 }

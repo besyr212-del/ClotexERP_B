@@ -187,12 +187,12 @@ export async function getEmployeePayrollSummary(employeeId: string, year: number
   );
 }
 
-export async function reversePayrollRun(runId: string, reason?: string) {
+export async function reversePayrollRun(runId: string, reason: string) {
   return apiFetch<{ ok: boolean; data: { id: string; status: string; reversed: boolean } }>(
     `/api/payroll/runs/${encodeURIComponent(runId)}/reverse`,
     {
       method: 'POST',
-      body: JSON.stringify({ reason: reason || 'إلغاء وعكس دفعة راتب' }),
+      body: JSON.stringify({ reason }),
     },
   );
 }
@@ -400,6 +400,12 @@ export interface PayrollSalaryLogRow {
   currency_code: string;
   cashbox_name: string | null;
   run_notes: string | null;
+  /** C-069: دفعة عُكست: تظهر مشطوبة ولا تدخل في المجاميع. */
+  reversed_at: string | null;
+  reversal_reason: string | null;
+  reversed_by: string | null;
+  run_total: string | null;
+  run_employees: number | null;
 }
 
 export async function listPayrollSalaryLog(params: {
@@ -424,6 +430,7 @@ export async function listPayrollSalaryLog(params: {
     ok: boolean;
     data: PayrollSalaryLogRow[];
     total: number;
+    activeTotal: number;
     page: number;
     pageSize: number;
     totalsByCurrency: Record<string, number>;
