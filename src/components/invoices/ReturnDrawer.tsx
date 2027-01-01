@@ -182,7 +182,7 @@ export const ReturnDrawer = ({ returnId, showMoney: canPrice, busy, onClose, onC
               ))}
             </dl>
           </section>
-          <StatementMaterials summary={summary} currency={currency} showAmounts={showMoney} />
+          <StatementMaterials summary={summary} currency={currency} showAmounts={showMoney} unknownWeightLabel="—" />
           <StatementRolls groups={rowsByGroup} currency={currency} showAmounts={showMoney} noteOf={(line) => line.note ?? ''} cardsOnly />
         </div>
       )}

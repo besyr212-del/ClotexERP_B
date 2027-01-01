@@ -101,16 +101,17 @@ const Stat = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
-export const StatementMaterials = ({ summary, currency, showAmounts, shownTotal }: {
+export const StatementMaterials = ({ summary, currency, showAmounts, shownTotal, unknownWeightLabel }: {
   summary: FabricInvoiceSummary;
   currency: string;
   showAmounts: boolean;
   /** إجمالي الفاتورة المعروض بجانب الملخص: ما ساواه من مجاميع الخامات لا يُعاد. */
   shownTotal?: number;
+  unknownWeightLabel?: string;
 }) => {
   const { t } = useTranslation('invoiceStatement');
   const { totals, groups } = summary;
-  const kilos = (x: { netKg?: number; totalKg: number; unknownWeightCount?: number }) => { const kg = x.netKg ?? x.totalKg; return weightText(formatNumber(kg), !(kg > 0), x.unknownWeightCount ?? 0, t('view.weightUnknown')); };
+  const kilos = (x: { netKg?: number; totalKg: number; unknownWeightCount?: number }) => { const kg = x.netKg ?? x.totalKg; return weightText(formatNumber(kg), !(kg > 0), x.unknownWeightCount ?? 0, unknownWeightLabel ?? t('view.weightUnknown')); };
   /** الرقم وحده معزول الاتجاه؛ أما «غير معروف» فنص عادي. */
   const kilosNode = (x: Parameters<typeof kilos>[0]) => (x.unknownWeightCount ? <bdi>{kilos(x)}</bdi> : <Num>{kilos(x)}</Num>);
   const repeated = (amount: number) => shownTotal !== undefined && Math.abs(amount - shownTotal) < 0.005;
@@ -225,6 +226,13 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
                   </span>
                   <span className="text-end">
                     <span className="flex items-center justify-end gap-1.5 whitespace-nowrap text-2xl font-extrabold leading-tight text-[#242333]"><Num>{formatNumber(soldOf(line))}</Num><UnitBadge unit={unitOf(line)} /></span>
+                    {cardsOnly && unitOf(line) !== 'kg' && (
+                      statementQuantity(line).kg > 0
+                        ? <span className="block text-xs font-semibold text-[#68657A]"><Num>{formatNumber(statementQuantity(line).kg)}</Num> {t('unit.kg')}</span>
+                        : line.weightDashWhenUnknown
+                          ? <span className="block text-xs font-semibold text-[#68657A]">{t('view.weight')}: —</span>
+                          : null
+                    )}
                     {returnedOf(line)}
                   </span>
                   <span className="col-span-2 flex flex-wrap items-center gap-x-1">
@@ -264,7 +272,7 @@ export const StatementRolls = ({ groups, currency, showAmounts, noteOf, onNote, 
                     <td className="font-semibold"><span className="inline-flex items-center gap-0.5 whitespace-nowrap"><Num>{line.barcode || '—'}</Num><CopyBarcodeButton barcode={line.barcode ?? ''} /></span>{originalOf(line)}{lotOf(line)}</td>
                     <td>{colorOf(line)}</td>
                     <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5 text-xl font-extrabold text-[#242333]"><Num>{formatNumber(soldOf(line))}</Num><UnitBadge unit={unitOf(line)} /></span>{returnedOf(line)}</td>
-                    <td className="whitespace-nowrap">{unitOf(line) === 'kg' ? '—' : cutWeightUnknown(line) ? <span className="text-[#68657A]">{t('view.weightUnknown')}</span> : <Num>{formatNumber(statementQuantity(line).kg)}</Num>}</td>
+                    <td className="whitespace-nowrap">{unitOf(line) === 'kg' || line.weightDashWhenUnknown ? '—' : cutWeightUnknown(line) ? <span className="text-[#68657A]">{t('view.weightUnknown')}</span> : <Num>{formatNumber(statementQuantity(line).kg)}</Num>}</td>
                     {showAmounts && <td className="whitespace-nowrap font-bold text-[#54349A]"><Num>{formatNumber(line.total)}</Num></td>}
                     <td className="min-w-[130px]">{noteField(line)}</td>
                   </tr>

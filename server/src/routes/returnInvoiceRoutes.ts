@@ -292,7 +292,22 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
               -- بيانات التوب/الخامة كاملة (كما بفاتورة البيع/الشراء) لا الوصف فقط
               fr.barcode AS roll_barcode,
               NULLIF(COALESCE(fr.lot_no, fr.batch_no), '') AS roll_lot_no,
-              fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm, fr.actual_weight_kg AS roll_weight_kg,
+              fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
+              CASE
+                WHEN $3::text = 'DRAFT' THEN COALESCE(NULLIF(fr.actual_weight_kg, 0), NULLIF(fr.calculated_weight_kg, 0))
+                ELSE (
+                  SELECT ABS(im.weight_delta_kg)
+                  FROM inventory_movements im
+                  WHERE im.company_id = l.company_id
+                    AND im.reference_type = 'RETURN_INVOICE'
+                    AND im.reference_id = l.return_invoice_id
+                    AND im.roll_id = l.fabric_roll_id
+                    AND im.weight_delta_kg IS NOT NULL
+                    AND ABS(im.weight_delta_kg) > 0
+                  ORDER BY im.created_at DESC, im.id DESC
+                  LIMIT 1
+                )
+              END AS roll_weight_kg,
               fi.name AS item_name, fi.internal_code AS item_internal_code, fi.supplier_code AS item_supplier_code,
               fc.name_ar AS color_name, fc.color_code AS color_code
        FROM return_invoice_lines l
@@ -300,7 +315,7 @@ export const returnInvoiceRoutes: FastifyPluginAsync = async (app) => {
        LEFT JOIN fabric_items  fi ON fi.id = COALESCE(fr.item_id, l.fabric_item_id) AND fi.company_id = l.company_id
        LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
        WHERE l.return_invoice_id = $1 AND l.company_id = $2 ORDER BY l.id ASC`,
-      [id, companyId],
+      [id, companyId, String(head.rows[0].status ?? '')],
     );
 
     const je = await pool.query(

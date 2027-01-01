@@ -188,6 +188,7 @@ export function renderInvoiceStatementA4Html(opts: {
     meters: number;
     kg: number;
     weightUnknown: boolean;
+    weightDash: boolean;
     colorCode: string;
     colorName: string;
     total: number;
@@ -228,6 +229,7 @@ export function renderInvoiceStatementA4Html(opts: {
       meters,
       kg: q.kg,
       weightUnknown: cutWeightUnknown(item as never),
+      weightDash: Boolean((item as { weightDashWhenUnknown?: boolean }).weightDashWhenUnknown),
       colorCode: normalizeText(item.colorCode, ''),
       colorName: normalizeText(item.colorName, ''),
       total: Number(item.total || 0),
@@ -432,8 +434,10 @@ export function renderInvoiceStatementA4Html(opts: {
         kg: formatAr(lines.reduce((sum, l) => sum + (l.unit === 'kg' ? l.kg - l.returnedKg : 0), 0)),
       }))}</span>`
     : '';
-  /** قطعة مقصوصة بلا وزن معروف: «غير معروف» لا صفر، والمجموع يذكر عددها. */
+  /** قطعة مقصوصة بلا وزن معروف: «غير معروف» لا صفر، وسطر مرتجع بلا وزن مسجّل: «—» لا صفر. */
   const kgCell = (kg: number, rows: Line[], suffix = '') => {
+    const dashOnly = rows.length > 0 && rows.every((l) => l.weightDash);
+    if (dashOnly && !(kg > 0)) return '—';
     const unknown = rows.filter((l) => l.weightUnknown).length;
     const label = escapeHtml(t('invoiceStatement.weightUnknown'));
     if (unknown && !(kg > 0)) return label;

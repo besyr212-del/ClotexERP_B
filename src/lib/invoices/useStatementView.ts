@@ -22,7 +22,7 @@ export const useStatementView = (invoice: Invoice | null) => {
         // سطر الكيلو: الكمية = الوزن (الملخص يعدّها كيلوغرامات لا أمتاراً)
         lengthMeters: item.unitType === 'kg' ? item.quantity : statementQuantity(item).meters,
         weightKg: statementQuantity(item).kg,
-        weightUnknown: cutWeightUnknown(item),
+        weightUnknown: cutWeightUnknown(item) || Boolean(item.weightDashWhenUnknown),
         pricePerMeter: item.unitPrice,
         lineTotal: item.total,
         returnedQuantity: item.returnedQuantity,

@@ -155,6 +155,8 @@ export interface InvoiceItem {
   colorName?: string;
   weight?: number;
   weightKg?: number;
+  /** سطر مرتجع بلا وزن مسجّل: يُعرض «—» بدلاً من صفر. */
+  weightDashWhenUnknown?: boolean;
   widthCm?: number;
   gsm?: number;
   barcode?: string;
