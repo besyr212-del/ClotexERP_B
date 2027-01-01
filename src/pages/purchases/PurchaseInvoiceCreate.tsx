@@ -163,25 +163,29 @@ export function PurchaseInvoiceCreate() {
     if (!branchLoaded) return;
     setErr('');
     try {
-      if (!supplierId) throw new Error('اختر المورد');
-      if (!supplierInvoiceNo.trim()) throw new Error('أدخل رقم فاتورة المورد');
+      const validationErr = validatePurchaseInvoiceCreateForm(
+        {
+          supplierId,
+          supplierInvoiceNo,
+          lines,
+          opWhDefault,
+          hasOperatingWarehouses: opWhs.length > 0,
+          discountN,
+          subtotal,
+          payMethod,
+          total,
+          confirm,
+          cashboxId,
+          currency,
+          effectiveManualRate,
+          rate,
+        },
+        tInv,
+      );
+      if (validationErr) throw new Error(validationErr);
       const valid = lines;
-      if (!valid.length) throw new Error('أضف بنداً واحداً على الأقل من القائمة');
-      for (const [i, l] of valid.entries()) {
-        const unit = normalizePurchaseUnit(l.unit, l.kind);
-        if (!l.name.trim()) throw new Error(`البند ${i + 1}: اسم المادة مطلوب`);
-        if (!(VALID_UNITS as readonly string[]).includes(unit)) throw new Error(`البند ${i + 1}: وحدة القياس غير صالحة`);
-        if (!(Number(l.qty) > 0)) throw new Error(`البند ${i + 1}: الكمية مطلوبة`);
-        if (!(Number(l.price) >= 0) || l.price === '') throw new Error(`البند ${i + 1}: سعر الوحدة مطلوب`);
-        if (l.kind === 'OTHER' && !(l.opWhId || opWhDefault) && opWhs.length > 0) throw new Error(`البند ${i + 1}: اختر المستودع التشغيلي`);
-        if (l.kind === 'FABRIC' && unit === 'kg' && !(Number(l.widthCm) > 0 && Number(l.gsm) > 0)) throw new Error(`البند ${i + 1}: القماش بالكيلو يتطلب العرض والوزن النوعي (gsm)`);
-      }
-      if (discountN > subtotal) throw new Error('الخصم لا يمكن أن يتجاوز مجموع البنود');
-      if (payMethod === 'CASH' && !(total > 0)) throw new Error('الفاتورة النقدية تتطلب إجمالياً أكبر من صفر');
-      if (confirm && payMethod === 'CASH' && !cashboxId) throw new Error('اختر الصندوق الذي دُفع منه نقداً');
       const noConversion = nativeEgpRateIgnored || (currency !== 'USD' && !effectiveManualRate);
       const rateN = Number(rate);
-      if (currency !== 'USD' && effectiveManualRate && !(rateN > 0)) throw new Error('أدخل سعر الصرف اليدوي');
       setBusy(true);
       const payload: PurchaseInvoiceCreatePayload = {
         invoiceNo: '-', supplierId, supplierInvoiceNo: supplierInvoiceNo.trim(), invoiceDate: date, warehouseId: warehouseId || null, currencyCode: currency,
@@ -204,17 +208,17 @@ export function PurchaseInvoiceCreate() {
       showToast({
         type: 'success',
         message: isConfirmed
-          ? `تم حفظ واعتماد الفاتورة ${res.data.invoiceNo}`
-          : `تم حفظ المسودة بانتظار التسعير والاعتماد ${res.data.invoiceNo}`,
+          ? tInv('purchaseCreate.toast.savedAndConfirmed', { no: res.data.invoiceNo })
+          : tInv('purchaseCreate.toast.draftSavedPendingPricing', { no: res.data.invoiceNo }),
       });
       nav('/invoices/purchases');
-    } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر الحفظ'); } finally { setBusy(false); }
+    } catch (e) { setErr(e instanceof Error ? e.message : tInv('purchaseCreate.err.saveFailed')); } finally { setBusy(false); }
   };
 
   const addFromCatalog = (id: string) => {
     const c = catalog.find((x) => x.id === id);
     if (!c) return;
-    if (lines.some((l) => l.catalogItemId === c.id)) { setErr('هذا البند مضاف مسبقاً في الفاتورة — عدّل كميته'); return; }
+    if (lines.some((l) => l.catalogItemId === c.id)) { setErr(tInv('purchaseCreate.err.duplicateCatalogLine')); return; }
     setErr(''); setLines((ls) => [...ls, fromCatalog(c)]);
   };
   const byKind = (k: Kind) => catalog.filter((c) => c.materialKind === k);
@@ -338,52 +342,117 @@ export function PurchaseInvoiceCreate() {
   </div>;
 }
 
+export function validatePurchaseInvoiceCreateForm(
+  params: {
+    supplierId: string;
+    supplierInvoiceNo: string;
+    lines: ReadonlyArray<Pick<Line, 'kind' | 'unit' | 'name' | 'qty' | 'price' | 'opWhId' | 'widthCm' | 'gsm'>>;
+    opWhDefault: string;
+    hasOperatingWarehouses: boolean;
+    discountN: number;
+    subtotal: number;
+    payMethod: 'CASH' | 'CREDIT';
+    total: number;
+    confirm: boolean;
+    cashboxId: string;
+    currency: string;
+    effectiveManualRate: boolean;
+    rate: string;
+  },
+  tInv: (key: string, opts?: Record<string, unknown>) => string,
+): string | null {
+  const {
+    supplierId,
+    supplierInvoiceNo,
+    lines,
+    opWhDefault,
+    hasOperatingWarehouses,
+    discountN,
+    subtotal,
+    payMethod,
+    total,
+    confirm,
+    cashboxId,
+    currency,
+    effectiveManualRate,
+    rate,
+  } = params;
+  if (!supplierId) return tInv('purchaseCreate.err.selectSupplier');
+  if (!supplierInvoiceNo.trim()) return tInv('purchaseCreate.err.enterSupplierInvoiceNo');
+  if (!lines.length) return tInv('purchaseCreate.err.addAtLeastOneLine');
+  for (const [i, l] of lines.entries()) {
+    const n = i + 1;
+    const unit = normalizePurchaseUnit(l.unit, l.kind);
+    if (!l.name.trim()) return tInv('purchaseCreate.err.lineNameRequired', { n });
+    if (!(VALID_UNITS as readonly string[]).includes(unit)) return tInv('purchaseCreate.err.lineInvalidUnit', { n });
+    if (!(Number(l.qty) > 0)) return tInv('purchaseCreate.err.lineQtyRequired', { n });
+    if (!(Number(l.price) >= 0) || l.price === '') return tInv('purchaseCreate.err.lineUnitPriceRequired', { n });
+    if (l.kind === 'OTHER' && !(l.opWhId || opWhDefault) && hasOperatingWarehouses) {
+      return tInv('purchaseCreate.err.lineSelectOpWarehouse', { n });
+    }
+    if (l.kind === 'FABRIC' && unit === 'kg' && !(Number(l.widthCm) > 0 && Number(l.gsm) > 0)) {
+      return tInv('purchaseCreate.err.lineFabricKgNeedsWidthAndGsm', { n });
+    }
+  }
+  if (discountN > subtotal) return tInv('purchaseCreate.err.discountExceedsSubtotal');
+  if (payMethod === 'CASH' && !(total > 0)) return tInv('purchaseCreate.err.cashRequiresPositiveTotal');
+  if (confirm && payMethod === 'CASH' && !cashboxId) return tInv('purchaseCreate.err.selectCashbox');
+  if (currency !== 'USD' && effectiveManualRate && !(Number(rate) > 0)) {
+    return tInv('purchaseCreate.err.enterManualRate');
+  }
+  return null;
+}
+
 /** إضافة بند إلى القائمة المرجعية (يُمنع التكرار بالاسم/الكود/اللون). المواد الأخرى تُربط بمستودع تشغيلي. */
-function NewCatalogItemDialog({ opWhs, onClose, onCreated, onWhCreated }: { opWhs: OperatingWarehouse[]; onClose: () => void; onCreated: (c: CatalogItem) => void; onWhCreated: (w: OperatingWarehouse) => void }) {
-  const [kind, setKind] = useState<Kind>('FABRIC'), [unit, setUnit] = useState<Unit>('meter'), [name, setName] = useState('');
+export function NewCatalogItemDialog({ opWhs, onClose, onCreated, onWhCreated, initialKind = 'FABRIC' }: { opWhs: OperatingWarehouse[]; onClose: () => void; onCreated: (c: CatalogItem) => void; onWhCreated: (w: OperatingWarehouse) => void; initialKind?: Kind }) {
+  const { t: tInv, i18n } = useTranslation('invoices');
+  const isTr = i18n.language === 'tr';
+  const K = isTr ? KIND_TR : KIND;
+  const UL = isTr ? UNIT_LABEL_TR : UNIT_LABEL;
+  const [kind, setKind] = useState<Kind>(initialKind), [unit, setUnit] = useState<Unit>(UNITS[initialKind][0]), [name, setName] = useState('');
   const [designCode, setDesignCode] = useState(''), [colorName, setColorName] = useState(''), [colorCode, setColorCode] = useState(''), [widthCm, setWidthCm] = useState(''), [gsm, setGsm] = useState('');
   const [opWh, setOpWh] = useState(''), [newWh, setNewWh] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('');
   const pickKind = (k: Kind) => { setKind(k); setUnit(UNITS[k][0]); };
   const addWh = async () => {
     if (!newWh.trim()) return;
     try { const w = await createOperatingWarehouse({ name: newWh.trim() }); onWhCreated({ id: w.id, name: w.name, notes: null, isActive: true, items: 0 }); setOpWh(w.id); setNewWh(''); }
-    catch (e) { setErr(e instanceof Error ? e.message : 'تعذر إنشاء المستودع'); }
+    catch (e) { setErr(e instanceof Error ? e.message : tInv('purchaseCreate.catalogDialog.createWarehouseFailed')); }
   };
   const save = async () => {
     setErr(''); setBusy(true);
     try {
       const c = await createCatalogItem({ materialKind: kind, name: name.trim(), defaultUnit: normalizePurchaseUnit(unit, kind), designCode: designCode.trim() || null, colorName: colorName.trim() || null, colorCode: colorCode.trim() || null, widthCm: Number(widthCm) || null, gsm: Number(gsm) || null, operatingWarehouseId: kind === 'OTHER' ? opWh || null : null });
       onCreated(c);
-    } catch (e) { setErr(e instanceof Error ? e.message : 'تعذر الحفظ'); } finally { setBusy(false); }
+    } catch (e) { setErr(e instanceof Error ? e.message : tInv('purchaseCreate.err.saveFailed')); } finally { setBusy(false); }
   };
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" dir="rtl" onClick={onClose}>
+  const dialogNode = (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3" dir={isTr ? 'ltr' : 'rtl'} onClick={onClose}>
       <form
         autoComplete="off"
         onSubmit={(e) => { e.preventDefault(); if (!busy && name.trim()) void save(); }}
         className="max-h-[92vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <b className="text-lg">إضافة بند للقائمة المرجعية</b>
+        <b className="text-lg">{tInv('purchaseCreate.catalogDialog.title')}</b>
         <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-xs font-bold text-slate-600">نوع المادة<select value={kind} onChange={(e) => pickKind(e.target.value as Kind)} className={`${inp} mt-1 font-normal`}>{(Object.keys(KIND) as Kind[]).map((k) => <option key={k} value={k}>{KIND[k]}</option>)}</select></label>
-          <label className="text-xs font-bold text-slate-600">الوحدة الافتراضية<select value={normalizePurchaseUnit(unit, kind)} onChange={(e) => setUnit(normalizePurchaseUnit(e.target.value, kind))} className={`${inp} mt-1 font-normal`}>{UNITS[kind].map((u) => <option key={u} value={u}>{UNIT_LABEL[u]}</option>)}</select></label>
-          <label className="text-xs font-bold text-slate-600 sm:col-span-2">الاسم<input value={name} onChange={(e) => setName(e.target.value)} className={`${inp} mt-1 font-normal`} autoFocus /></label>
+          <label className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.materialKind')}<select value={kind} onChange={(e) => pickKind(e.target.value as Kind)} className={`${inp} mt-1 font-normal`}>{(Object.keys(KIND) as Kind[]).map((k) => <option key={k} value={k}>{K[k]}</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.defaultUnit')}<select value={normalizePurchaseUnit(unit, kind)} onChange={(e) => setUnit(normalizePurchaseUnit(e.target.value, kind))} className={`${inp} mt-1 font-normal`}>{UNITS[kind].map((u) => <option key={u} value={u}>{UL[u]}</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-600 sm:col-span-2">{tInv('purchaseCreate.catalogDialog.name')}<input value={name} onChange={(e) => setName(e.target.value)} className={`${inp} mt-1 font-normal`} autoFocus /></label>
           {kind !== 'OTHER' && <>
-            <label className="text-xs font-bold text-slate-600">كود الخامة / التصميم<input value={designCode} onChange={(e) => setDesignCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-            <label className="text-xs font-bold text-slate-600">اللون<input value={colorName} onChange={(e) => setColorName(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
-            <label className="text-xs font-bold text-slate-600">كود اللون<input value={colorCode} onChange={(e) => setColorCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
+            <label className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.designCode')}<input value={designCode} onChange={(e) => setDesignCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+            <label className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.colorName')}<input value={colorName} onChange={(e) => setColorName(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
+            <label className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.colorCode')}<input value={colorCode} onChange={(e) => setColorCode(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
           {kind === 'FABRIC' && <>
-            <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">عرض التوب (سم)<input key="catalog-width-cm" id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
-            <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">الوزن النوعي gsm<input key="catalog-gsm" id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
+            <label htmlFor="catalog-width-cm" className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.widthCm')}<input key="catalog-width-cm" id="catalog-width-cm" name="catalogWidthCm" type="number" autoComplete="off" min="0" value={widthCm} onChange={(e) => setWidthCm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+            <label htmlFor="catalog-gsm" className="text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.gsm')}<input key="catalog-gsm" id="catalog-gsm" name="catalogGsm" type="number" autoComplete="off" min="0" value={gsm} onChange={(e) => setGsm(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label></>}
         </div>
         {kind === 'OTHER' && <div className="space-y-2 rounded-xl bg-slate-50 p-3">
-          <label className="block text-xs font-bold text-slate-600">المستودع التشغيلي (تدخله هذه المادة عند الاستلام)<select value={opWh} onChange={(e) => setOpWh(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">— بلا مستودع —</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
-          <div className="flex gap-2"><input value={newWh} onChange={(e) => setNewWh(e.target.value)} placeholder="أو أنشئ مستودعاً تشغيلياً جديداً" className={`${inp} font-normal`} /><button type="button" onClick={() => void addWh()} className="shrink-0 rounded-lg border bg-white px-3 text-xs font-bold">إنشاء</button></div></div>}
+          <label className="block text-xs font-bold text-slate-600">{tInv('purchaseCreate.catalogDialog.opWarehouseLabel')}<select value={opWh} onChange={(e) => setOpWh(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{tInv('purchaseCreate.catalogDialog.noWarehouseOption')}</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+          <div className="flex gap-2"><input value={newWh} onChange={(e) => setNewWh(e.target.value)} placeholder={tInv('purchaseCreate.catalogDialog.newWarehousePlaceholder')} className={`${inp} font-normal`} /><button type="button" onClick={() => void addWh()} className="shrink-0 rounded-lg border bg-white px-3 text-xs font-bold">{tInv('purchaseCreate.catalogDialog.createBtn')}</button></div></div>}
         {err && <p role="alert" className="rounded-lg bg-rose-50 p-2 text-sm font-bold text-rose-700">{err}</p>}
-        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-sm font-bold">إلغاء</button><button type="submit" disabled={busy || !name.trim()} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? '...' : 'حفظ وإضافة للفاتورة'}</button></div>
+        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded-xl border px-4 py-2 text-sm font-bold">{tInv('purchaseCreate.catalogDialog.cancelBtn')}</button><button type="submit" disabled={busy || !name.trim()} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? '...' : tInv('purchaseCreate.catalogDialog.saveAndAddBtn')}</button></div>
       </form>
-    </div>,
-    document.body,
+    </div>
   );
+  return typeof document !== 'undefined' ? createPortal(dialogNode, document.body) : dialogNode;
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
 
 export type FinanceFormState = {
@@ -59,6 +60,7 @@ export const EmployeeFinanceFields: React.FC<{
   editing: boolean;
   currency: string;
 }> = ({ value, onChange, baseSalary, onBaseSalary, baseSharePercent, birthDate, editing, currency }) => {
+  const { t } = useTranslation('hrEmployees');
   const [banks, setBanks] = useState<Array<{ id: string; name: string }>>([]);
   useEffect(() => {
     void listCashboxes({ active: true })
@@ -88,41 +90,41 @@ export const EmployeeFinanceFields: React.FC<{
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-slate-200 p-3">
-        <h4 className="mb-2 text-sm font-black text-slate-800">الهوية والتأمين</h4>
+        <h4 className="mb-2 text-sm font-black text-slate-800">{t('finance.identitySectionTitle')}</h4>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <Field label="الرقم الوطني"><input value={value.nationalId} onChange={(e) => set('nationalId', e.target.value)} className={inputCls} dir="ltr" /></Field>
-          <Field label="الرقم التأميني"><input value={value.insuranceNo} onChange={(e) => set('insuranceNo', e.target.value)} className={inputCls} dir="ltr" /></Field>
-          <Field label="الجنسية"><input value={value.nationality} onChange={(e) => set('nationality', e.target.value)} className={inputCls} /></Field>
-          <Field label="العمر (من تاريخ الميلاد)">
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-slate-700">{age == null ? '— أدخل تاريخ الميلاد' : `${age} سنة`}</div>
+          <Field label={t('finance.nationalId')}><input value={value.nationalId} onChange={(e) => set('nationalId', e.target.value)} className={inputCls} dir="ltr" /></Field>
+          <Field label={t('finance.insuranceNo')}><input value={value.insuranceNo} onChange={(e) => set('insuranceNo', e.target.value)} className={inputCls} dir="ltr" /></Field>
+          <Field label={t('finance.nationality')}><input value={value.nationality} onChange={(e) => set('nationality', e.target.value)} className={inputCls} /></Field>
+          <Field label={t('finance.ageFromBirth')}>
+            <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-bold text-slate-700">{age == null ? t('finance.ageMissingBirth') : t('finance.ageYears', { age })}</div>
           </Field>
         </div>
       </div>
 
       <div className="rounded-lg border border-slate-200 p-3">
-        <h4 className="mb-2 text-sm font-black text-slate-800">طريقة القبض</h4>
+        <h4 className="mb-2 text-sm font-black text-slate-800">{t('finance.payMethodSectionTitle')}</h4>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <Field label="الطريقة">
+          <Field label={t('finance.methodLabel')}>
             <select value={value.payMode} onChange={(e) => set('payMode', e.target.value as FinanceFormState['payMode'])} className={`${inputCls} bg-white`}>
-              <option value="CASH">نقداً</option>
-              <option value="BANK">تحويل بنكي</option>
-              <option value="SPLIT">تقسيم بين النقد والتحويل</option>
+              <option value="CASH">{t('finance.payMode.CASH')}</option>
+              <option value="BANK">{t('finance.payMode.BANK')}</option>
+              <option value="SPLIT">{t('finance.payMode.SPLIT')}</option>
             </select>
           </Field>
           {value.payMode !== 'CASH' && (
             <>
-              <Field label="البنك (من الحسابات البنكية المعرّفة)">
+              <Field label={t('finance.bankLabel')}>
                 <select value={value.bankCashboxId} onChange={(e) => set('bankCashboxId', e.target.value)} className={`${inputCls} bg-white`}>
-                  <option value="">— اختر البنك —</option>
+                  <option value="">{t('finance.chooseBank')}</option>
                   {banks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
-                {!banks.length && <p className="mt-1 text-xs font-bold text-amber-700">لا توجد حسابات بنكية معرّفة؛ عرّفها من الخزينة (نوع الحساب: بنك).</p>}
+                {!banks.length && <p className="mt-1 text-xs font-bold text-amber-700">{t('finance.noBanksWarning')}</p>}
               </Field>
-              <Field label="رقم الحساب"><input value={value.bankAccountNo} onChange={(e) => set('bankAccountNo', e.target.value)} className={inputCls} dir="ltr" /></Field>
+              <Field label={t('finance.bankAccountNo')}><input value={value.bankAccountNo} onChange={(e) => set('bankAccountNo', e.target.value)} className={inputCls} dir="ltr" /></Field>
             </>
           )}
           {value.payMode === 'SPLIT' && (
-            <Field label={`مبلغ التحويل البنكي الشهري (${currency}) — والباقي نقداً`}>
+            <Field label={t('finance.splitBankAmountLabel', { currency })}>
               <input type="number" min="0" value={value.splitBankAmount} onChange={(e) => set('splitBankAmount', e.target.value)} className={inputCls} dir="ltr" />
             </Field>
           )}
@@ -130,42 +132,42 @@ export const EmployeeFinanceFields: React.FC<{
       </div>
 
       <div className="rounded-lg border border-slate-200 p-3">
-        <h4 className="mb-1 text-sm font-black text-slate-800">بنية الأجر</h4>
-        <p className="mb-2 text-xs text-slate-500">الأجر الشامل هو الأساس لأجر اليوم (÷ 30) والغياب والإضافي. الحوافز داخل الشامل ولا تُضاف فوقه.</p>
+        <h4 className="mb-1 text-sm font-black text-slate-800">{t('finance.wageSectionTitle')}</h4>
+        <p className="mb-2 text-xs text-slate-500">{t('finance.wageSectionHint')}</p>
         <div className="mb-3 flex flex-wrap gap-4 text-sm font-bold">
           <label className="inline-flex items-center gap-2">
             <input type="radio" disabled={lockWage} checked={value.wageMode === 'COMPREHENSIVE'} onChange={() => set('wageMode', 'COMPREHENSIVE')} />
-            أُدخل الأجر الشامل (تُشتق المكوّنات بنسبة الأساسي)
+            {t('finance.wageMode.COMPREHENSIVE')}
           </label>
           <label className="inline-flex items-center gap-2">
             <input type="radio" disabled={lockWage} checked={value.wageMode === 'COMPONENTS'} onChange={() => set('wageMode', 'COMPONENTS')} />
-            أُدخل المكوّنات (يُحسب الشامل منها)
+            {t('finance.wageMode.COMPONENTS')}
           </label>
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {value.wageMode === 'COMPREHENSIVE' ? (
-            <Field label="الأجر الشامل">
+            <Field label={t('finance.comprehensiveWage')}>
               <input type="number" min="0" disabled={lockWage} value={baseSalary} onChange={(e) => onBaseSalary(e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" />
             </Field>
           ) : (
             <>
-              <Field label="الأجر الأساسي"><input type="number" min="0" disabled={lockWage} value={value.basicWage} onChange={(e) => set('basicWage', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
-              <Field label="حافز الانتظام"><input type="number" min="0" disabled={lockWage} value={value.regularityIncentive} onChange={(e) => set('regularityIncentive', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
-              <Field label="حافز الجودة"><input type="number" min="0" disabled={lockWage} value={value.qualityIncentive} onChange={(e) => set('qualityIncentive', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
+              <Field label={t('finance.basicWage')}><input type="number" min="0" disabled={lockWage} value={value.basicWage} onChange={(e) => set('basicWage', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
+              <Field label={t('finance.regularityIncentive')}><input type="number" min="0" disabled={lockWage} value={value.regularityIncentive} onChange={(e) => set('regularityIncentive', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
+              <Field label={t('finance.qualityIncentive')}><input type="number" min="0" disabled={lockWage} value={value.qualityIncentive} onChange={(e) => set('qualityIncentive', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
             </>
           )}
-          <Field label="بدل الانتقال"><input type="number" min="0" disabled={lockWage} value={value.transportAllowance} onChange={(e) => set('transportAllowance', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
-          <Field label="البدلات الأخرى"><input type="number" min="0" disabled={lockWage} value={value.otherAllowances} onChange={(e) => set('otherAllowances', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
+          <Field label={t('finance.transportAllowance')}><input type="number" min="0" disabled={lockWage} value={value.transportAllowance} onChange={(e) => set('transportAllowance', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
+          <Field label={t('finance.otherAllowances')}><input type="number" min="0" disabled={lockWage} value={value.otherAllowances} onChange={(e) => set('otherAllowances', e.target.value)} className={`${inputCls} disabled:bg-slate-100`} dir="ltr" /></Field>
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 text-xs md:grid-cols-6">
-          <div><div className="text-slate-500">الأساسي</div><b>{calc.basic.toLocaleString()}</b></div>
-          <div><div className="text-slate-500">بدل الانتقال</div><b>{calc.transport.toLocaleString()}</b></div>
-          <div><div className="text-slate-500">بدلات أخرى</div><b>{calc.other.toLocaleString()}</b></div>
-          <div><div className="text-slate-500">حافز الانتظام</div><b>{calc.regularity.toLocaleString()}</b></div>
-          <div><div className="text-slate-500">حافز الجودة</div><b>{calc.quality.toLocaleString()}</b></div>
-          <div><div className="text-slate-500">الأجر الشامل</div><b className="text-emerald-700">{calc.comprehensive.toLocaleString()} {currency}</b></div>
+          <div><div className="text-slate-500">{t('finance.summaryBasic')}</div><b>{calc.basic.toLocaleString()}</b></div>
+          <div><div className="text-slate-500">{t('finance.transportAllowance')}</div><b>{calc.transport.toLocaleString()}</b></div>
+          <div><div className="text-slate-500">{t('finance.summaryOtherAllowances')}</div><b>{calc.other.toLocaleString()}</b></div>
+          <div><div className="text-slate-500">{t('finance.regularityIncentive')}</div><b>{calc.regularity.toLocaleString()}</b></div>
+          <div><div className="text-slate-500">{t('finance.qualityIncentive')}</div><b>{calc.quality.toLocaleString()}</b></div>
+          <div><div className="text-slate-500">{t('finance.comprehensiveWage')}</div><b className="text-emerald-700">{calc.comprehensive.toLocaleString()} {currency}</b></div>
         </div>
-        {lockWage && <p className="mt-2 text-xs font-bold text-indigo-700">لتغيير أجر موظف قائم استخدم «تسجيل تغيير أجر» (زيادة سنوية أو تعديل راتب بتاريخ سريان)؛ تبقى الفترات السابقة كما هي.</p>}
+        {lockWage && <p className="mt-2 text-xs font-bold text-indigo-700">{t('finance.lockWageNotice')}</p>}
       </div>
     </div>
   );
