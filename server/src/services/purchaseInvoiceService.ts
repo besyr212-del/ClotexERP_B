@@ -2135,9 +2135,20 @@ async function syncExistingPurchaseRoll(
   // السطر لم يتغير عمّا هو محفوظ بالفاتورة: خامة التوب ولونه الحاليان يبقيان، فقد يكونان صُحّحا بعد الفاتورة
   const saved = ((savedLine?.metadata as Record<string, unknown> | null | undefined) ?? {}) as Record<string, unknown>;
   const untouched = (value: string, savedValue: unknown, current: string | null) => same(cleanText(savedValue) || current, value);
+  const sentDesignCode = cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode);
+  const savedDesignCode = cleanText(saved.designCode ?? saved.dsamNumber ?? saved.articleCode);
+  const currentRollCodes = [
+    commercialItemCode(roll.internal_code, roll.supplier_code),
+    commercialItemCode(roll.internal_code, null),
+    roll.internal_code,
+    roll.supplier_code,
+  ];
+  const savedDesignUntouched = savedDesignCode
+    ? same(savedDesignCode, sentDesignCode)
+    : (!sentDesignCode || currentRollCodes.some((c) => Boolean(c && c.trim()) && same(c, sentDesignCode)));
   const savedItemUntouched = Boolean(savedLine)
     && untouched(materialName, cleanText(saved.materialName ?? saved.fabricName) || savedLine?.description, roll.item_name)
-    && untouched(cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode), saved.designCode ?? saved.dsamNumber ?? saved.articleCode, commercialItemCode(roll.internal_code, roll.supplier_code));
+    && savedDesignUntouched;
   const savedColorUntouched = colorUntouched ?? (savedItemUntouched
     && untouched(colorName, saved.colorName ?? saved.fabricColor, roll.color_name)
     && untouched(colorCode, saved.colorCode, roll.color_code));

@@ -86,10 +86,146 @@ test('C-056: purchase invoice created from dispatch slip keeps design code in ed
       })),
     });
 
-    const [rollAfter] = await q('SELECT item_id FROM fabric_rolls WHERE id=$1', [rollId]);
+    const [rollAfter] = await q('SELECT item_id FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, co]);
     assert.equal(rollAfter.item_id, itemId, 'Re-saving must preserve the original roll item_id without creating a duplicate item');
     const afterResaveDrafts = buildInvoiceFormLineDraftsFromDbLines((await getPurchaseInvoiceById(db as never, co, inv.id))!.lines);
     assert.equal(afterResaveDrafts[0].dsamNumber, '1657', 'Design code must remain 1657 after re-saving');
+
+    // Legacy invoice with metadata={} and old line name 'A', where roll was corrected after invoice to item 'B' (internal_code='ABC', supplier_code='SUP')
+    const itemB = randomUUID();
+    await q(
+      "INSERT INTO fabric_items(id,company_id,name,internal_code,supplier_code,fabric_stage,is_active) VALUES ($1,$2,'B','ABC','SUP','FINISHED',true)",
+      [itemB, co],
+    );
+    await q(
+      "UPDATE purchase_invoice_lines SET description='A', metadata='{}'::jsonb, fabric_item_id=NULL WHERE invoice_id=$1 AND company_id=$2",
+      [inv.id, co],
+    );
+    await q('UPDATE fabric_rolls SET item_id=$2 WHERE id=$1 AND company_id=$3', [rollId, itemB, co]);
+
+    const countItems = async () =>
+      (await q('SELECT count(*)::int AS c FROM fabric_items WHERE company_id=$1', [co]))[0].c as number;
+    const itemsBefore = await countItems();
+
+    // (a) Open via buildInvoiceFormLineDraftsFromDbLines (sends 'ABC' from resolveDisplayMaterialCode) and save changing price only -> item_id stays B, count unchanged
+    const correctedDrafts = buildInvoiceFormLineDraftsFromDbLines((await getPurchaseInvoiceById(db as never, co, inv.id))!.lines);
+    assert.equal(correctedDrafts[0].materialName, 'A');
+    assert.equal(correctedDrafts[0].dsamNumber, 'ABC');
+    await updatePurchaseInvoiceConfirmed(client, co, user, inv.id, {
+      invoiceNo: inv.invoiceNo,
+      invoiceDate: '2026-12-30',
+      supplierId: sup,
+      warehouseId: wh,
+      currencyCode: 'USD',
+      subtotal: 300,
+      discountTotal: 0,
+      taxTotal: 0,
+      totalAmount: 300,
+      paidAmount: 0,
+      remainingAmount: 300,
+      lines: correctedDrafts.map((d) => ({
+        fabricRollId: d.internalRollId,
+        description: d.materialName,
+        quantity: Number(d.length),
+        unit: d.unit,
+        unitPrice: 6,
+        lineDiscount: 0,
+        lineTax: 0,
+        lineTotal: Number(d.length) * 6,
+        metadata: {
+          materialName: d.materialName,
+          designCode: d.dsamNumber,
+          colorName: d.colorName,
+          colorCode: d.colorCode,
+          shownColorName: d.shownColor.name,
+          shownColorCode: d.shownColor.code,
+        },
+      })),
+    });
+    assert.equal((await q('SELECT item_id FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, co]))[0].item_id, itemB, 'item_id must remain B after re-saving with ABC code');
+    assert.equal(await countItems(), itemsBefore, 'fabric_items count must not increase');
+
+    // (b) Same legacy state (metadata={}, description='A') with empty sent designCode -> item_id stays B, count unchanged
+    await q(
+      "UPDATE purchase_invoice_lines SET description='A', metadata='{}'::jsonb, fabric_item_id=NULL WHERE invoice_id=$1 AND company_id=$2",
+      [inv.id, co],
+    );
+    await updatePurchaseInvoiceConfirmed(client, co, user, inv.id, {
+      invoiceNo: inv.invoiceNo,
+      invoiceDate: '2026-12-30',
+      supplierId: sup,
+      warehouseId: wh,
+      currencyCode: 'USD',
+      subtotal: 350,
+      discountTotal: 0,
+      taxTotal: 0,
+      totalAmount: 350,
+      paidAmount: 0,
+      remainingAmount: 350,
+      lines: correctedDrafts.map((d) => ({
+        fabricRollId: d.internalRollId,
+        description: 'A',
+        quantity: Number(d.length),
+        unit: d.unit,
+        unitPrice: 7,
+        lineDiscount: 0,
+        lineTax: 0,
+        lineTotal: Number(d.length) * 7,
+        metadata: {
+          materialName: 'A',
+          designCode: '',
+          colorName: d.colorName,
+          colorCode: d.colorCode,
+          shownColorName: d.shownColor.name,
+          shownColorCode: d.shownColor.code,
+        },
+      })),
+    });
+    assert.equal((await q('SELECT item_id FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, co]))[0].item_id, itemB, 'item_id must remain B when sent designCode is empty');
+    assert.equal(await countItems(), itemsBefore, 'fabric_items count must not increase when sent designCode is empty');
+
+    // (c) Manual code edit by the user still applies and moves the roll to the manually entered code
+    const manualDrafts = buildInvoiceFormLineDraftsFromDbLines((await getPurchaseInvoiceById(db as never, co, inv.id))!.lines);
+    await updatePurchaseInvoiceConfirmed(client, co, user, inv.id, {
+      invoiceNo: inv.invoiceNo,
+      invoiceDate: '2026-12-30',
+      supplierId: sup,
+      warehouseId: wh,
+      currencyCode: 'USD',
+      subtotal: 350,
+      discountTotal: 0,
+      taxTotal: 0,
+      totalAmount: 350,
+      paidAmount: 0,
+      remainingAmount: 350,
+      lines: manualDrafts.map((d) => ({
+        fabricRollId: d.internalRollId,
+        description: d.materialName,
+        quantity: Number(d.length),
+        unit: d.unit,
+        unitPrice: 7,
+        lineDiscount: 0,
+        lineTax: 0,
+        lineTotal: Number(d.length) * 7,
+        metadata: {
+          materialName: d.materialName,
+          designCode: 'MANUAL-777',
+          colorName: d.colorName,
+          colorCode: d.colorCode,
+          shownColorName: d.shownColor.name,
+          shownColorCode: d.shownColor.code,
+        },
+      })),
+    });
+    const [afterManual] = await q(
+      'SELECT fr.item_id, fi.internal_code, fi.supplier_code FROM fabric_rolls fr JOIN fabric_items fi ON fi.id=fr.item_id WHERE fr.id=$1 AND fr.company_id=$2',
+      [rollId, co],
+    );
+    assert.notEqual(afterManual.item_id, itemB, 'Manual code edit must move roll off item B');
+    assert.ok(
+      afterManual.internal_code === 'MANUAL-777' || afterManual.supplier_code === 'MANUAL-777',
+      `Expected item code MANUAL-777 after manual edit, got internal=${String(afterManual.internal_code)} supplier=${String(afterManual.supplier_code)}`,
+    );
 
     await db.query('ROLLBACK');
   } finally {
