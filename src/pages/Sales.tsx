@@ -369,11 +369,11 @@ export const Sales = () => {
       if (state === 'DRAFT' || (state === 'SENT' && !reservationId)) {
         items.push(
           { key: 'adopt', label: t('action.adopt'), icon: BookmarkPlus, testId: 'adopt-btn', onClick: () => void runReservationAction(async () => t('done.adopt', { no: (await adoptDraftSale(id, false)).reservationNo })) },
-          { key: 'adopt-send', label: t('action.adoptSend'), icon: Send, testId: 'adopt-send-btn', onClick: () => void runReservationAction(async () => t('done.adoptSend', { no: (await adoptDraftSale(id, true)).reservationNo })) },
+          { key: 'adopt-send', label: t('action.adoptSend'), icon: Send, testId: 'adopt-send-btn', onClick: () => void runReservationAction(async () => { const r = await adoptDraftSale(id, true); if (r.warning) showToast({ type: 'warning', message: r.warning }); return t('done.adoptSend', { no: r.reservationNo }); }) },
         );
       }
       if (reservationId && state === 'RESERVED') {
-        items.push({ key: 'send', label: t('action.send'), icon: Send, testId: 'send-btn', onClick: () => void runReservationAction(async () => { await sendToAccounting(reservationId); return t('done.send'); }) });
+        items.push({ key: 'send', label: t('action.send'), icon: Send, testId: 'send-btn', onClick: () => void runReservationAction(async () => { const r = await sendToAccounting(reservationId); if (r.warning) showToast({ type: 'warning', message: r.warning }); return t('done.send'); }) });
       }
       if (reservationId && ['SENT', 'PROCESSING', 'PRICED'].includes(state)) {
         items.push({ key: 'recall', label: t('action.recall'), icon: Undo2, testId: 'recall-btn', onClick: () => void runReservationAction(async () => t((await recallReservation(reservationId)).mode === 'DIRECT' ? 'done.recall' : 'done.recallAsked')) });

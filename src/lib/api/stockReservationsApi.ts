@@ -95,7 +95,7 @@ export const cancelReservation = (id: string, reason: string, cancelDraftInvoice
   apiFetch<{ ok: boolean; data: { released: number; cancelledDraftInvoice: string | null } }>(`${B}/${id}/cancel`, json({ reason, ...(cancelDraftInvoice ? { cancelDraftInvoice: true } : {}) }));
 export const requestCancellation = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/${id}/cancel-request`, json({ reason }));
 export const getLegacyReservation = (kind: 'DRAFT_SALE' | 'ORDER', id: string) => apiFetch<{ ok: boolean; data: ReservationDetail }>(`${B}/legacy/${kind}/${id}`).then((r) => r.data);
-export const adoptDraftSale = (invoiceId: string, send = false) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string; sent?: boolean } }>(`${B}/adopt/${invoiceId}`, json(send ? { send: true } : {})).then((r) => r.data);
+export const adoptDraftSale = (invoiceId: string, send = false) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; invoiceNo: string; sent?: boolean; unlinkedRollBarcodes?: string[]; warning?: string | null } }>(`${B}/adopt/${invoiceId}`, json(send ? { send: true } : {})).then((r) => r.data);
 /** استرجاع للحجز: مباشر قبل بدء المعالجة (DIRECT) وإلا طلب موافقة للمحاسب (REQUESTED). */
 export const recallReservation = (id: string, reason?: string) => apiFetch<{ ok: boolean; data: { mode: 'DIRECT' | 'REQUESTED' | 'ALREADY' } }>(`${B}/${id}/recall`, json(reason ? { reason } : {})).then((r) => r.data);
 export const adoptOrderHolds = (orderId: string) => apiFetch<{ ok: boolean; data: { id: string; reservationNo: string; orderNo: string } }>(`${B}/adopt-order/${orderId}`, json({})).then((r) => r.data);
@@ -104,7 +104,7 @@ export const getAvailability = (q: { itemId?: string; colorId?: string; warehous
   const p = new URLSearchParams(); Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
   return apiFetch<{ ok: boolean; data: AvailabilityTotals }>(`${B}/availability?${p}`).then((r) => r.data);
 };
-export const sendToAccounting = (id: string) => apiFetch<{ ok: boolean; data: { invoiceId: string | null; invoiceNo: string | null } }>(`${B}/send/${id}`, json({})).then((r) => r.data);
+export const sendToAccounting = (id: string) => apiFetch<{ ok: boolean; data: { invoiceId: string | null; invoiceNo: string | null; unlinkedRollBarcodes?: string[]; warning?: string | null } }>(`${B}/send/${id}`, json({})).then((r) => r.data);
 export const addReservationNote = (id: string, body: string, accounting = false) => apiFetch<{ ok: boolean }>(`${B}${accounting ? '/accounting' : ''}/${id}/notes`, json({ body }));
 export const startProcessing = (id: string) => apiFetch<{ ok: boolean }>(`${B}/accounting/${id}/start`, json({}));
 export const sendBack = (id: string, reason: string) => apiFetch<{ ok: boolean }>(`${B}/accounting/${id}/send-back`, json({ reason }));

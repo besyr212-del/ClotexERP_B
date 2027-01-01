@@ -76,24 +76,44 @@ const QTY_SQL = {
 
 // ───────────────────────── ملخص الأوردر (الطلب / المحجوز / المباع / المتبقي) ─────────────────────────
 /** أسطر الأوردر المطابقة لتوب: نفس الخامة/الدسم/اللون ونفس الوحدة (كيلو ↔ توب وزن، متر/ياردة ↔ توب متر). */
-async function matchingOrderLines(db: PoolClient, company: string, orderId: string, rollId: string): Promise<Array<{ id: string; line_no: number }>> {
+async function matchingOrderLines(db: PoolClient, company: string, orderId: string, rollId: string): Promise<Array<{ id: string; line_no: number; price: number }>> {
+  const commF = commercialItemCodeSql('f');
+  const commFi2 = commercialItemCodeSql('fi2');
   return (await db.query(
-    `SELECT l.id,l.line_no FROM customer_order_lines l, fabric_rolls r
+    `SELECT l.id, l.line_no, COALESCE(l.price, 0)::float AS price
+       FROM customer_order_lines l, fabric_rolls r
        JOIN fabric_items f ON f.id=r.item_id AND f.company_id=r.company_id
        LEFT JOIN fabric_colors c ON c.id=r.color_id
       WHERE l.company_id=$1 AND l.order_id=$2 AND r.company_id=$1 AND r.id=$3
+        AND NOT COALESCE(l.is_undistributed, false)
         AND ((l.unit_type='kg')=${rollIsKgSql('r')})
-        -- نفس منطق وحدة البيع: وحدة الخامة المعرّفة يجب أن توافق أساس إدخال التوب، وإلا فتعارض لا يُسند لأي سطر
         AND (r.entry_basis<>'WEIGHT' OR ${rollIsKgSql('r')})
         AND (r.entry_basis='WEIGHT' OR NOT ${rollIsKgSql('r')} OR COALESCE(r.actual_weight_kg,r.calculated_weight_kg,0)>0)
-        AND ((NULLIF(l.roll_no,'') IS NOT NULL AND f.internal_code=l.roll_no) OR (NULLIF(l.dsam_number,'') IS NOT NULL AND f.internal_code=l.dsam_number)
-             OR (COALESCE(l.roll_no,'')='' AND COALESCE(l.dsam_number,'')='' AND f.name=l.material_name))
-        AND ((NULLIF(l.color_code,'') IS NOT NULL AND c.color_code=l.color_code) OR (COALESCE(l.color_code,'')='' AND NULLIF(l.color_name,'') IS NOT NULL AND c.name_ar=l.color_name)
-             OR (COALESCE(l.color_code,'')='' AND COALESCE(l.color_name,'')='' AND r.color_id IS NULL))
+        AND (
+          (NULLIF(btrim(l.roll_no),'') IS NOT NULL AND (
+            lower(btrim(f.internal_code))=lower(btrim(l.roll_no))
+            OR (NULLIF(btrim(${commF}),'') IS NOT NULL AND lower(btrim(${commF}))=lower(btrim(l.roll_no))
+                AND (lower(btrim(f.name))=lower(btrim(COALESCE(l.material_name,'')))
+                     OR (SELECT COUNT(*) FROM fabric_items fi2 WHERE fi2.company_id=$1 AND fi2.is_active AND lower(btrim(${commFi2}))=lower(btrim(l.roll_no)))=1))
+          ))
+          OR (NULLIF(btrim(l.dsam_number),'') IS NOT NULL AND (
+            lower(btrim(f.internal_code))=lower(btrim(l.dsam_number))
+            OR (NULLIF(btrim(${commF}),'') IS NOT NULL AND lower(btrim(${commF}))=lower(btrim(l.dsam_number))
+                AND (lower(btrim(f.name))=lower(btrim(COALESCE(l.material_name,'')))
+                     OR (SELECT COUNT(*) FROM fabric_items fi2 WHERE fi2.company_id=$1 AND fi2.is_active AND lower(btrim(${commFi2}))=lower(btrim(l.dsam_number)))=1))
+          ))
+          OR (COALESCE(btrim(l.roll_no),'')='' AND COALESCE(btrim(l.dsam_number),'')='' AND NULLIF(btrim(l.material_name),'') IS NOT NULL AND lower(btrim(f.name))=lower(btrim(l.material_name)))
+        )
+        AND (
+          (NULLIF(btrim(l.color_code),'') IS NOT NULL AND c.id IS NOT NULL AND lower(btrim(COALESCE(c.color_code,'')))=lower(btrim(l.color_code)))
+          OR (COALESCE(btrim(l.color_code),'')='' AND NULLIF(btrim(l.color_name),'') IS NOT NULL AND c.id IS NOT NULL
+              AND (lower(btrim(COALESCE(c.name_ar,'')))=lower(btrim(l.color_name)) OR lower(btrim(COALESCE(c.name_tr,'')))=lower(btrim(l.color_name))))
+          OR (COALESCE(btrim(l.color_code),'')='' AND COALESCE(btrim(l.color_name),'')='' AND r.color_id IS NULL)
+        )
       ORDER BY l.line_no`, [company, orderId, rollId])).rows;
 }
 
-/** يُسند أتواب الحجز غير المسندة لأسطر الأوردر المطابقة (الأول ذو النقص؛ لا إسناد عند عدم المطابقة). التوب يُحسب على سطر واحد فقط. */
+/** يُسند أتواب الحجز غير المسندة لأسطر الأوردر المطابقة المؤكدة فقط (لا إسناد ولا تخمين سعر عند عدم التطابق أو التباس السعر). */
 async function autoAssignRollsToOrderLines(db: PoolClient, company: string, res: Record<string, any>) {
   if (!res.customer_order_id) return 0;
   const rolls = (await db.query('SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL AND order_line_id IS NULL ORDER BY seq', [res.id])).rows;
@@ -104,7 +124,13 @@ async function autoAssignRollsToOrderLines(db: PoolClient, company: string, res:
     let pick = m[0].id;
     if (m.length > 1) {
       const sum = await getOrderReservationSummary(db, company, res.customer_order_id);
-      pick = (sum.perLine.find((l: any) => m.some((x) => x.id === l.id) && l.remaining > 0.0005) ?? sum.perLine.find((l: any) => m.some((x) => x.id === l.id)))!.id;
+      const withRemaining = m.filter((x) => {
+        const pl = sum.perLine.find((l: any) => l.id === x.id);
+        return pl && pl.remaining > 0.0005;
+      });
+      const pool = withRemaining.length ? withRemaining : m;
+      if (new Set(pool.map((x) => x.price)).size > 1) continue;
+      pick = pool[0].id;
     }
     await db.query('UPDATE stock_reservation_rolls SET order_line_id=$3 WHERE reservation_id=$1 AND roll_id=$2 AND removed_at IS NULL', [res.id, r.roll_id, pick]);
     n++;
@@ -661,9 +687,22 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
   const res = await loadForUpdate(db, company, id);
   if (res.status === 'DRAFT') fail('أكّد الحجز أولاً ثم أرسله للمحاسبة', 'INVALID_STATE');
   if (!['RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(res.status)) fail('لا يمكن الإرسال للمحاسبة في هذه الحالة', 'INVALID_STATE');
+  if (res.customer_order_id) {
+    await autoAssignRollsToOrderLines(db, company, res);
+  }
   const rolls = (await db.query(
-    `SELECT rr.roll_id,rr.order_line_id FROM stock_reservation_rolls rr WHERE rr.reservation_id=$1 AND rr.removed_at IS NULL AND rr.sold_at IS NULL ORDER BY rr.seq`, [id])).rows;
+    `SELECT rr.roll_id, rr.order_line_id, fr.barcode
+       FROM stock_reservation_rolls rr
+       JOIN fabric_rolls fr ON fr.id=rr.roll_id AND fr.company_id=$2
+      WHERE rr.reservation_id=$1 AND rr.company_id=$2 AND rr.removed_at IS NULL AND rr.sold_at IS NULL
+      ORDER BY rr.seq`, [id, company])).rows;
   if (!rolls.length) fail('لا توجد أتواب غير مباعة في الحجز');
+  const unlinkedRollBarcodes = res.customer_order_id
+    ? rolls.filter((r) => !r.order_line_id).map((r) => String(r.barcode ?? '').trim()).filter(Boolean)
+    : [];
+  const warning = unlinkedRollBarcodes.length
+    ? `تنبيه: لم يتطابق التوب مع سطر مؤكد في الطلبية وبقي بسعر 0 بانتظار التسعير (${unlinkedRollBarcodes.join('، ')})`
+    : null;
   let invoiceId: string | null = res.sales_invoice_id;
   if (invoiceId) {
     const st = (await db.query('SELECT document_status FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0]?.document_status;
@@ -680,18 +719,19 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
     await copyLocationToInvoice(db, company, 'reservation', id, inv.id);
   } else {
     await copyLocationToInvoice(db, company, 'reservation', id, invoiceId);
-    invoiceNo = (await db.query('SELECT invoice_no FROM sales_invoices WHERE id=$1', [invoiceId])).rows[0]?.invoice_no ?? null;
+    invoiceNo = (await db.query('SELECT invoice_no FROM sales_invoices WHERE company_id=$1 AND id=$2', [company, invoiceId])).rows[0]?.invoice_no ?? null;
     await reconcileLinkedDraft(db, company, user, res);
   }
   const changes = res.status === 'RETURNED' ? await warehouseChangesSince(db, id) : null;
   await touch(db, company, user, id, `status='PENDING_PRICING',sales_invoice_id=$3,sent_to_accounting_at=clock_timestamp(),sent_to_accounting_by=$4`, [invoiceId, user]);
-  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length, warehouseChanges: changes });
+  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length, warehouseChanges: changes, ...(unlinkedRollBarcodes.length ? { unlinkedRollBarcodes } : {}) });
   const changeText = changes ? `تعديلات المخزن: أُزيل ${changes.removed.length} · أُضيف ${changes.added.length} (يحتاج تسعيراً)${changes.removed.length ? ` · المُزال: ${changes.removed.join('، ')}` : ''}${changes.added.length ? ` · المُضاف: ${changes.added.join('، ')}` : ''}` : null;
-  if (changeText) await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, changeText, user]);
+  const noteParts = [changeText, warning].filter(Boolean);
+  if (noteParts.length) await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, noteParts.join(' · '), user]);
   await notifyReservation(db, company, id, 'SENT', 'ACCOUNTING', null,
     `طلب بانتظار التسعير — الحجز ${res.reservation_no}`,
-    `العميل: ${(await db.query('SELECT name FROM customers WHERE id=$1', [res.customer_id])).rows[0]?.name ?? ''}${res.customer_order_id ? ` · أوردر ${(await db.query('SELECT order_no FROM customer_orders WHERE id=$1', [res.customer_order_id])).rows[0]?.order_no}` : ''}${changeText ? ` · ${changeText}` : ''}`);
-  return { invoiceId, invoiceNo };
+    `العميل: ${(await db.query('SELECT name FROM customers WHERE company_id=$1 AND id=$2', [company, res.customer_id])).rows[0]?.name ?? ''}${res.customer_order_id ? ` · أوردر ${(await db.query('SELECT order_no FROM customer_orders WHERE company_id=$1 AND id=$2', [company, res.customer_order_id])).rows[0]?.order_no}` : ''}${changeText ? ` · ${changeText}` : ''}${warning ? ` · ${warning}` : ''}`);
+  return { invoiceId, invoiceNo, unlinkedRollBarcodes, warning };
 }
 
 export async function startProcessing(db: PoolClient, company: string, user: string | null, id: string) {

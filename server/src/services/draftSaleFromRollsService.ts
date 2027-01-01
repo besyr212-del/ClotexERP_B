@@ -15,7 +15,7 @@ const fail = (message: string, code = 'VALIDATION'): never => { throw Object.ass
 export async function createDraftSalesInvoiceForRolls(
   client: PoolClient, companyId: string, userId: string | null,
   input: { customerId: string; rolls: Array<{ rollId: string; unitPrice?: number; customerOrderLineId?: string | null }>; notes: string; customerOrderId?: string | null; stockReservationId?: string },
-): Promise<{ id: string; invoiceNo: string }> {
+): Promise<{ id: string; invoiceNo: string; unlinkedRollBarcodes: string[]; warning: string | null }> {
   if (!input.rolls.length) fail('لا أتواب للبيع');
   if (new Set(input.rolls.map((r) => r.rollId)).size !== input.rolls.length) fail('توب مكرر في البيع');
   const cust = await client.query('SELECT 1 FROM customers WHERE id=$1 AND company_id=$2', [input.customerId, companyId]);
@@ -69,6 +69,15 @@ export async function createDraftSalesInvoiceForRolls(
       ...(designCode ? { metadata: { designCode } } : {}),
     };
   });
+  const unlinkedRollBarcodes = input.customerOrderId
+    ? input.rolls
+        .filter((x) => !lineOf.get(x.rollId))
+        .map((x) => String(rows.find((y) => y.id === x.rollId)?.barcode ?? '').trim())
+        .filter(Boolean)
+    : [];
+  const warning = unlinkedRollBarcodes.length
+    ? `تنبيه: لم يتطابق التوب مع سطر مؤكد في الطلبية وبقي بسعر 0 بانتظار التسعير (${unlinkedRollBarcodes.join('، ')})`
+    : null;
   const subtotal = Math.round(lines.reduce((a, l) => a + l.lineTotal, 0) * 100) / 100;
   const cur = effectiveDefaultCurrency((await client.query('SELECT default_currency_code FROM companies WHERE id=$1', [companyId])).rows[0]?.default_currency_code);
   const inv = await createSalesInvoice(client, companyId, userId, {
@@ -76,5 +85,5 @@ export async function createDraftSalesInvoiceForRolls(
     subtotal, discountTotal: 0, taxTotal: 0, totalAmount: subtotal, paidAmount: 0, remainingAmount: subtotal,
     notes: input.notes, lines, confirm: false, ...(input.customerOrderId ? { customerOrderId: input.customerOrderId } : {}),
   }, input.stockReservationId ? { stockReservationId: input.stockReservationId } : {});
-  return { id: inv.id, invoiceNo: inv.invoiceNo };
+  return { id: inv.id, invoiceNo: inv.invoiceNo, unlinkedRollBarcodes, warning };
 }

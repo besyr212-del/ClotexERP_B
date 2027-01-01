@@ -285,8 +285,8 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
       // «حجز وإرسال للمحاسبة»: التحويل والإرسال بعملية واحدة (نفس الحجز ونفس الفاتورة، بلا خطوة ثانية)
       return { ok: true, data: await tx(async (c) => {
         const a = await adoptDraftSale(c, companyId, sub, invoiceId);
-        if (body.data.send) await sendToAccounting(c, companyId, sub, a.id);
-        return { ...a, sent: !!body.data.send };
+        const sentRes = body.data.send ? await sendToAccounting(c, companyId, sub, a.id) : null;
+        return { ...a, sent: !!body.data.send, ...(sentRes ? { unlinkedRollBarcodes: sentRes.unlinkedRollBarcodes, warning: sentRes.warning } : {}) };
       }) };
     }
     catch (e) { return handle(reply, e); }

@@ -38,10 +38,10 @@ export function rollIsKg(itemUnit: unknown, entryBasis: string | null | undefine
 
 const KG_LIST = "'kg','kgs','kilo','kilogram','كغ','كج','كجم','كيلو','كيلوغرام','كيلوجرام'";
 const METER_LIST = "'meter','meters','metre','m','متر','م','أمتار','امتار'";
-/** تعبير SQL مكافئ لـ rollIsKg لتوب بالاسم المستعار fr (يقرأ وحدة الخامة بمستعلم فرعي). */
+/** تعبير SQL مكافئ لـ rollIsKg لتوب بالاسم المستعار fr (توب الوزن يُباع دائماً بالكيلو، وإلا وحدة الخامة إن عُرّفت). */
 export const rollIsKgSql = (fr: string): string => {
   const u = `lower(trim((SELECT fiu.unit FROM fabric_items fiu WHERE fiu.id=${fr}.item_id)))`;
-  return `(CASE WHEN ${u} IN (${KG_LIST}) THEN true WHEN ${u} IN (${METER_LIST}) THEN false ELSE ${fr}.entry_basis='WEIGHT' END)`;
+  return `(CASE WHEN ${fr}.entry_basis='WEIGHT' THEN true WHEN ${u} IN (${KG_LIST}) THEN true WHEN ${u} IN (${METER_LIST}) THEN false ELSE false END)`;
 };
 
 /** كمية التوب بالأمتار لحسابات الأوردرات/الحجوزات: توب الوزن أو توب لخامة تُباع بالكيلو لا يُحتسب أمتاراً. */
