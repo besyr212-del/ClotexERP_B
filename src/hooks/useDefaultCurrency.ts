@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { fetchMe } from '../lib/api/authApi';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchMe, type AuthUser } from '../lib/api/authApi';
+import { getStoredToken } from '../lib/api/client';
+import {
+  getBranchCurrencySessionEpoch,
+  invalidateBranchCurrencySession,
+  onBranchCurrencySessionReset,
+} from '../lib/branchCurrencySession';
 
 const EGYPT_CODE_RE = /^(?:EG|EGY|EGYPT|مصر)$/i;
 const EGYPT_NAME_RE = /(?:^|\s)مصر(?:\s|$)|egypt/i;
@@ -22,13 +28,6 @@ export function inferFrontendBranchCurrency(
   return stored === 'EGP' ? 'EGP' : 'USD';
 }
 
-/**
- * ملاحظة مدير بشير: العملة الافتراضية للمعاملات بفرع مصر = الجنيه (مع السماح بتغييرها في غير تسعير المصنعية).
- * تأتي من إعداد الفرع (/auth/me → companyDefaultCurrency). نخزّن الطلب مؤقتاً بالذاكرة ليُشارَك بين النماذج،
- * ونفرّغه عند تبديل الفرع (clearDefaultCurrencyCache).
- */
-let cache: Promise<string> | null = null;
-
 const PREFERRED_KEY = 'clotex.preferredCurrency';
 
 /** عملة يفضّلها المستخدم — مخزّنة على هذا المتصفح فقط. */
@@ -49,58 +48,286 @@ export function setPreferredCurrency(code: string): void {
   }
 }
 
-export function clearDefaultCurrencyCache(): void {
-  cache = null;
-  branchCache = null;
+export interface BranchCurrencyStoreSnapshot {
+  currency: 'EGP' | 'USD';
+  loaded: boolean;
+  loading: boolean;
+  failed: boolean;
+  epoch: number;
 }
 
-/** يحفظ تفضيل المستخدم ويُبطل الذاكرة لتتبنّاه النماذج التالية. */
+type BranchUserIdentity = Pick<AuthUser, 'companyCode' | 'companyName' | 'companyDefaultCurrency'> & {
+  companyId?: string | null;
+};
+
+type BranchCurrencyFetcher = () => Promise<BranchUserIdentity>;
+
+const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [500, 1200];
+
+let fetcher: BranchCurrencyFetcher = fetchMe;
+let retryDelaysMs: readonly number[] = DEFAULT_RETRY_DELAYS_MS;
+
+function readActiveTokenIdentity(): string {
+  try {
+    const tok = getStoredToken();
+    if (!tok) return '';
+    const parts = tok.split('.');
+    if (parts.length === 3) {
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const json = typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('utf8');
+      const payload = JSON.parse(json) as { sub?: string; companyId?: string };
+      if (payload.sub || payload.companyId) {
+        return `${payload.sub ?? ''}:${payload.companyId ?? ''}`;
+      }
+    }
+    return tok;
+  } catch {
+    return '';
+  }
+}
+
+let storeEpoch = getBranchCurrencySessionEpoch();
+let storeTokenKey: string | null = null;
+let inFlightPromise: Promise<void> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let autoRetryIndex = 0;
+
+let snapshot: BranchCurrencyStoreSnapshot = {
+  currency: 'USD',
+  loaded: false,
+  loading: false,
+  failed: false,
+  epoch: storeEpoch,
+};
+
+const subscribers = new Set<(next: BranchCurrencyStoreSnapshot) => void>();
+
+function cancelRetryTimer() {
+  if (retryTimer !== null) {
+    globalThis.clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function emitSnapshot() {
+  const copy = { ...snapshot };
+  for (const sub of Array.from(subscribers)) {
+    sub(copy);
+  }
+}
+
+function resetInternalStore(nextEpoch: number) {
+  cancelRetryTimer();
+  inFlightPromise = null;
+  autoRetryIndex = 0;
+  storeEpoch = nextEpoch;
+  storeTokenKey = readActiveTokenIdentity();
+  snapshot = {
+    currency: 'USD',
+    loaded: false,
+    loading: false,
+    failed: false,
+    epoch: nextEpoch,
+  };
+  emitSnapshot();
+}
+
+onBranchCurrencySessionReset((newEpoch) => {
+  resetInternalStore(newEpoch);
+  if (subscribers.size > 0 && (fetcher !== fetchMe || Boolean(getStoredToken()))) {
+    void ensureBranchCurrencyLoaded();
+  }
+});
+
+function syncTokenChangeIfNeeded() {
+  const currentTok = readActiveTokenIdentity();
+  if (storeTokenKey !== null && currentTok !== storeTokenKey) {
+    // تغيّر رمز الجلسة/الفرع مباشرةً دون المرور بدوال الدخول المعتادة
+    invalidateBranchCurrencySession();
+  } else if (storeTokenKey === null) {
+    storeTokenKey = currentTok;
+  }
+}
+
+export function getBranchCurrencySnapshot(): BranchCurrencyStoreSnapshot {
+  syncTokenChangeIfNeeded();
+  return { ...snapshot };
+}
+
+export function subscribeBranchCurrency(listener: (next: BranchCurrencyStoreSnapshot) => void): () => void {
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+  };
+}
+
+export function ensureBranchCurrencyLoaded(): Promise<void> {
+  syncTokenChangeIfNeeded();
+  if (snapshot.loaded && snapshot.epoch === storeEpoch) {
+    return Promise.resolve();
+  }
+  if (inFlightPromise) {
+    return inFlightPromise;
+  }
+
+  cancelRetryTimer();
+  const startedEpoch = storeEpoch;
+  const startedTokenKey = storeTokenKey;
+  snapshot = {
+    ...snapshot,
+    loading: true,
+  };
+  emitSnapshot();
+
+  const p = fetcher()
+    .then((user) => {
+      if (startedEpoch !== storeEpoch || readActiveTokenIdentity() !== startedTokenKey) {
+        return;
+      }
+      inFlightPromise = null;
+      autoRetryIndex = 0;
+      const resolved = inferFrontendBranchCurrency(user);
+      snapshot = {
+        currency: resolved,
+        loaded: true,
+        loading: false,
+        failed: false,
+        epoch: storeEpoch,
+      };
+      emitSnapshot();
+    })
+    .catch(() => {
+      if (startedEpoch !== storeEpoch || readActiveTokenIdentity() !== startedTokenKey) {
+        return;
+      }
+      inFlightPromise = null;
+      snapshot = {
+        ...snapshot,
+        loaded: false,
+        loading: false,
+        failed: true,
+        epoch: storeEpoch,
+      };
+      emitSnapshot();
+
+      if (autoRetryIndex < retryDelaysMs.length) {
+        const delay = retryDelaysMs[autoRetryIndex++];
+        retryTimer = globalThis.setTimeout(() => {
+          retryTimer = null;
+          if (startedEpoch === storeEpoch && !snapshot.loaded) {
+            void ensureBranchCurrencyLoaded();
+          }
+        }, delay);
+      }
+    });
+
+  inFlightPromise = p;
+  return p;
+}
+
+export function retryBranchCurrency(): Promise<void> {
+  syncTokenChangeIfNeeded();
+  cancelRetryTimer();
+  autoRetryIndex = 0;
+  if (snapshot.loaded) {
+    return Promise.resolve();
+  }
+  return ensureBranchCurrencyLoaded();
+}
+
+export function clearDefaultCurrencyCache(): void {
+  invalidateBranchCurrencySession();
+}
+
+/** للاختبارات المعزولة فقط: تبديل دالة الجلب ومهل إعادة المحاولة التلقائية. */
+export function setBranchCurrencyFetcherForTests(
+  customFetcher: BranchCurrencyFetcher | null,
+  customRetryDelaysMs?: readonly number[] | null,
+): void {
+  fetcher = customFetcher ?? fetchMe;
+  retryDelaysMs = customRetryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+}
+
+/** يحفظ تفضيل المستخدم دون إسقاط عملة الفرع المؤكدة. */
 export function savePreferredCurrency(code: string): void {
   setPreferredCurrency(code);
-  cache = null;
 }
 
-function loadDefaultCurrency(): Promise<string> {
-  if (!cache) {
-    cache = fetchMe()
-      .then((u) => inferFrontendBranchCurrency(u))
-      .catch(() => {
-        cache = null; // لا نخزّن الفشل
-        return 'USD';
-      });
-  }
-  return cache;
-}
-
-/** العملة الافتراضية للفرع الحالي ('USD' حتى تصل أو إن لم تُضبط). */
-export function useDefaultCurrency(): { defaultCurrency: string; loaded: boolean } {
-  const [state, setState] = useState<{ defaultCurrency: string; loaded: boolean }>({ defaultCurrency: 'USD', loaded: false });
+function useBranchCurrencyStoreState(): BranchCurrencyStoreSnapshot {
+  const [state, setState] = useState<BranchCurrencyStoreSnapshot>(() => getBranchCurrencySnapshot());
   useEffect(() => {
-    let cancelled = false;
-    void loadDefaultCurrency().then((c) => {
-      if (!cancelled) setState({ defaultCurrency: c, loaded: true });
+    const unsub = subscribeBranchCurrency((next) => {
+      setState(next);
     });
-    return () => {
-      cancelled = true;
-    };
+    const current = getBranchCurrencySnapshot();
+    setState(current);
+    if (!current.loaded) {
+      void ensureBranchCurrencyLoaded();
+    }
+    return unsub;
   }, []);
   return state;
 }
 
 /**
- * حالة عملة نموذج: تبدأ USD ثم تتبنّى عملة الفرع الافتراضية فور وصولها — فقط إن لم يغيّرها المستخدم يدوياً.
- * `allowed` يحصر القيم المقبولة (نماذج تدعم قائمة عملات محدودة)؛ خارجها يبقى USD.
+ * العملة الافتراضية للفرع الحالي.
+ * C-061: عند فشل جلب بيانات الفرع يبقى loaded=false ولا يُعتمد USD كعملة مؤكدة.
  */
-export function useCurrencyWithBranchDefault<T extends string = string>(allowed?: readonly T[]): [T, (v: T) => void] {
-  const { defaultCurrency, loaded } = useDefaultCurrency();
-  const [value, setValue] = useState<T>('USD' as T);
+export function useDefaultCurrency(): {
+  defaultCurrency: string;
+  loaded: boolean;
+  loading: boolean;
+  failed: boolean;
+  epoch: number;
+  retry: () => void;
+} {
+  const state = useBranchCurrencyStoreState();
+  const retry = useCallback(() => {
+    void retryBranchCurrency();
+  }, []);
+  return {
+    defaultCurrency: state.currency,
+    loaded: state.loaded,
+    loading: state.loading,
+    failed: state.failed,
+    epoch: state.epoch,
+    retry,
+  };
+}
+
+/**
+ * حالة عملة نموذج: تبدأ USD مؤقتاً ثم تتبنّى عملة الفرع الافتراضية فور وصولها — فقط إن لم يغيّرها المستخدم يدوياً ضمن نفس جلسة الفرع.
+ * عند تبديل الفرع (تغيُّر epoch) يُعاد الضبط تلقائياً ليتبنّى عملة الفرع الجديد.
+ */
+export function useCurrencyWithBranchDefault<T extends string = string>(
+  allowed?: readonly T[],
+): [T, (v: T) => void] {
+  const { defaultCurrency, loaded, epoch } = useDefaultCurrency();
+  const [value, setValue] = useState<T>(() => {
+    const snap = getBranchCurrencySnapshot();
+    if (snap.loaded && (!allowed || (allowed as readonly string[]).includes(snap.currency))) {
+      return snap.currency as T;
+    }
+    return 'USD' as T;
+  });
   const touched = useRef(false);
+  const lastEpochRef = useRef(epoch);
+
   useEffect(() => {
+    if (lastEpochRef.current !== epoch) {
+      lastEpochRef.current = epoch;
+      touched.current = false;
+      if (!loaded) {
+        setValue('USD' as T);
+        return;
+      }
+    }
     if (!loaded || touched.current) return;
     const ok = !allowed || (allowed as readonly string[]).includes(defaultCurrency);
     if (ok) setValue(defaultCurrency as T);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, defaultCurrency]);
+  }, [loaded, defaultCurrency, epoch]);
+
   return [
     value,
     (v: T) => {
@@ -110,31 +337,31 @@ export function useCurrencyWithBranchDefault<T extends string = string>(allowed?
   ];
 }
 
-let branchCache: Promise<'EGP' | 'USD'> | null = null;
 /**
  * عملة التسعير الملزِمة للفرع النشط:
- * - مصر (`مصر` / `EG` / `EGP`) ⇒ `EGP` ومُقفلة (`locked: true`).
+ * - مصر (`مصر` / `EG` / `EGP`) ⇒ `EGP` ومُقفلة (`locked: true` بعد `loaded: true`).
  * - سوريا وتركيا (`CLOTEX-MAIN` / `SY` / `تركيا` / `TR`) ⇒ `USD` افتراضياً مع إمكانية التعديل وتنبيه المخالفة.
  */
-export function useBranchPricingCurrency(): { currency: 'EGP' | 'USD'; locked: boolean; loaded: boolean } {
-  const [state, setState] = useState<{ currency: 'EGP' | 'USD'; loaded: boolean }>({ currency: 'USD', loaded: false });
-  useEffect(() => {
-    let cancelled = false;
-    if (!branchCache) {
-      branchCache = fetchMe()
-        .then((u) => inferFrontendBranchCurrency(u))
-        .catch(() => {
-          branchCache = null;
-          return 'USD';
-        });
-    }
-    void branchCache.then((v) => {
-      if (!cancelled) setState({ currency: v, loaded: true });
-    });
-    return () => {
-      cancelled = true;
-    };
+export function useBranchPricingCurrency(): {
+  currency: 'EGP' | 'USD';
+  locked: boolean;
+  loaded: boolean;
+  loading: boolean;
+  failed: boolean;
+  epoch: number;
+  retry: () => void;
+} {
+  const state = useBranchCurrencyStoreState();
+  const retry = useCallback(() => {
+    void retryBranchCurrency();
   }, []);
-  return { currency: state.currency, locked: state.currency === 'EGP', loaded: state.loaded };
+  return {
+    currency: state.currency,
+    locked: state.loaded && state.currency === 'EGP',
+    loaded: state.loaded,
+    loading: state.loading,
+    failed: state.failed,
+    epoch: state.epoch,
+    retry,
+  };
 }
-

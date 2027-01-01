@@ -36,6 +36,7 @@ import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 import { findMatchingRegisteredParty, resolveVoucherParty, type VoucherPartyFocusTarget } from '../lib/vouchers/resolveVoucherParty';
 import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
 import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
+import { BranchCurrencyUnknownNotice } from '../components/common/BranchCurrencyUnknownNotice';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -97,7 +98,12 @@ export const CollectionBonds = () => {
   const [partyName, setPartyName] = useState('');
   const [purpose, setPurpose] = useState<VoucherPurpose>('INVOICE_PAYMENT');
   const [description, setDescription] = useState('');
-  const { defaultCurrency: branchDefaultCurrency, loaded: branchCurrencyLoaded } = useDefaultCurrency();
+  const {
+    defaultCurrency: branchDefaultCurrency,
+    loaded: branchCurrencyLoaded,
+    loading: branchCurrencyLoading,
+    retry: retryBranchCurrency,
+  } = useDefaultCurrency();
   const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault<'USD' | 'SYP' | 'TRY' | 'EGP'>(['USD', 'SYP', 'TRY', 'EGP'] as const);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [manualRate, setManualRate] = useState(false);
@@ -355,8 +361,10 @@ export const CollectionBonds = () => {
     ],
   );
   const attempt = useIdempotentAttempt(formSignature);
+  const branchUnknownBlocksNew = !editId && !editingId && !branchCurrencyLoaded;
 
   const saveAndConfirm = async () => {
+    if (branchUnknownBlocksNew) return;
     const partyCheck = resolveVoucherParty({
       voucherKind: 'RECEIPT',
       partyKind,
@@ -575,6 +583,11 @@ export const CollectionBonds = () => {
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>
+          <BranchCurrencyUnknownNotice
+            visible={branchUnknownBlocksNew}
+            loading={branchCurrencyLoading}
+            onRetry={retryBranchCurrency}
+          />
           <UnknownOutcomeBanner
             visible={attempt.unknownOutcome}
             verifying={saving || attempt.submitting}
@@ -824,8 +837,9 @@ export const CollectionBonds = () => {
                       {currencyEditable ? (
                         <select
                           value={currencyCode}
+                          disabled={branchUnknownBlocksNew}
                           onChange={(e) => setCurrencyCode(e.target.value as 'USD' | 'SYP' | 'TRY' | 'EGP')}
-                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-slate-700"
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-slate-700 disabled:bg-slate-100"
                         >
                           {(['EGP', 'USD', 'SYP', 'TRY'] as const).map((c) => (
                             <option key={c} value={c}>{getCurrencyLabel(c)}</option>
@@ -855,7 +869,7 @@ export const CollectionBonds = () => {
 
               <VoucherExtras hint={tv('moreHintReceipt')} used={effectiveManualRate || conversion.enabled || (splitMode) || (Boolean(partyName.trim()) && !partyId && partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT') || Boolean(customerOrderNo.trim())}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(!branchCurrencyLoaded && currencyCode === 'EGP') ? null : (
+                    {branchUnknownBlocksNew ? null : (
                       <ExchangeRateField
                         currencyCode={currencyCode}
                         branchDefaultCurrency={branchDefaultCurrency}
@@ -868,7 +882,7 @@ export const CollectionBonds = () => {
                         onKeyDown={focusNextFormControl}
                       />
                     )}
-                    {effectiveManualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                    {!branchUnknownBlocksNew && effectiveManualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
                       <p className="text-xs font-bold text-indigo-700" dir="ltr">
                         {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
                       </p>
@@ -909,7 +923,7 @@ export const CollectionBonds = () => {
               <div className="flex justify-end pt-4 border-t">
                 <button
                   type="button"
-                  disabled={saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
+                  disabled={branchUnknownBlocksNew || saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
                 >

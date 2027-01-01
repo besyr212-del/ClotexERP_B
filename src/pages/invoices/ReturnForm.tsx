@@ -3,6 +3,7 @@ import { ArrowRight, Check, FileSearch, ListPlus, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { DateInput } from '../../components/common/DateInput';
+import { BranchCurrencyUnknownNotice } from '../../components/common/BranchCurrencyUnknownNotice';
 import { ReturnSourcePicker, findReturnSources } from '../../components/invoices/ReturnSourcePicker';
 import {
   EntrySection,
@@ -122,12 +123,30 @@ interface Loaded {
   source: Source | null;
 }
 
-const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: initialSource, branchCurrency }: Loaded & { branchCurrency: SupportedCurrencyCode }) => {
+const Form = ({
+  showMoneyOf,
+  customers,
+  suppliers,
+  rates,
+  draft,
+  copy,
+  source: initialSource,
+  branchCurrency,
+  branchCurrencyLoaded,
+  branchCurrencyLoading,
+  onRetryBranchCurrency,
+}: Loaded & {
+  branchCurrency: SupportedCurrencyCode;
+  branchCurrencyLoaded: boolean;
+  branchCurrencyLoading: boolean;
+  onRetryBranchCurrency: () => void;
+}) => {
   const { t } = useTranslation('returns');
   const { t: tEntry } = useTranslation('invoices');
   const { showToast } = useToast();
   const navigate = useNavigate();
   const editId = draft && !copy ? draft.id : null;
+  const branchUnknownBlocksNew = !editId && !draft && !branchCurrencyLoaded;
 
   const [type, setType] = useState<ReturnType>(draft?.return_type ?? 'SALES_RETURN');
   const showMoney = showMoneyOf[type];
@@ -148,6 +167,13 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
     : initialSource ? resolveLinkedReturnCurrency(initialSource.currency, branchCurrency, rates) : resolveBranchDefaultReturnCurrency(branchCurrency, rates);
   const [currency, setCurrency] = useState<SupportedCurrencyCode>(initialCurrency.currencyCode);
   const [rate, setRate] = useState(initialCurrency.exchangeRateToUsd);
+  const currencyTouchedRef = useRef(false);
+  useEffect(() => {
+    if (!branchCurrencyLoaded || draft || sourceRef.current || currencyTouchedRef.current) return;
+    const next = resolveBranchDefaultReturnCurrency(branchCurrency, rates);
+    setCurrency(next.currencyCode);
+    setRate(next.exchangeRateToUsd);
+  }, [branchCurrencyLoaded, branchCurrency, draft, rates]);
   const [returnDate, setReturnDate] = useState(draft?.return_date?.slice(0, 10) || todayYmd());
   const [dateInvalid, setDateInvalid] = useState(false);
   const [reason, setReason] = useState(draft?.reason ?? '');
@@ -183,6 +209,7 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
   };
   const resetAmounts = () => setManual({ discount: null, tax: null });
   const resetCurrency = () => {
+    currencyTouchedRef.current = false;
     const branch = resolveBranchDefaultReturnCurrency(branchCurrency, rates);
     setCurrency(branch.currencyCode);
     setRate(branch.exchangeRateToUsd);
@@ -374,7 +401,7 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
   }))), [items]);
 
   const save = async (confirm: boolean) => {
-    if (savingRef.current) return;
+    if (savingRef.current || branchUnknownBlocksNew) return;
     const stop = (message: string) => showToast({ type: 'error', message });
     if (!partyId) return stop(t(isSales ? 'form.needCustomer' : 'form.needSupplier'));
     if (!external && !source) return stop(t('form.needInvoice'));
@@ -525,6 +552,11 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
           <h2 className="min-w-0 text-xl font-bold leading-tight text-[#242333] sm:text-2xl">{editId ? <>{t('formModal.editTitle')} <bdi dir="ltr">{draft!.return_no}</bdi></> : t('formModal.newTitle')}</h2>
           <div ref={setLauncherDock} className="ms-auto flex shrink-0 items-center gap-2 empty:hidden print:hidden" />
         </div>
+        <BranchCurrencyUnknownNotice
+          visible={branchUnknownBlocksNew}
+          loading={branchCurrencyLoading}
+          onRetry={onRetryBranchCurrency}
+        />
 
         <section className={`${CARD} grid gap-3 lg:grid-cols-3`}>
           <div role="group" aria-label={t('formModal.returnTypeLabel')}>
@@ -591,7 +623,7 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
             <EntrySection boxed testId="return-options" title={t('form.options')} hint={[returnDate, currency].join(' · ')} hasValue={Boolean(notes.trim()) || external}>
               <div><span className={entryLabelClass}>{t('table.colDate')}</span><DateInput className={entryFieldClass(dateInvalid)} value={returnDate} max={todayYmd()} onValidityChange={(v) => setDateInvalid(v.invalid)} onChange={(e) => { setReturnDate(e.target.value); setDirty(true); }} /></div>
               <label className="block"><span className={entryLabelClass}>{t('formModal.currencyLabel')}</span>
-                <select data-testid="return-currency" className={entryFieldClass()} value={currency} disabled={!external} onChange={(e) => { const next = e.target.value as SupportedCurrencyCode; setCurrency(next); setRate(resolveRateForCurrency(next, rates, '')); setDirty(true); }}>
+                <select data-testid="return-currency" className={entryFieldClass()} value={currency} disabled={!external || branchUnknownBlocksNew} onChange={(e) => { currencyTouchedRef.current = true; const next = e.target.value as SupportedCurrencyCode; setCurrency(next); setRate(resolveRateForCurrency(next, rates, '')); setDirty(true); }}>
                   {SUPPORTED_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{getCurrencyName(c.code)} ({c.code})</option>)}
                 </select>
               </label>
@@ -612,7 +644,7 @@ const Form = ({ showMoneyOf, customers, suppliers, rates, draft, copy, source: i
         primaryLabel={t('formModal.saveAndConfirm')}
         onPrimary={() => void save(true)}
         onDraft={() => void save(false)}
-        disabled={saving}
+        disabled={saving || branchUnknownBlocksNew}
         busyLabel={saving ? tEntry('entry.saving') : scan.pending > 0 ? tEntry('entry.waitScan') : ''}
       />
     </div>
@@ -626,7 +658,7 @@ export const ReturnForm = () => {
   const [params] = useSearchParams();
   const copyId = params.get('copy');
   const invoiceId = params.get('invoice');
-  const { defaultCurrency, loaded: currencyLoaded } = useDefaultCurrency();
+  const { defaultCurrency, loaded: currencyLoaded, loading: currencyLoading, retry: retryCurrency } = useDefaultCurrency();
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState('');
 
@@ -655,6 +687,15 @@ export const ReturnForm = () => {
   }, [id, copyId, invoiceId, t]);
 
   if (error) return <p role="alert" className="mx-auto mt-16 max-w-md rounded-xl border border-rose-200 bg-rose-50 p-6 text-center font-bold text-rose-800">{error}</p>;
-  if (!data || !currencyLoaded) return <div aria-busy="true" className="py-24 text-center text-sm text-[#68657A]">{t('table.loading')}</div>;
-  return <Form key={id ?? copyId ?? invoiceId ?? 'new'} {...data} branchCurrency={normalizeReturnCurrency(defaultCurrency, 'USD')} />;
+  if (!data) return <div aria-busy="true" className="py-24 text-center text-sm text-[#68657A]">{t('table.loading')}</div>;
+  return (
+    <Form
+      key={id ?? copyId ?? invoiceId ?? 'new'}
+      {...data}
+      branchCurrency={normalizeReturnCurrency(defaultCurrency, 'USD')}
+      branchCurrencyLoaded={currencyLoaded}
+      branchCurrencyLoading={currencyLoading}
+      onRetryBranchCurrency={retryCurrency}
+    />
+  );
 };

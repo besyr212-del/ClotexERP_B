@@ -25,6 +25,7 @@ import { ExchangeRateField, resolveExchangeRate } from '../components/ExchangeRa
 import { todayYmd } from '../lib/businessDate';
 import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
 import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
+import { BranchCurrencyUnknownNotice } from '../components/common/BranchCurrencyUnknownNotice';
 
 export const Expenses = () => {
   const { t, i18n } = useTranslation('expenses');
@@ -52,7 +53,12 @@ export const Expenses = () => {
   const [addingCategory, setAddingCategory] = useState(false);
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
-  const { defaultCurrency: branchDefaultCurrency, loaded: branchCurrencyLoaded } = useDefaultCurrency();
+  const {
+    defaultCurrency: branchDefaultCurrency,
+    loaded: branchCurrencyLoaded,
+    loading: branchCurrencyLoading,
+    retry: retryBranchCurrency,
+  } = useDefaultCurrency();
   const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault<'USD' | 'SYP' | 'TRY' | 'EGP'>(['USD', 'SYP', 'TRY', 'EGP'] as const);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [manualRate, setManualRate] = useState(false);
@@ -182,6 +188,7 @@ export const Expenses = () => {
   };
 
   const runSaveExpense = async () => {
+    if (!branchCurrencyLoaded) return;
     if (!categoryId || categoryId === NEW_CATEGORY || !cashboxId) {
       setErr(t('chooseCategoryAndCashbox'));
       return;
@@ -416,6 +423,11 @@ export const Expenses = () => {
               </button>
             </div>
             <form onSubmit={(e) => void handleAdd(e)} className="p-6 space-y-4">
+              <BranchCurrencyUnknownNotice
+                visible={!branchCurrencyLoaded}
+                loading={branchCurrencyLoading}
+                onRetry={retryBranchCurrency}
+              />
               <UnknownOutcomeBanner
                 visible={expenseAttempt.unknownOutcome}
                 verifying={saving || expenseAttempt.submitting}
@@ -520,7 +532,7 @@ export const Expenses = () => {
                 </div>
               </div>
 
-              {currencyCode !== 'USD' && (!branchCurrencyLoaded && currencyCode === 'EGP' ? null : (
+              {branchCurrencyLoaded && currencyCode !== 'USD' && (
                 <div>
                   <ExchangeRateField
                     currencyCode={currencyCode}
@@ -539,7 +551,7 @@ export const Expenses = () => {
                     </p>
                   )}
                 </div>
-              ))}
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">{t('beneficiaryLabel')}</label>
@@ -590,7 +602,7 @@ export const Expenses = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving || expenseAttempt.fieldsLocked}
+                  disabled={!branchCurrencyLoaded || saving || expenseAttempt.fieldsLocked}
                   className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-60 flex items-center gap-2"
                 >
                   {saving && <Loader2 className="w-4 h-4 animate-spin" />}

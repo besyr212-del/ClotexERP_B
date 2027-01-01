@@ -20,6 +20,7 @@ import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
 import React, { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useBranchPricingCurrency, useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
+import { BranchCurrencyUnknownNotice } from '../../components/common/BranchCurrencyUnknownNotice';
 import { isNativeEgpRateIgnored } from '../../lib/nativeLedgerUi';
 import { createPortal, flushSync } from 'react-dom';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
@@ -526,6 +527,7 @@ export const InvoiceForm = () => {
   // سياسة عملة الفرع (N-0264 / N-0265): مصر = EGP مقفلة في الفواتير الجديدة؛ سوريا/تركيا = USD افتراضياً مع تنبيه المخالفة.
   const branchCurrency = useBranchPricingCurrency();
   const [currency, setCurrency] = useCurrencyWithBranchDefault();
+  const branchCurrencyUnknownBlocksNew = !editInvoiceId && !branchCurrency.loaded;
   const isCurrencyLockedForBranch = !editInvoiceId && branchCurrency.loaded && branchCurrency.locked;
   const isCurrencyMismatch =
     branchCurrency.loaded &&
@@ -2732,6 +2734,7 @@ export const InvoiceForm = () => {
   const finalTotalAmount = Math.max(0, totalAmount - headerDiscountTotal + headerTaxTotal);
 
   const handleSave = async (status: 'draft' | 'final') => {
+    if (!editInvoiceId && !branchCurrency.loaded) return;
     if (editBlocked || draftLoading || editGatedRef.current) return;
     if (!activeItems.length) return;
     // السعر مطلوب عند الترحيل فقط؛ المسودة (عميل + بضاعة) تُحفظ بلا سعر ليسعّرها المحاسب.
@@ -3820,9 +3823,9 @@ export const InvoiceForm = () => {
   const currencySelect = (
     <select
       value={isCurrencyLockedForBranch ? 'EGP' : currency}
-      disabled={isCurrencyLockedForBranch}
+      disabled={isCurrencyLockedForBranch || branchCurrencyUnknownBlocksNew}
       onChange={(e) => {
-        if (isCurrencyLockedForBranch) return;
+        if (isCurrencyLockedForBranch || branchCurrencyUnknownBlocksNew) return;
         setCurrency(e.target.value);
       }}
       onKeyDown={focusNextFormControl}
@@ -3836,8 +3839,8 @@ export const InvoiceForm = () => {
     </select>
   );
 
-  const exchangeRateBox = effectiveDocCurrency !== 'USD' ? (
-    !branchCurrency.loaded && effectiveDocCurrency === 'EGP' ? null : nativeEgpRateIgnored ? (
+  const exchangeRateBox = branchCurrencyUnknownBlocksNew ? null : effectiveDocCurrency !== 'USD' ? (
+    nativeEgpRateIgnored ? (
       <div
         data-testid="invoice-native-egp-rate-notice"
         className="max-w-xl rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
@@ -4126,6 +4129,11 @@ export const InvoiceForm = () => {
           تُحفظ هذه الفاتورة كمسودة «بحاجة إلى تسعير»: أدخل الطرف والبضاعة والكميات فقط. يسعّرها ويرحّلها المحاسب أو المدير، وتصله إشعاراً.
         </div>
       )}
+      <BranchCurrencyUnknownNotice
+        visible={branchCurrencyUnknownBlocksNew}
+        loading={branchCurrency.loading}
+        onRetry={branchCurrency.retry}
+      />
     </>
   );
 
@@ -4135,7 +4143,7 @@ export const InvoiceForm = () => {
 
   /** حفظ واحد في كل مرة؛ وعند نقص معلومة ينتقل إلى مكانها بدل زر معطّل بلا سبب. الفحوص نفسها تبقى في handleSave. */
   const saveFabricSale = async (status: 'draft' | 'final') => {
-    if (savingRef.current || salesScan.pending > 0) return;
+    if ((!editInvoiceId && !branchCurrency.loaded) || savingRef.current || salesScan.pending > 0) return;
     const stopAt = (message: string, selector: string) => {
       playWarningBeep();
       showToast({ type: 'warning', message });
@@ -4420,7 +4428,7 @@ export const InvoiceForm = () => {
           primaryLabel={canPostInvoice ? (salesConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')) : t('entry.saveForPricing')}
           onPrimary={canPostInvoice ? () => void saveFabricSale('final') : salesConfirmedEdit ? undefined : () => void saveFabricSale('draft')}
           onDraft={canPostInvoice && !salesConfirmedEdit ? () => void saveFabricSale('draft') : undefined}
-          disabled={formLocked || Boolean(savedInvoiceActions)}
+          disabled={formLocked || branchCurrencyUnknownBlocksNew || Boolean(savedInvoiceActions)}
           busyLabel={saving ? t('entry.saving') : salesScan.pending > 0 ? t('entry.waitScan') : ''}
         />
       </div>
@@ -4457,12 +4465,12 @@ export const InvoiceForm = () => {
             <span className="hidden sm:inline">{t('page.cancel')}</span>
           </button>
           {!salesConfirmedEdit && !purchaseConfirmedEdit ? (
-            <button onClick={() => handleSave('draft')} disabled={hasHardValidationErrors || draftLoading || editBlocked || editGated} className={canPostInvoice ? 'bg-amber-50 text-amber-700 border border-amber-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-amber-100 transition shadow-sm font-medium disabled:opacity-50' : 'bg-indigo-600 text-white px-6 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50'}>
+            <button onClick={() => handleSave('draft')} disabled={branchCurrencyUnknownBlocksNew || hasHardValidationErrors || draftLoading || editBlocked || editGated} className={canPostInvoice ? 'bg-amber-50 text-amber-700 border border-amber-200 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-amber-100 transition shadow-sm font-medium disabled:opacity-50' : 'bg-indigo-600 text-white px-6 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50'}>
               <FileText className="w-4 h-4" />
               <span className="hidden sm:inline">{canPostInvoice ? t('page.saveDraft') : 'حفظ للتسعير (مسودة)'}</span>
             </button>
           ) : null}
-          {canPostInvoice && <button onClick={() => handleSave('final')} disabled={hasHardValidationErrors || draftLoading || editBlocked || editGated} className="bg-indigo-600 text-white px-6 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50">
+          {canPostInvoice && <button onClick={() => handleSave('final')} disabled={branchCurrencyUnknownBlocksNew || hasHardValidationErrors || draftLoading || editBlocked || editGated} className="bg-indigo-600 text-white px-6 py-2 rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition shadow-sm font-medium disabled:opacity-50">
             <Save className="w-4 h-4" />
             <span className="hidden sm:inline">{salesConfirmedEdit || purchaseConfirmedEdit ? t('page.saveEdits') : t('page.saveFinal')}</span>
           </button>}

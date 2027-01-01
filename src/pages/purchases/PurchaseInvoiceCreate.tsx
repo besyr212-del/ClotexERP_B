@@ -9,12 +9,12 @@ import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { createPurchaseInvoice, type PurchaseInvoiceCreatePayload } from '../../lib/api/purchaseInvoicesApi';
 import { createCatalogItem, createOperatingWarehouse, listCatalog, listOperatingWarehouses, type CatalogItem, type CatalogKind, type CatalogUnit, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
-import { fetchMe } from '../../lib/api/authApi';
-import { inferFrontendBranchCurrency } from '../../hooks/useDefaultCurrency';
+import { useCurrencyWithBranchDefault, useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { isNativeEgpRateIgnored } from '../../lib/nativeLedgerUi';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
+import { BranchCurrencyUnknownNotice } from '../../components/common/BranchCurrencyUnknownNotice';
 import { todayYmd } from '../../lib/businessDate';
 
 type Kind = CatalogKind;
@@ -26,7 +26,7 @@ const UNITS: Record<Kind, Unit[]> = { FABRIC: ['meter', 'yard', 'kg'], YARN: ['k
 const VALID_UNITS: readonly Unit[] = ['meter', 'yard', 'kg', 'package', 'piece'];
 const UNIT_LABEL: Record<Unit, string> = { meter: 'متر', yard: 'ياردة', kg: 'كيلوغرام', package: 'طرد', piece: 'قطعة' };
 const UNIT_LABEL_TR: Record<Unit, string> = { meter: 'Metre', yard: 'Yarda', kg: 'Kilogram', package: 'Paket', piece: 'Adet' };
-const CURRENCIES = ['USD', 'EGP', 'TRY', 'SYP'];
+const CURRENCIES = ['USD', 'EGP', 'TRY', 'SYP'] as const;
 
 /** يضمن أن وحدة السطر دائماً ضمن القيم المعتمدة ولا تبقى فارغة '' أو undefined أبداً (N-0249). */
 export function normalizePurchaseUnit(raw: unknown, kind: Kind = 'FABRIC'): Unit {
@@ -52,14 +52,11 @@ export function PurchaseInvoiceCreate() {
   const { showToast } = useToast();
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]), [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]), [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(todayYmd());
-  const [currency, setCurrencyState] = useState<string>('USD');
-  const [currencyTouched, setCurrencyTouched] = useState(false);
-  const [branchDefaultCurrency, setBranchDefaultCurrency] = useState<string>('USD');
-  const [branchLoaded, setBranchLoaded] = useState(false);
+  const { defaultCurrency: branchDefaultCurrency, loaded: branchLoaded, loading: branchLoading, retry: retryBranchCurrency } = useDefaultCurrency();
+  const [currency, setCurrencyRaw] = useCurrencyWithBranchDefault<string>(CURRENCIES);
   const setCurrency = (v: string) => {
     const next = String(v || '').trim().toUpperCase();
-    setCurrencyTouched(true);
-    setCurrencyState(CURRENCIES.includes(next) ? next : branchDefaultCurrency);
+    setCurrencyRaw((CURRENCIES as readonly string[]).includes(next) ? next : branchDefaultCurrency);
   };
   const [manualRate, setManualRate] = useState(false), [rate, setRate] = useState('');
   const nativeEgpRateIgnored = isNativeEgpRateIgnored(branchDefaultCurrency, currency);
@@ -72,20 +69,11 @@ export function PurchaseInvoiceCreate() {
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
 
   useEffect(() => {
-    void fetchMe()
-      .then((u) => {
-        const normalized = inferFrontendBranchCurrency(u);
-        setBranchDefaultCurrency(normalized);
-        setBranchLoaded(true);
-        if (!currencyTouched) setCurrencyState(normalized);
-      })
-      .catch(() => setBranchLoaded(true));
     void listSuppliers({ pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
     void listWarehouses({}).then(setWarehouses).catch(() => undefined);
     void listCatalog().then(setCatalog).catch(() => undefined);
     void listOperatingWarehouses().then(setOpWhs).catch(() => undefined);
     void listCashboxes({ active: true }).then((r) => setCashboxes(r.data.filter((c) => c.account_kind !== 'CHECKS'))).catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useFreshPickLists(['treasury', 'inventory', 'suppliers'], [
     pickList({ rows: suppliers, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSuppliers, selected: [supplierId] }),
@@ -103,6 +91,7 @@ export function PurchaseInvoiceCreate() {
   const cashboxesForCcy = cashboxes.filter((c) => c.currency_code === currency);
 
   const save = async (confirm: boolean) => {
+    if (!branchLoaded) return;
     setErr('');
     try {
       if (!supplierId) throw new Error('اختر المورد');
@@ -167,6 +156,8 @@ export function PurchaseInvoiceCreate() {
       <Link to="/purchases/receiving" className="inline-flex items-center gap-1 rounded-xl border bg-white px-3 py-2 text-sm font-bold text-slate-700"><ArrowRight className="h-4 w-4" />{isTr ? 'Mal Kabul' : 'استلام المشتريات'}</Link>
     </div>
 
+    <BranchCurrencyUnknownNotice visible={!branchLoaded} loading={branchLoading} onRetry={retryBranchCurrency} />
+
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-lg text-slate-900">{isTr ? '1 · Kalemler' : '1 · البنود'}</b>
         <button type="button" onClick={() => setNewItem(true)} className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700"><Plus className="h-3.5 w-3.5" />{isTr ? 'Referans Listesine Yeni Kalem Ekle' : 'إضافة بند جديد للقائمة المرجعية'}</button></div>
@@ -201,10 +192,10 @@ export function PurchaseInvoiceCreate() {
       <div className="text-xs font-bold text-slate-600">{isTr ? 'Tedarikçi' : 'المورد'}<div className="mt-1 font-normal"><SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={setSupplierId} placeholder={isTr ? 'Tedarikçi adı, kodu veya telefonu…' : 'ابحث باسم المورد أو رقمه أو هاتفه…'} className={inp} /></div></div>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Tedarikçi Fatura No' : 'رقم فاتورة المورد'}<input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Fatura Tarihi' : 'تاريخ الفاتورة'}<DateInput value={date} onChange={(e) => setDate(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
-      <label htmlFor="pi-header-currency" className="text-xs font-bold text-slate-600">{isTr ? 'Para Birimi' : 'العملة'}<select id="pi-header-currency" name="piHeaderCurrency" autoComplete="off" value={currency} onChange={(e) => setCurrency(e.target.value)} className={`${inp} mt-1 font-normal`}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <label htmlFor="pi-header-currency" className="text-xs font-bold text-slate-600">{isTr ? 'Para Birimi' : 'العملة'}<select id="pi-header-currency" name="piHeaderCurrency" autoComplete="off" disabled={!branchLoaded} value={currency} onChange={(e) => setCurrency(e.target.value)} className={`${inp} mt-1 font-normal disabled:bg-slate-100`}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Varsayılan Depo' : 'المخزن الافتراضي'}<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{isTr ? '— Kaleme göre —' : '— حسب البند —'}</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
       {lines.some((l) => l.kind === 'OTHER') && <label className="text-xs font-bold text-slate-600">{isTr ? 'Varsayılan İşletme Deposu' : 'المستودع التشغيلي الافتراضي (للمواد الأخرى)'}<select value={opWhDefault} onChange={(e) => setOpWhDefault(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{isTr ? '— Kaleme göre —' : '— حسب البند —'}</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>{!opWhs.length && <span className="mt-1 block font-normal text-amber-700">{isTr ? 'Henüz işletme deposu yok.' : 'لا مستودعات تشغيلية بعد — أنشئ من «المستودعات التشغيلية».'}</span>}</label>}
-      {currency !== 'USD' && (!branchLoaded && currency === 'EGP' ? null : nativeEgpRateIgnored ? (
+      {branchLoaded && currency !== 'USD' && (nativeEgpRateIgnored ? (
         <div data-testid="purchase-create-native-egp-rate-notice" className="self-end rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-normal text-slate-600 sm:col-span-2">
           {tCommon('rate.nativeEgpNotice')}
         </div>
@@ -235,8 +226,8 @@ export function PurchaseInvoiceCreate() {
     {err && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{err}</p>}
     <p className="text-xs text-slate-500">{isTr ? 'Kaydettikten sonra fatura Alış Faturaları listesinde görünür.' : 'بعد الحفظ تظهر الفاتورة في «فواتير الشراء» حيث تراجعها وتطبع كشفها.'}</p>
     <div className="flex flex-wrap justify-end gap-2 pb-24">
-      <button type="button" disabled={busy} onClick={() => void save(false)} className="rounded-xl border bg-white px-5 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{isTr ? 'Taslak Kaydet' : 'حفظ كمسودة'}</button>
-      <button type="button" disabled={busy} onClick={() => void save(true)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy && <Loader2 className="h-4 w-4 animate-spin" />}{isTr ? 'Kaydet ve Onayla' : 'حفظ واعتماد'}</button>
+      <button type="button" data-testid="purchase-save-draft" disabled={busy || !branchLoaded} onClick={() => void save(false)} className="rounded-xl border bg-white px-5 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50">{isTr ? 'Taslak Kaydet' : 'حفظ كمسودة'}</button>
+      <button type="button" data-testid="purchase-save-confirm" disabled={busy || !branchLoaded} onClick={() => void save(true)} className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-50">{busy && <Loader2 className="h-4 w-4 animate-spin" />}{isTr ? 'Kaydet ve Onayla' : 'حفظ واعتماد'}</button>
     </div>
     {newItem && <NewCatalogItemDialog key="new-catalog-item-dialog" opWhs={opWhs} onClose={() => setNewItem(false)} onCreated={(c) => { setCatalog((cs) => [...cs, c]); setLines((ls) => [...ls, fromCatalog(c)]); setNewItem(false); }} onWhCreated={(w) => setOpWhs((x) => [...x, w])} />}
   </div>;

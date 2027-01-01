@@ -39,6 +39,7 @@ import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 import { findMatchingRegisteredParty, resolveVoucherParty, type ResolvedVoucherParty, type VoucherPartyFocusTarget } from '../lib/vouchers/resolveVoucherParty';
 import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
 import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
+import { BranchCurrencyUnknownNotice } from '../components/common/BranchCurrencyUnknownNotice';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -104,7 +105,12 @@ export const PaymentBonds = () => {
   const [partyName, setPartyName] = useState('');
   const [purpose, setPurpose] = useState<VoucherPurpose>('INVOICE_PAYMENT');
   const [description, setDescription] = useState('');
-  const { defaultCurrency: branchDefaultCurrency, loaded: branchCurrencyLoaded } = useDefaultCurrency();
+  const {
+    defaultCurrency: branchDefaultCurrency,
+    loaded: branchCurrencyLoaded,
+    loading: branchCurrencyLoading,
+    retry: retryBranchCurrency,
+  } = useDefaultCurrency();
   const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault<'USD' | 'SYP' | 'TRY' | 'EGP'>(['USD', 'SYP', 'TRY', 'EGP'] as const);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [manualRate, setManualRate] = useState(false);
@@ -505,7 +511,10 @@ export const PaymentBonds = () => {
     return { rate, amountOriginal, amountUsd };
   };
 
+  const branchUnknownBlocksNew = !editId && !editingId && !branchCurrencyLoaded;
+
   const saveDraft = async () => {
+    if (branchUnknownBlocksNew) return;
     const party = validatePartyOrNotify();
     if (!party) return;
     if (settle.overpaid && settle.invoice) {
@@ -573,6 +582,7 @@ export const PaymentBonds = () => {
   };
 
   const saveAndConfirm = async () => {
+    if (branchUnknownBlocksNew) return;
     const party = validatePartyOrNotify();
     if (!party) return;
     if (settle.overpaid && settle.invoice) {
@@ -743,6 +753,11 @@ export const PaymentBonds = () => {
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>
+          <BranchCurrencyUnknownNotice
+            visible={branchUnknownBlocksNew}
+            loading={branchCurrencyLoading}
+            onRetry={retryBranchCurrency}
+          />
           <UnknownOutcomeBanner
             visible={attempt.unknownOutcome}
             verifying={saving || attempt.submitting}
@@ -1025,7 +1040,7 @@ export const PaymentBonds = () => {
 
               <VoucherExtras hint={tv('moreHintPayment')} used={effectiveManualRate || conversion.enabled || (splitMode && !payByCheckOnly) || (Boolean(partyName.trim()) && !partyId && partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT')}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(!branchCurrencyLoaded && currencyCode === 'EGP') ? null : (
+                    {branchUnknownBlocksNew ? null : (
                       <ExchangeRateField
                         currencyCode={currencyCode}
                         branchDefaultCurrency={branchDefaultCurrency}
@@ -1038,7 +1053,7 @@ export const PaymentBonds = () => {
                         onKeyDown={focusNextFormControl}
                       />
                     )}
-                    {effectiveManualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                    {!branchUnknownBlocksNew && effectiveManualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
                       <p className="text-xs font-bold text-indigo-700" dir="ltr">
                         {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
                       </p>
@@ -1081,7 +1096,7 @@ export const PaymentBonds = () => {
               <div className="flex flex-wrap gap-2 justify-end pt-4 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={saving || attempt.fieldsLocked || splitMismatch || settle.overpaid}
+                  disabled={branchUnknownBlocksNew || saving || attempt.fieldsLocked || splitMismatch || settle.overpaid}
                   onClick={() => void saveDraft()}
                   className="bg-white border border-slate-200 px-4 py-2 rounded-lg disabled:opacity-50"
                 >
@@ -1089,7 +1104,7 @@ export const PaymentBonds = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
+                  disabled={branchUnknownBlocksNew || saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-rose-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-700 disabled:opacity-50"
                 >
