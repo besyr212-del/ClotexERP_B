@@ -1356,7 +1356,16 @@ export function OrderFormModal({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <SummaryStat label={t('summary.statRolls')} value={String(summary.totals.rollCount)} />
-                  <SummaryStat label={t('summary.statMeters')} value={quantityText(summary.totals.totalMeters, summary.totals.soldKg)} />
+                  <SummaryStat
+                    label={
+                      summary.totals.soldKg > 0
+                        ? summary.totals.totalMeters > 0
+                          ? t('summary.colMeters')
+                          : t('unit.kg')
+                        : t('summary.statMeters')
+                    }
+                    value={quantityText(summary.totals.totalMeters, summary.totals.soldKg)}
+                  />
                   {canPrice && <SummaryStat label={t('summary.statTotal', { currency })} value={money(summary.totals.totalAmount, currency)} />}
                   <SummaryStat label={t('summary.statGroups')} value={String(summary.totals.groupCount)} />
                 </div>
