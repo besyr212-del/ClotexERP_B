@@ -29,5 +29,13 @@
   "newReceipt": "Tahsilat fişi",
   "newPayment": "Ödeme fişi",
   "notOpen": "{{no}} faturasında açık tutar kalmadı. Fiş şu an hesaba yazılacak.",
-  "noBox": "{{no}} faturasının para biriminde ({{currency}}) kasa yok. Ödemek için bu para biriminde kasa ekleyin."
+  "noBox": "{{no}} faturasının para biriminde ({{currency}}) kasa yok. Ödemek için bu para biriminde kasa ekleyin.",
+  "selectCustomerFromList": "Listeden müşteriyi seçin. Kayıtlı değilse tür olarak «Diğer» seçip adını yazın.",
+  "selectSupplierFromList": "Listeden tedarikçiyi seçin. Kayıtlı değilse tür olarak «Diğer» seçip adını yazın.",
+  "selectPartnerFromList": "Listeden ortağı seçin. Kayıtlı değilse tür olarak «Diğer» seçip adını yazın.",
+  "manualMatchesCustomer": "«{{name}}» kayıtlı bir müşteridir — makbuzun ekstresinde görünmesi için müşteri listesinden seçin.",
+  "manualMatchesSupplier": "«{{name}}» kayıtlı bir tedarikçidir — makbuzun ekstresinde görünmesi için tedarikçi listesinden seçin.",
+  "otherPayerNameRequired": "Ödeyen adını girin.",
+  "otherBeneficiaryNameRequired": "Alıcı adını girin.",
+  "manualNoStatementNotice": "Bu makbuz hiçbir müşteri veya tedarikçi ekstresinde görünmez."
 }

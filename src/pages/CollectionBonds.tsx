@@ -33,6 +33,7 @@ import { SmartPartySearch } from '../components/SmartPartySearch';
 import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useInvoicePreset, usePresetCashbox, useVoucherSettlement } from '../components/vouchers/VoucherSettlement';
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
+import { findMatchingRegisteredParty, resolveVoucherParty, type VoucherPartyFocusTarget } from '../lib/vouchers/resolveVoucherParty';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -216,6 +217,14 @@ export const CollectionBonds = () => {
   const [editParams] = useSearchParams();
   const editId = editParams.get('edit');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const editingSavedPartyRef = useRef<{ id: string; name: string } | null>(null);
+  const partySearchBoxRef = useRef<HTMLDivElement | null>(null);
+  const otherNameInputRef = useRef<HTMLInputElement | null>(null);
+  const manualNameInputRef = useRef<HTMLInputElement | null>(null);
+  const [partyError, setPartyError] = useState<string | null>(null);
+  useEffect(() => {
+    setPartyError(null);
+  }, [partyKind, partyId, partyName]);
   useEffect(() => {
     if (!editId || loadingMeta) return;
     void (async () => {
@@ -226,6 +235,7 @@ export const CollectionBonds = () => {
         if (v.lines?.some((l) => l.payment_method === 'CHECK')) { showToast({ type: 'warning', message: 'سند القبض بشيك لا يُعدَّل من هنا: ألغِ المسودة وأنشئ سنداً جديداً.' }); return; }
       const kind: PartyKind = v.party_type === 'CUSTOMER' || v.party_type === 'SUPPLIER' || v.party_type === 'PARTNER' || v.party_type === 'GL_ACCOUNT' ? v.party_type : 'OTHER';
         partyKindRef.current = kind;
+        editingSavedPartyRef.current = v.party_id ? { id: v.party_id, name: v.party_name || '' } : null;
         setEditingId(v.id);
         setVoucherNo(v.voucher_no);
         setAmount(String(Number(v.amount)));
@@ -233,7 +243,7 @@ export const CollectionBonds = () => {
         setCashboxId(v.cashbox_id || '');
         setPartyKind(kind);
         setPartyId(v.party_id || '');
-        setPartyName(v.party_name || '');
+        setPartyName(v.party_id ? '' : (v.party_name || ''));
         setPurpose(((v.purpose as VoucherPurpose) || 'INVOICE_PAYMENT'));
         setDescription(v.description || '');
         if (v.reference_document_type === 'CUSTOMER_ORDER') setCustomerOrderNo(v.reference_document_no || '');
@@ -263,42 +273,56 @@ export const CollectionBonds = () => {
     return [glOp, glWho.trim() ? `الدافع: ${glWho.trim()}` : '', description].filter(Boolean).join(' — ');
   };
 
-  const resolveParty = () => {
-    if (partyKind === 'CUSTOMER') {
-      const cust = customers.find((x) => x.id === partyId);
-      return {
-        partyType: partyId ? ('CUSTOMER' as const) : ('OTHER' as const),
-        partyId: partyId || null,
-        partyName: cust?.name || partyName.trim() || t('defaultPartyName'),
-      };
+  const focusPartyField = (target: VoucherPartyFocusTarget) => {
+    if (target === 'OTHER_NAME') {
+      otherNameInputRef.current?.focus();
+      return;
     }
-    if (partyKind === 'SUPPLIER') {
-      const sup = suppliers.find((x) => x.id === partyId);
-      return {
-        partyType: partyId ? ('SUPPLIER' as const) : ('OTHER' as const),
-        partyId: partyId || null,
-        partyName: sup?.name || partyName.trim() || t('defaultPartyName'),
-      };
+    if (target === 'MANUAL_NAME') {
+      manualNameInputRef.current?.focus();
+      return;
     }
-    if (partyKind === 'PARTNER') {
-      const pa = partnerAccounts.find((x) => x.id === partyId);
-      return {
-        partyType: partyId ? ('PARTNER' as const) : ('OTHER' as const),
-        partyId: partyId || null,
-        partyName: pa?.name || partyName.trim() || t('defaultPartyName'),
-      };
-    }
-    if (partyKind === 'GL_ACCOUNT') {
-      return { partyType: 'GL_ACCOUNT' as const, partyId: partyId || null, partyName: glName || 'حساب محاسبي' };
-    }
-    return {
-      partyType: 'OTHER' as const,
-      partyId: null,
-      partyName: partyName.trim() || t('defaultPartyName'),
-    };
+    partySearchBoxRef.current?.querySelector('input')?.focus();
   };
 
+  const manualNoStatementVisible = useMemo(() => {
+    const trimmed = partyName.trim();
+    if (!trimmed) return false;
+    if (partyKind === 'GL_ACCOUNT') return false;
+    if (partyKind !== 'OTHER' && Boolean(partyId)) return false;
+    return !findMatchingRegisteredParty(
+      trimmed,
+      customers,
+      suppliers,
+      partyKind === 'SUPPLIER' ? 'SUPPLIER' : 'CUSTOMER',
+    );
+  }, [partyName, partyKind, partyId, customers, suppliers]);
+
   const saveAndConfirm = async () => {
+    const partyCheck = resolveVoucherParty({
+      voucherKind: 'RECEIPT',
+      partyKind,
+      partyId,
+      partyName,
+      glName,
+      customers,
+      suppliers,
+      partnerAccounts,
+      editingSavedPartyName:
+        editingSavedPartyRef.current && editingSavedPartyRef.current.id === partyId
+          ? editingSavedPartyRef.current.name
+          : null,
+      tv,
+    });
+    if (!partyCheck.ok) {
+      setPartyError(partyCheck.message);
+      showToast({ type: 'warning', message: partyCheck.message });
+      focusPartyField(partyCheck.focusTarget);
+      return;
+    }
+    setPartyError(null);
+    const party = partyCheck.party;
+
     if (settle.overpaid && settle.invoice) {
       showToast({ type: 'warning', message: tv('over', { no: settle.invoice.invoiceNo, remaining: settle.invoice.remaining.toLocaleString('en-US'), currency: currencyCode }) });
       return;
@@ -347,7 +371,6 @@ export const CollectionBonds = () => {
           return;
         }
       }
-      const party = resolveParty();
       const rate = (currencyCode !== 'USD' && !effectiveManualRate ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
       if (!rate) {
         showToast({ type: 'error', message: t('errors.invalidExchangeRate') });
@@ -423,6 +446,7 @@ export const CollectionBonds = () => {
       setSplitMode(false);
       setSplitLines([]);
       setEditingId(null);
+      editingSavedPartyRef.current = null;
 
       try {
         await sendTelegramVoucherFromRow(voucherSnapshot);
@@ -526,31 +550,49 @@ export const CollectionBonds = () => {
                 ) : null}
 
 
+                {partyError ? (
+                  <div role="alert" data-testid="voucher-party-error" className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-sm">
+                    {partyError}
+                  </div>
+                ) : null}
+
                 {partyKind === 'CUSTOMER' ? (
-                  <>
-                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                  <div ref={partySearchBoxRef} className="space-y-2">
+                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
                     <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
-                  </>
+                  </div>
                 ) : null}
 
                 {partyKind === 'PARTNER' ? (
-                  <SearchPicker value={partyId} onChange={(id) => setPartyId(id)} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
+                  <div ref={partySearchBoxRef}>
+                    <SearchPicker value={partyId} onChange={(id) => { setPartyId(id); if (id) setPartyName(''); }} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
+                  </div>
                 ) : null}
 
                 {partyKind === 'SUPPLIER' ? (
-                  <>
-                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => setPartyId(id)} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                  <div ref={partySearchBoxRef} className="space-y-2">
+                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
                     <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
-                  </>
+                  </div>
                 ) : null}
 
-                {partyKind === 'OTHER' && <input
-                  value={partyName}
-                  onChange={(e) => setPartyName(e.target.value)}
-                  onKeyDown={focusNextFormControl}
-                  placeholder={t('payerNamePlaceholder')}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                />}
+                {partyKind === 'OTHER' && (
+                  <div className="space-y-1">
+                    <input
+                      ref={otherNameInputRef}
+                      value={partyName}
+                      onChange={(e) => setPartyName(e.target.value)}
+                      onKeyDown={focusNextFormControl}
+                      placeholder={t('payerNamePlaceholder')}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                    {manualNoStatementVisible ? (
+                      <p data-testid="manual-no-statement-notice" className="text-xs font-medium text-amber-700">
+                        {tv('manualNoStatementNotice')}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
                 <VoucherSettlement s={settle} amount={amount} onAmount={setAmount} preset={invoicePreset} cashboxes={cashboxes} />
                 <input
                   value={description}
@@ -758,13 +800,23 @@ export const CollectionBonds = () => {
                     {t('split.enableToggle')}
                   </label>
                 {partyKind === 'CUSTOMER' && partyId && !settle.invoiceNo && <label className="block text-sm">{tv('order')}<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
-                {partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT' && !partyId && <input
-                  value={partyName}
-                  onChange={(e) => setPartyName(e.target.value)}
-                  onKeyDown={focusNextFormControl}
-                  placeholder={t('manualNamePlaceholder')}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
-                />}
+                {partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT' && !partyId && (
+                  <div className="space-y-1">
+                    <input
+                      ref={manualNameInputRef}
+                      value={partyName}
+                      onChange={(e) => setPartyName(e.target.value)}
+                      onKeyDown={focusNextFormControl}
+                      placeholder={t('manualNamePlaceholder')}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                    />
+                    {manualNoStatementVisible ? (
+                      <p data-testid="manual-no-statement-notice" className="text-xs font-medium text-amber-700">
+                        {tv('manualNoStatementNotice')}
+                      </p>
+                    ) : null}
+                  </div>
+                )}
               </VoucherExtras>
 
               <div className="flex justify-end pt-4 border-t">
