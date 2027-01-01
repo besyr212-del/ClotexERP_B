@@ -12,7 +12,7 @@ import { ShareLocationButton } from '../../components/parties/ShareLocationButto
 import { ArrowRight, CheckCircle2, Loader2, Lock, Pencil, Printer, XCircle } from 'lucide-react';
 import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import {
-  getExternalJob, confirmExternalJob, updateExternalJobDraftRolls, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
+  getExternalJob, confirmExternalJob, updateExternalJobDraftRolls, updateExternalJobDraftServices, receiveExternalJobLine, setExternalJobFee, postExternalJobFee, voidExternalJob,
   editProcessingExternalJob, voidProcessingExternalJob,
   getExternalJobReceipt, createExternalJobReceipt, approveExternalJobReceiptShortage,
   type ExternalJobDetail, type ExternalJobLine, type ExternalJobReceiptDto,
@@ -76,6 +76,7 @@ export const ExternalJobReceipt = () => {
 
   const [draftBusy, setDraftBusy] = useState(false);
   const [draftBarcode, setDraftBarcode] = useState('');
+  const [draftServiceQtys, setDraftServiceQtys] = useState<string[]>([]);
   const runDraft = async (fn: () => Promise<void>) => {
     setDraftBusy(true);
     try { await fn(); await load(); }
@@ -84,13 +85,55 @@ export const ExternalJobReceipt = () => {
   };
 
   const basisUnit = (basis: string) => t(basis === 'KG' ? 'draft.unitKg' : basis === 'ROLL' ? 'draft.unitRoll' : basis === 'FIXED' ? 'draft.unitFixed' : 'draft.unitMeter');
-  /** يحفظ أتواب المسودة، وينبّه لكمية خدمة عُدّلت يدوياً فلم تتبع المرسل. */
+  const notifyManualServices = (services: Array<{ name: string; basis: string; quantity: number; sent: number | null; state: 'FOLLOWED' | 'MANUAL' }>) => {
+    const manual = services.filter((s) => s.state === 'MANUAL');
+    if (manual.length) {
+      showToast({
+        type: 'warning',
+        message: manual.map((s) => s.sent === null
+          ? t('draft.serviceNoWeight', { name: s.name, quantity: s.quantity, unit: basisUnit(s.basis) })
+          : t('draft.serviceManual', { name: s.name, quantity: s.quantity, sent: s.sent, unit: basisUnit(s.basis) })).join(' '),
+      });
+      return true;
+    }
+    return false;
+  };
+  const draftServicesDirty = Boolean(
+    job?.draft_services?.some((s, idx) => {
+      if (s.basis === 'FIXED') return false;
+      const raw = (draftServiceQtys[idx] ?? String(Number(s.quantity))).trim();
+      if (raw === '') return true;
+      const num = Number(raw);
+      return !Number.isFinite(num) || Math.abs(num - Number(s.quantity)) >= 0.0005;
+    }),
+  );
+  const saveDraftServicesIfDirty = async (jobId: string, currentServices: NonNullable<ExternalJobDetail['draft_services']>, notifySuccess = false) => {
+    if (!currentServices.length) return;
+    const dirty = currentServices.some((s, idx) => {
+      if (s.basis === 'FIXED') return false;
+      const raw = (draftServiceQtys[idx] ?? String(Number(s.quantity))).trim();
+      if (raw === '') return true;
+      const num = Number(raw);
+      return !Number.isFinite(num) || Math.abs(num - Number(s.quantity)) >= 0.0005;
+    });
+    if (!dirty && !notifySuccess) return;
+    const quantities: Array<number | null> = currentServices.map((s, idx) => {
+      if (s.basis === 'FIXED') return 1;
+      const raw = (draftServiceQtys[idx] ?? String(Number(s.quantity))).trim();
+      if (raw === '') return null;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || !(num > 0)) throw new Error(t('draft.invalidServiceQty'));
+      return num;
+    });
+    const { data } = await updateExternalJobDraftServices(jobId, quantities);
+    const warned = notifyManualServices(data.services);
+    if (notifySuccess && !warned) showToast({ type: 'success', message: t('draft.servicesSaved') });
+  };
+  /** يحفظ أي تعديل معلّق على كمية الخدمة أولاً، ثم يحفظ أتواب المسودة وينبّه لكمية خدمة عُدّلت يدوياً فلم تتبع المرسل. */
   const saveDraftRolls = async (jobId: string, rollIds: string[]) => {
+    if (job?.draft_services?.length) await saveDraftServicesIfDirty(jobId, job.draft_services, false);
     const { data } = await updateExternalJobDraftRolls(jobId, rollIds);
-    const manual = data.services.filter((s) => s.state === 'MANUAL');
-    if (manual.length) showToast({ type: 'warning', message: manual.map((s) => s.sent === null
-      ? t('draft.serviceNoWeight', { name: s.name, quantity: s.quantity, unit: basisUnit(s.basis) })
-      : t('draft.serviceManual', { name: s.name, quantity: s.quantity, sent: s.sent, unit: basisUnit(s.basis) })).join(' ') });
+    notifyManualServices(data.services);
   };
 
   const loadedId = useRef('');
@@ -102,6 +145,7 @@ export const ExternalJobReceipt = () => {
       const res = await getExternalJob(id);
       loadedId.current = id;
       setJob(res.data);
+      setDraftServiceQtys((res.data.draft_services ?? []).map((s) => String(Number(s.quantity))));
       setFeeAmount(res.data.fee_amount != null ? String(res.data.fee_amount) : '');
       setFeeCurrencyCode(res.data.fee_currency_code ?? defaultCurrency);
       setEditDescription(res.data.process_description ?? '');
@@ -331,9 +375,53 @@ export const ExternalJobReceipt = () => {
               </li>))}
           </ul>
           {!!job.draft_services?.length && (
-            <p data-testid="draft-services" className="text-sm font-bold text-amber-900">
-              {t('draft.services')}: {job.draft_services.map((s) => (s.basis === 'FIXED' ? `${s.name} (${basisUnit(s.basis)})` : `${s.name} ${Number(s.quantity)} ${basisUnit(s.basis)}`)).join(' · ')}
-            </p>
+            <div data-testid="draft-services" className="space-y-2 rounded-lg border border-amber-200 bg-white/80 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-bold text-amber-900">{t('draft.services')}</span>
+                {job.draft_services.some((s) => s.basis !== 'FIXED') && (
+                  <button
+                    type="button"
+                    data-testid="draft-save-services-btn"
+                    disabled={draftBusy || !draftServicesDirty}
+                    onClick={() => void runDraft(async () => { await saveDraftServicesIfDirty(job.id, job.draft_services ?? [], true); })}
+                    className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-bold text-amber-950 hover:bg-amber-200 disabled:opacity-40"
+                  >
+                    {t('draft.saveServices')}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {job.draft_services.map((s, idx) => (
+                  <div key={`${s.name}-${idx}`} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm">
+                    <span className="font-bold text-slate-800">{s.name}</span>
+                    {s.basis === 'FIXED' ? (
+                      <span className="text-xs text-slate-500">({basisUnit(s.basis)})</span>
+                    ) : (
+                      <>
+                        <input
+                          type="number"
+                          min="0.001"
+                          step="0.001"
+                          dir="ltr"
+                          data-testid={`draft-service-qty-${idx}`}
+                          aria-label={`${t('lifecycle.serviceQuantity')} ${s.name}`}
+                          placeholder={t('draft.autoQtyPlaceholder')}
+                          disabled={draftBusy}
+                          value={draftServiceQtys[idx] ?? String(Number(s.quantity))}
+                          onChange={(e) => setDraftServiceQtys((prev) => {
+                            const next = prev.length === job.draft_services!.length ? [...prev] : job.draft_services!.map((x) => String(Number(x.quantity)));
+                            next[idx] = e.target.value;
+                            return next;
+                          })}
+                          className="w-24 rounded border border-slate-300 px-2 py-0.5 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <span className="text-xs font-semibold text-slate-600">{basisUnit(s.basis)}</span>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
           <div className="flex flex-wrap items-end gap-2">
             <BarcodeScanButton mode="single" onDetect={async (code) => {
@@ -360,7 +448,11 @@ export const ExternalJobReceipt = () => {
           <div className="flex flex-wrap gap-2">
             <button type="button" data-testid="draft-confirm-btn" disabled={draftBusy || !canMatrix(currentUser, 'external.jobs', 'approve')} title={canMatrix(currentUser, 'external.jobs', 'approve') ? undefined : t('draft.noPerm')}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-              onClick={() => void runDraft(async () => { await confirmExternalJob(job.id); showToast({ type: 'success', message: t('draft.confirmed') }); })}>{t('draft.confirm')}</button>
+              onClick={() => void runDraft(async () => {
+                if (job.draft_services?.length) await saveDraftServicesIfDirty(job.id, job.draft_services, false);
+                await confirmExternalJob(job.id);
+                showToast({ type: 'success', message: t('draft.confirmed') });
+              })}>{t('draft.confirm')}</button>
             <button type="button" data-testid="draft-cancel-btn" disabled={draftBusy} className="rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-bold text-rose-700"
               onClick={async () => {
                 const why = window.prompt(t('draft.reason')); if (why === null) return;

@@ -356,3 +356,7 @@ export const searchExternalOrderLines = (search: string) => apiFetch<{ok: boolea
 export async function updateExternalJobDraftRolls(id: string, rollIds: string[]) {
   return apiFetch<{ ok: boolean; data: { added: number; removed: number; services: DraftServiceChange[] } }>(`/api/external-jobs/${id}/draft-rolls`, { method: 'PUT', body: JSON.stringify({ rollIds }) });
 }
+
+export async function updateExternalJobDraftServices(id: string, quantities: Array<number | null>) {
+  return apiFetch<{ ok: boolean; data: { services: DraftServiceChange[] } }>(`/api/external-jobs/${id}/draft-services`, { method: 'PUT', body: JSON.stringify({ quantities }) });
+}

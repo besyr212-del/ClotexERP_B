@@ -157,6 +157,35 @@ test('external job draft: reserve without stock movement, edit rolls, independen
     assert.deepEqual([jl.dispatch_location_id, jl.dispatch_location_name, jl.dispatch_location_url], [locOk.id, 'المصبغة', 'https://maps.app.goo.gl/abc']);
     await q("UPDATE party_locations SET name='اسم جديد', maps_url='https://maps.app.goo.gl/changed' WHERE id=$1", [locOk.id]);
     assert.equal((await q('SELECT dispatch_location_name n FROM external_jobs WHERE id=$1', [data<{ id: string }>(withLoc).id]))[0].n, 'المصبغة', 'اللقطة التاريخية لا تتأثر بتعديل الموقع');
+
+    // C-057: تعديل كمية الخدمة في المسودة وحفظها في draft_payload مع الإبقاء على منطق C-048
+    const c57a = await mkRoll(itA, 40, 8), c57b = await mkRoll(itA, 25, 5), c57c = await mkRoll(itA, 15, 3);
+    const c57Job = data<{ id: string }>(await call('POST', '/api/external-jobs/processing', {
+      ...body([c57a], { saveAsDraft: true }),
+      services: [{ serviceId: dye.id, quantity: 40, basis: 'METER' }],
+    }, maker)).id;
+    assert.equal((await call('PUT', `/api/external-jobs/${c57Job}/draft-services`, { quantities: [0] }, maker)).statusCode, 400, 'كمية صفر مرفوضة');
+    const setManual = await call('PUT', `/api/external-jobs/${c57Job}/draft-services`, { quantities: [36.5] }, maker);
+    assert.equal(setManual.statusCode, 200, setManual.body);
+    assert.deepEqual(data<Changes>(setManual).services.map((s) => [s.state, s.before, s.quantity, s.sent]), [['MANUAL', 40, 36.5, 40]]);
+    assert.deepEqual(data<{ header: { draft_services: unknown } }>(await call('GET', `/api/external-jobs/${c57Job}`, undefined, maker)).header.draft_services, [{ name: 'صباغة', quantity: 36.5, basis: 'METER' }]);
+    // إضافة توب بعد التعديل اليدوي: الكمية اليدوية تبقى كما هي مع تنبيه (C-048)
+    const afterAddManual = await call('PUT', `/api/external-jobs/${c57Job}/draft-rolls`, { rollIds: [c57a, c57b] }, maker);
+    assert.equal(afterAddManual.statusCode, 200, afterAddManual.body);
+    assert.deepEqual(data<Changes>(afterAddManual).services.map((s) => [s.state, s.quantity, s.sent]), [['MANUAL', 36.5, 65]]);
+    // تفريغ الحقل (null) يعيد الكمية لتتبع الأتواب المرسلة تلقائياً
+    const resetAuto = await call('PUT', `/api/external-jobs/${c57Job}/draft-services`, { quantities: [null] }, maker);
+    assert.equal(resetAuto.statusCode, 200, resetAuto.body);
+    assert.equal(Number((await dServices(c57Job)).services[0].quantity), 65);
+    const afterAddAuto = await call('PUT', `/api/external-jobs/${c57Job}/draft-rolls`, { rollIds: [c57a, c57b, c57c] }, maker);
+    assert.equal(afterAddAuto.statusCode, 200, afterAddAuto.body);
+    assert.deepEqual(data<Changes>(afterAddAuto).services.map((s) => [s.state, s.before, s.quantity]), [['FOLLOWED', 65, 80]]);
+    // تعديل يدوي أخير ثم تأكيد المسودة: يُحفظ في external_job_services
+    assert.equal((await call('PUT', `/api/external-jobs/${c57Job}/draft-services`, { quantities: [77.25] }, maker)).statusCode, 200);
+    assert.equal((await call('POST', `/api/external-jobs/${c57Job}/confirm`, {}, T.adm)).statusCode, 200);
+    assert.deepEqual((await q('SELECT quantity::float n FROM external_job_services WHERE job_id=$1', [c57Job])).map((x) => x.n), [77.25]);
+    assert.equal((await call('PUT', `/api/external-jobs/${c57Job}/draft-services`, { quantities: [50] }, T.adm)).statusCode >= 400, true, 'المؤكدة لا تُعدَّل خدمات مسودتها');
+
     setPoolOverrideForTests(null as never);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);

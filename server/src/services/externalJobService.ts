@@ -324,9 +324,9 @@ export async function getExternalJobById(
     `SELECT ej.*, s.name AS supplier_name, s.phone AS supplier_phone,
             pt.name AS preparation_type_name, pt.default_waste_pct AS preparation_type_default_waste_pct,
             CASE WHEN ej.document_status='DRAFT' THEN (
-              SELECT jsonb_agg(jsonb_build_object('name', COALESCE(p.name, x->>'name'), 'quantity', (x->>'quantity')::numeric, 'basis', x->>'basis'))
-                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ej.draft_payload->'services')='array' THEN ej.draft_payload->'services' ELSE '[]'::jsonb END) x
-                LEFT JOIN external_job_preparation_types p ON p.id::text = x->>'serviceId' AND p.company_id=ej.company_id) END AS draft_services,
+              SELECT jsonb_agg(jsonb_build_object('name', COALESCE(p.name, t.x->>'name'), 'quantity', (t.x->>'quantity')::numeric, 'basis', t.x->>'basis') ORDER BY t.ord)
+                FROM jsonb_array_elements(CASE WHEN jsonb_typeof(ej.draft_payload->'services')='array' THEN ej.draft_payload->'services' ELSE '[]'::jsonb END) WITH ORDINALITY AS t(x, ord)
+                LEFT JOIN external_job_preparation_types p ON p.id::text = t.x->>'serviceId' AND p.company_id=ej.company_id) END AS draft_services,
             w.name AS source_warehouse_name,
             (ej.qty_unit = 'KG' OR (
               EXISTS(SELECT 1 FROM external_job_lines l WHERE l.job_id=ej.id AND l.company_id=ej.company_id AND l.line_status<>'CANCELLED')
@@ -1550,4 +1550,60 @@ export async function updateExternalJobDraftRolls(
   await client.query('UPDATE external_jobs SET updated_at=now() WHERE id=$1 AND company_id=$2', [jobId, companyId]);
   const services = await followDraftServiceQuantities(client, companyId, jobId, job.draft_payload ?? {}, job.qty_unit === 'KG', before, await sentRows());
   return { added: toAdd.length, removed: toRemove.length, services };
+}
+
+/** C-057: تعديل كمية الخدمة في مسودة المصنعية وحفظها في draft_payload (فارغ/null يعيد ربطها بكمية الأتواب المرسلة). */
+export async function updateExternalJobDraftServices(
+  client: PoolClient,
+  companyId: string,
+  jobId: string,
+  quantities: Array<number | null>,
+): Promise<{ services: DraftServiceQuantity[] }> {
+  const job = (await client.query('SELECT id,document_status,qty_unit,draft_payload FROM external_jobs WHERE id=$1 AND company_id=$2 FOR UPDATE', [jobId, companyId])).rows[0];
+  if (!job) throw Object.assign(new Error('المهمة غير موجودة'), { code: 'NOT_FOUND' });
+  if (job.document_status !== 'DRAFT') throw Object.assign(new Error('لا يُعدَّل إلا المسودة'), { code: 'INVALID_STATE' });
+  const payload = (job.draft_payload ?? {}) as Record<string, unknown>;
+  const services = Array.isArray(payload.services) ? (payload.services as DraftServiceRow[]) : [];
+  if (quantities.length !== services.length) {
+    throw Object.assign(new Error('عدد كميات الخدمات لا يطابق خدمات المسودة'), { code: 'VALIDATION' });
+  }
+  if (!services.length) return { services: [] };
+  const rows = (await client.query<DraftSentRow>('SELECT roll_id, sent_item_id AS item_id, sent_length_m::float AS m, sent_weight_kg::float AS kg FROM external_job_lines WHERE job_id=$1 AND company_id=$2', [jobId, companyId])).rows;
+  const kgJob = job.qty_unit === 'KG';
+  const names = new Map((await client.query<{ id: string; name: string }>(
+    'SELECT id, name FROM external_job_preparation_types WHERE company_id=$1 AND id = ANY($2::uuid[])',
+    [companyId, services.map((s) => s.serviceId).filter(Boolean)])).rows.map((x) => [x.id, x.name]));
+  const out: DraftServiceQuantity[] = [];
+  const next = services.map((s, idx) => {
+    const name = (s.serviceId && names.get(s.serviceId)) || s.name || 'مصنعية';
+    const beforeQty = Number(s.quantity);
+    if (s.basis === 'FIXED') return { ...s, quantity: 1 };
+    const scoped = draftServiceScope(s, rows);
+    const sent = sentServiceQuantity(s.basis, scoped, kgJob);
+    const rawQty = quantities[idx];
+    let quantity: number;
+    if (rawQty === null) {
+      if (sent === null || !(sent > 0)) {
+        throw Object.assign(new Error(`لا يمكن احتساب كمية خدمة «${name}» تلقائياً لأن وزن أحد الأتواب غير معروف`), { code: 'VALIDATION' });
+      }
+      quantity = sent;
+    } else {
+      const parsed = Number(rawQty);
+      if (!Number.isFinite(parsed) || !(parsed > 0)) {
+        throw Object.assign(new Error('كمية الخدمة يجب أن تكون أكبر من صفر'), { code: 'VALIDATION' });
+      }
+      quantity = Math.round(parsed * 1000) / 1000;
+    }
+    const isAutoMatch = sent !== null && near(sent, quantity);
+    if (!isAutoMatch) {
+      out.push({ name, basis: s.basis, before: beforeQty, quantity, sent, state: 'MANUAL' });
+    }
+    return { ...s, quantity };
+  });
+  await client.query('UPDATE external_jobs SET draft_payload=$3::jsonb, updated_at=now() WHERE id=$1 AND company_id=$2', [
+    jobId,
+    companyId,
+    JSON.stringify({ ...payload, services: next }),
+  ]);
+  return { services: out };
 }

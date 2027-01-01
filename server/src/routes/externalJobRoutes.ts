@@ -15,6 +15,7 @@ import {
   postExternalJobFee,
   voidExternalJob,
   updateExternalJobDraftRolls,
+  updateExternalJobDraftServices,
   listPreparationTypes,
   createPreparationType,
   updatePreparationType,
@@ -222,6 +223,36 @@ export const externalJobRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const data = await updateExternalJobDraftRolls(client, companyId, userId, id, rollIds);
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data });
+    } catch (e: unknown) {
+      await client.query('ROLLBACK');
+      return handleServiceError(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  app.put('/:id/draft-services', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    const body = req.body as { quantities?: unknown } | null;
+    if (!Array.isArray(body?.quantities)) return sendError(reply, 400, 'كميات الخدمات مطلوبة', 'VALIDATION');
+    const quantities: Array<number | null> = [];
+    for (const item of body!.quantities as unknown[]) {
+      if (item === null || item === '') {
+        quantities.push(null);
+      } else {
+        const n = Number(item);
+        if (!Number.isFinite(n)) return sendError(reply, 400, 'كمية الخدمة يجب أن تكون رقماً صالحاً', 'VALIDATION');
+        quantities.push(n);
+      }
+    }
+    const pool = getPool();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const data = await updateExternalJobDraftServices(client, companyId, id, quantities);
       await client.query('COMMIT');
       return reply.send({ ok: true, data });
     } catch (e: unknown) {
