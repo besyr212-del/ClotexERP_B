@@ -1,7 +1,6 @@
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useState } from 'react';
-import { previewWageSplit } from '../../lib/hr/wageSplitPreview';
 import {
   distinctValues,
   filterAndSortEmployees,
@@ -143,7 +142,6 @@ export function Employees() {
   const [profileTab, setProfileTab] = useState<'data' | 'leave'>('data');
   const [form, setForm] = useState<EmployeeFormState>(() => emptyForm());
   const formCurrency = form.currencyCode || (branchCurrency.loaded ? branchCurrency.defaultCurrency : '');
-  const splitPreview = previewWageSplit(Number(form.baseSalary), Number(form.baseSharePercent));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [historyEmployee, setHistoryEmployee] = useState<PayrollEmployeeDto | null>(null);
@@ -533,16 +531,6 @@ export function Employees() {
                 </Field>
                 <Field label={t('modal.fields.baseSharePercent')}>
                   <input type="number" min={1} max={100} step={0.5} value={form.baseSharePercent} onChange={(e) => setForm({ ...form, baseSharePercent: e.target.value })} className={inputCls} dir="ltr" placeholder="75 / 80" />
-                  {splitPreview && (
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      {t('modal.fields.splitPreview', {
-                        base: splitPreview.base.toLocaleString(),
-                        incentives: splitPreview.incentives.toLocaleString(),
-                        regularity: splitPreview.regularity.toLocaleString(),
-                        quality: splitPreview.quality.toLocaleString(),
-                      })}
-                    </p>
-                  )}
                 </Field>
                 <Field label={t('modal.fields.workdayHours')}>
                   <input type="number" min={1} max={24} step={0.5} value={form.workdayHours} onChange={(e) => setForm({ ...form, workdayHours: e.target.value })} className={inputCls} dir="ltr" placeholder="8 / 9" />

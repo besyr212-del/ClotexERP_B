@@ -23,7 +23,7 @@ import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../service
 import { computeEmployeeLeaveSummary } from '../services/hr/leaveBalanceImport.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
-import { computeWageStructure, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
+import { computeWageStructure, wageComponents, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
 import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
 import { splitPayment, type PayMode } from '../services/hr/paymentSplit.js';
 import { isReviewRequired, setReviewRequired } from '../services/hr/hrSettings.js';
@@ -453,9 +453,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         ],
       );
       await client.query(
-        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, change_type, applied_at)
-         VALUES ($1,$2,COALESCE($3::date, current_date),$4,$5,$6,'INITIAL',now())`,
-        [companyId, row.rows[0].id, d.hireDate ?? null, structure.comprehensive, d.wageChangeNotes ?? null, userId],
+        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, change_type, applied_at, components)
+         VALUES ($1,$2,COALESCE($3::date, current_date),$4,$5,$6,'INITIAL',now(),$7::jsonb)`,
+        [companyId, row.rows[0].id, d.hireDate ?? null, structure.comprehensive, d.wageChangeNotes ?? null, userId, JSON.stringify(wageComponents(structure))],
       );
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: withAge(row.rows[0]) });
@@ -512,6 +512,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const splitBankAmount = payMode === 'SPLIT' ? (pick(d.splitBankAmount, num(pr.split_bank_amount)) ?? null) : null;
       await validatePayConfig(client, companyId, payMode, bankCashboxId, bankAccountNo, splitBankAmount, structure.comprehensive);
       const baseSalaryChanged = Number(pr.base_salary) !== structure.comprehensive;
+      // C-066: تغيير البدلات وحدها (بلا تغيير الشامل) سجل أجر أيضاً، وإلا بقيت الأشهر التالية على البدلات القديمة.
+      const allowancesChanged = Number(pr.transport_allowance ?? 0) !== structure.transport || Number(pr.other_allowances ?? 0) !== structure.other
+        || (structure.mode === 'COMPONENTS' && (Number(pr.basic_wage ?? 0) !== structure.basic || Number(pr.regularity_incentive ?? 0) !== structure.regularity || Number(pr.quality_incentive ?? 0) !== structure.quality));
 
       const row = await client.query(
         `UPDATE payroll_employees SET
@@ -568,11 +571,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           structure.mode, structure.basic, structure.transport, structure.other, structure.regularity, structure.quality,
         ],
       );
-      if (baseSalaryChanged) {
+      if (baseSalaryChanged || allowancesChanged) {
         await client.query(
-          `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, previous_wage, change_type, notes, created_by_user_id, applied_at)
-           VALUES ($1,$2,current_date,$3,$4,'OTHER',$5,$6,now())`,
-          [companyId, id, structure.comprehensive, pr.base_salary, d.wageChangeNotes ?? null, userId],
+          `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, previous_wage, change_type, notes, created_by_user_id, applied_at, components)
+           VALUES ($1,$2,current_date,$3,$4,'OTHER',$5,$6,now(),$7::jsonb)`,
+          [companyId, id, structure.comprehensive, pr.base_salary, d.wageChangeNotes ?? null, userId, JSON.stringify(wageComponents(structure))],
         );
         await insertAuditLog(client, {
           companyId,
@@ -682,7 +685,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const rec = await recordWageChange(client, {
         employeeId: id, companyId, userId, changeType: d.changeType, effectiveFrom: d.effectiveFrom,
         newWage: structure.comprehensive, previousWage, reason: d.reason ?? null,
-        components: { basic: structure.basic, transport: structure.transport, other: structure.other, regularity: structure.regularity, quality: structure.quality },
+        components: wageComponents(structure),
       });
       await insertAuditLog(client, {
         companyId, userId, action: 'PAYROLL_EMPLOYEE_WAGE_CHANGE_RECORDED', entityType: 'payroll_employee', entityId: id,

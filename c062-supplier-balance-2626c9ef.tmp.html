@@ -1,0 +1,26 @@
+<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { ToastProvider } from '/src/components/NonBlockingToast.tsx';
+import { PurchaseInvoiceCreate } from '/src/pages/purchases/PurchaseInvoiceCreate.tsx';
+import '/src/i18n/config.ts';
+import '/src/index.css';
+
+createRoot(document.getElementById('root')).render(
+  React.createElement(
+    MemoryRouter,
+    { initialEntries: ['/purchases/new-invoice'] },
+    React.createElement(
+      ToastProvider,
+      null,
+      React.createElement(
+        Routes,
+        null,
+        React.createElement(Route, { path: '/purchases/new-invoice', element: React.createElement(PurchaseInvoiceCreate) }),
+        React.createElement(Route, { path: '/invoices/purchases', element: React.createElement('div', { 'data-testid': 'purchase-list-dest' }, 'SAVED_OK') }),
+      ),
+    ),
+  ),
+);
+</script></body></html>

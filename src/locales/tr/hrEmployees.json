@@ -58,7 +58,6 @@
   "modal.fields.insuranceStartDate": "Sigorta başlangıcı (30 gün izin dilimi için)",
   "modal.fields.baseSharePercent": "Brüt ücrette temel oran % (Dokuma salonu 75, İdare 80)",
   "modal.fields.workdayHours": "İş günü saati (Salon 8, İdare 9) — fazla mesai saat ücreti için",
-  "modal.fields.splitPreview": "Temel {{base}} + teşvik {{incentives}} (düzen {{regularity}} / kalite {{quality}})",
   "filters.factory": "Fabrika",
   "filters.department": "Bölüm",
   "filters.jobTitle": "Görev",

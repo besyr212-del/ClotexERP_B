@@ -1,4 +1,6 @@
 {
+  "allowancesSource.CURRENT_FILE": "Ek ödemeler güncel dosyadan tahmin edildi",
+  "allowancesSource.UNKNOWN": "Bu ayın ek ödemeleri bilinmiyor: güncel dosyadaki ek ödemeler bu ayın ücretinden büyük",
   "page.title": "Devam ve Çıkış",
   "page.subtitle": "Çalışan ve tarihe bağlı günlük kayıtlar — parmak izi dosyasından içe aktarılmış veya elle girilmiş.",
   "toolbar.importFile": "Parmak İzi Dosyası İçe Aktar",

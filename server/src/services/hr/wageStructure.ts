@@ -74,17 +74,26 @@ export function ageOn(birthDate: string | null | undefined, onDate: string): num
   return age >= 0 ? age : null;
 }
 
-export type WageHistoryPoint = { effectiveFrom: string; wage: number; createdAt?: string };
+/** مكوّنات الأجر كما تُحفظ مع سجل الأجر (C-066). */
+export type WageComponents = { basic: number; transport: number; other: number; regularity: number; quality: number };
+export const wageComponents = (s: WageStructure): WageComponents => ({ basic: s.basic, transport: s.transport, other: s.other, regularity: s.regularity, quality: s.quality });
 
-/** الأجر الساري في تاريخ معيّن: آخر تغيير سريانه ≤ التاريخ، وإلا الاحتياطي (الأجر الحالي). */
-export function pickEffectiveWage(history: WageHistoryPoint[], onDate: string, fallback: number): number {
+export type WageHistoryPoint = { effectiveFrom: string; wage: number; createdAt?: string; components?: Partial<WageComponents> | null };
+
+/** سجل الأجر الساري في تاريخ معيّن: آخر تغيير سريانه ≤ التاريخ، أو null إن سبق التاريخ كل السجلات. */
+export function pickEffectiveRecord(history: WageHistoryPoint[], onDate: string): WageHistoryPoint | null {
   const day = onDate.slice(0, 10);
   const due = history.filter((h) => h.effectiveFrom.slice(0, 10) <= day);
-  if (!due.length) return fallback;
+  if (!due.length) return null;
   due.sort((a, b) =>
     a.effectiveFrom === b.effectiveFrom
       ? String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))
       : a.effectiveFrom.localeCompare(b.effectiveFrom),
   );
-  return due[due.length - 1].wage;
+  return due[due.length - 1];
+}
+
+/** الأجر الساري في تاريخ معيّن، وإلا الاحتياطي (الأجر الحالي). */
+export function pickEffectiveWage(history: WageHistoryPoint[], onDate: string, fallback: number): number {
+  return pickEffectiveRecord(history, onDate)?.wage ?? fallback;
 }

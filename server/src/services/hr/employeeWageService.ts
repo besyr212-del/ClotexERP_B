@@ -44,8 +44,8 @@ export async function applyDueWageChanges(db: Db, companyId: string, today: stri
 
 /** سجل الأجور لعدة موظفين (أو كلهم) مفهرساً بمعرّف الموظف. */
 export async function loadWageHistories(db: Db, companyId: string, employeeIds?: string[]): Promise<Map<string, WageHistoryPoint[]>> {
-  const rows = await db.query<{ employee_id: string; effective_from: string; base_salary: string; created_at: string }>(
-    `SELECT employee_id, effective_from::text AS effective_from, base_salary::text AS base_salary, created_at::text AS created_at
+  const rows = await db.query<{ employee_id: string; effective_from: string; base_salary: string; created_at: string; components: WageHistoryPoint['components'] }>(
+    `SELECT employee_id, effective_from::text AS effective_from, base_salary::text AS base_salary, created_at::text AS created_at, components
        FROM employee_wage_rule_history
       WHERE company_id = $1 ${employeeIds ? 'AND employee_id = ANY($2::uuid[])' : ''}`,
     employeeIds ? [companyId, employeeIds] : [companyId],
@@ -53,7 +53,7 @@ export async function loadWageHistories(db: Db, companyId: string, employeeIds?:
   const out = new Map<string, WageHistoryPoint[]>();
   for (const r of rows.rows) {
     const arr = out.get(r.employee_id) ?? [];
-    arr.push({ effectiveFrom: r.effective_from, wage: Number(r.base_salary), createdAt: r.created_at });
+    arr.push({ effectiveFrom: r.effective_from, wage: Number(r.base_salary), createdAt: r.created_at, components: r.components });
     out.set(r.employee_id, arr);
   }
   return out;

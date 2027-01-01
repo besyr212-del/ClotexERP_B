@@ -3,7 +3,7 @@ import { computeMonthlyOvertime } from './overtime.js';
 import { summarizeMonthlyStatuses, usesGraduatedAbsenceRule } from './attendanceStatus.js';
 import { absencePenaltyFactor, dayWageFromComprehensive } from './absencePenalty.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from './leaveBalance.js';
-import { computeWageStructure, pickEffectiveWage, ageOn, type WageStructure } from './wageStructure.js';
+import { computeWageStructure, pickEffectiveRecord, ageOn, type WageHistoryPoint, type WageStructure } from './wageStructure.js';
 import { isWithinService, proratedComprehensive, serviceInMonth } from './servicePeriod.js';
 import { loadWageHistories } from './employeeWageService.js';
 import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
@@ -59,25 +59,48 @@ async function loadDays(db: Db, companyId: string, employeeId: string, from: str
   return r.rows;
 }
 
-/** هيكل الأجر الساري لتاريخ: الشامل من سجل الأجور، والمكوّنات تُشتق بنسبة الموظف (القيم المحفوظة تُستخدم إن طابق الأجر الحالي). */
-function structureFor(e: EmpRow, wage: number): WageStructure {
-  const current = Number(e.base_salary);
-  if (e.wage_mode === 'COMPONENTS' && Math.abs(wage - current) < 0.005) {
-    return computeWageStructure({
-      mode: 'COMPONENTS', basic: Number(e.basic_wage ?? 0), transport: Number(e.transport_allowance), other: Number(e.other_allowances),
-      regularity: Number(e.regularity_incentive ?? 0), quality: Number(e.quality_incentive ?? 0),
-    });
+/**
+ * مصدر البدلات في كشف الشهر (C-066): RECORD سجل الأجر أو ملف الموظف والأجر لم يتغير، CURRENT_FILE مقدّرة من الملف الحالي،
+ * UNKNOWN غير معروفة لأن بدلات الملف الحالي أكبر من أجر ذلك الشهر.
+ */
+export type AllowancesSource = 'RECORD' | 'CURRENT_FILE' | 'UNKNOWN';
+
+/**
+ * هيكل الأجر الساري لشهر. الشامل وبدلاته من سجل الأجر نفسه؛ والأساسي والحوافز يُشتقان بنسبة الموظف كما في ملفه
+ * (أو من السجل مباشرة لمن أجره مُدخَل بالمكوّنات). السجلات القديمة بلا مكوّنات تأخذ بدلات الملف الحالي مع علامة، ولا تُصفَّر بصمت.
+ */
+function structureFor(e: EmpRow, wage: number, rec: WageHistoryPoint | null): { structure: WageStructure; allowancesSource: AllowancesSource } {
+  const c = rec?.components ?? null;
+  const unchanged = Math.abs(wage - Number(e.base_salary)) < 0.005;
+  if (e.wage_mode === 'COMPONENTS' && (c?.basic != null || unchanged)) {
+    return {
+      structure: computeWageStructure(c?.basic != null
+        ? { mode: 'COMPONENTS', ...c }
+        : {
+            mode: 'COMPONENTS', basic: Number(e.basic_wage ?? 0), transport: Number(e.transport_allowance), other: Number(e.other_allowances),
+            regularity: Number(e.regularity_incentive ?? 0), quality: Number(e.quality_incentive ?? 0),
+          }),
+      allowancesSource: 'RECORD',
+    };
+  }
+  const recorded = c != null && (c.transport != null || c.other != null);
+  let transport = Number((recorded ? c.transport : e.transport_allowance) ?? 0);
+  let other = Number((recorded ? c.other : e.other_allowances) ?? 0);
+  let allowancesSource: AllowancesSource = recorded || unchanged || transport + other === 0 ? 'RECORD' : 'CURRENT_FILE';
+  if (transport + other > wage + 0.005) {
+    transport = 0;
+    other = 0;
+    allowancesSource = 'UNKNOWN';
   }
   const pct = e.base_share_percent == null ? null : Number(e.base_share_percent);
-  const carve = Math.abs(wage - current) < 0.005 ? { transport: Number(e.transport_allowance), other: Number(e.other_allowances) } : { transport: 0, other: 0 };
-  return computeWageStructure({ mode: 'COMPREHENSIVE', comprehensive: wage, transport: carve.transport, other: carve.other, baseSharePercent: pct });
+  return { structure: computeWageStructure({ mode: 'COMPREHENSIVE', comprehensive: wage, transport, other, baseSharePercent: pct }), allowancesSource };
 }
 
 export type MonthDetail = {
   employeeId: string; employeeCode: string; fullName: string; year: number; month: number;
   currency: string; salaryPeriod: string; moneyComputed: boolean;
   service: { from: string; to: string; serviceDays: number; daysInMonth: number; fullMonth: boolean; hireDate: string | null; terminationDate: string | null };
-  wage: { effectiveComprehensive: number; proratedComprehensive: number; basic: number; transport: number; other: number; regularity: number; quality: number; incentives: number };
+  wage: { effectiveComprehensive: number; proratedComprehensive: number; basic: number; transport: number; other: number; regularity: number; quality: number; incentives: number; allowancesSource: AllowancesSource };
   attendance: { daysPresent: number; totalHours: number; lateMinutes: number; permissionMinutes: number; outsideServiceRecords: number };
   overtime: { hours: { day: number; night: number; holiday1: number; holiday2: number }; hourlyRate: number; workdayHours: number; amountByCategory: Record<string, number>; totalAmount: number };
   leaves: Array<{ date: string; code: string; reason: string | null; approvedBy: string | null; approvedOn: string | null }>;
@@ -93,10 +116,11 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
   const from = `${year}-${pad(month)}-01`;
   const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
   const histories = await loadWageHistories(db, companyId, [employeeId]);
-  const effective = pickEffectiveWage(histories.get(employeeId) ?? [], from, Number(e.base_salary));
+  const wageRecord = pickEffectiveRecord(histories.get(employeeId) ?? [], from);
+  const effective = wageRecord?.wage ?? Number(e.base_salary);
   const svc = serviceInMonth(year, month, e.hire_date, e.termination_date);
   const prorated = proratedComprehensive(effective, svc);
-  const structure = structureFor(e, effective);
+  const { structure, allowancesSource } = structureFor(e, effective, wageRecord);
   const monthly = e.salary_period === 'monthly';
 
   const allDays = await loadDays(db, companyId, employeeId, from, to);
@@ -164,7 +188,7 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
   return {
     employeeId, employeeCode: e.employee_code, fullName: e.full_name, year, month, currency: e.currency_code, salaryPeriod: e.salary_period, moneyComputed: monthly,
     service: { from: svc.from, to: svc.to, serviceDays: svc.serviceDays, daysInMonth: svc.daysInMonth, fullMonth: svc.fullMonth, hireDate: e.hire_date?.slice(0, 10) ?? null, terminationDate: e.termination_date?.slice(0, 10) ?? null },
-    wage: { effectiveComprehensive: r2(effective), proratedComprehensive: r2(prorated), basic: structure.basic, transport: structure.transport, other: structure.other, regularity: structure.regularity, quality: structure.quality, incentives: structure.incentives },
+    wage: { effectiveComprehensive: r2(effective), proratedComprehensive: r2(prorated), basic: structure.basic, transport: structure.transport, other: structure.other, regularity: structure.regularity, quality: structure.quality, incentives: structure.incentives, allowancesSource },
     attendance: {
       daysPresent: present.length, totalHours: r2(scoped.reduce((n, d) => n + Number(d.total_hours), 0)),
       lateMinutes: r2(scoped.reduce((n, d) => n + Number(d.late_minutes), 0)), permissionMinutes: r2(scoped.reduce((n, d) => n + Number(d.permission_minutes), 0)),

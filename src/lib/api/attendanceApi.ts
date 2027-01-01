@@ -212,7 +212,7 @@ export async function getEmployeePeriodSummary(employeeId: string, from: string,
 export interface MonthDetailDto {
   employeeId: string; employeeCode: string; fullName: string; year: number; month: number; currency: string; salaryPeriod: string; moneyComputed: boolean;
   service: { from: string; to: string; serviceDays: number; daysInMonth: number; fullMonth: boolean; hireDate: string | null; terminationDate: string | null };
-  wage: { effectiveComprehensive: number; proratedComprehensive: number; basic: number; transport: number; other: number; regularity: number; quality: number; incentives: number };
+  wage: { effectiveComprehensive: number; proratedComprehensive: number; basic: number; transport: number; other: number; regularity: number; quality: number; incentives: number; allowancesSource?: 'RECORD' | 'CURRENT_FILE' | 'UNKNOWN' };
   attendance: { daysPresent: number; totalHours: number; lateMinutes: number; permissionMinutes: number; outsideServiceRecords: number };
   overtime: { hours: { day: number; night: number; holiday1: number; holiday2: number }; hourlyRate: number; workdayHours: number; amountByCategory: Record<string, number>; totalAmount: number };
   leaves: Array<{ date: string; code: string; reason: string | null; approvedBy: string | null; approvedOn: string | null }>;

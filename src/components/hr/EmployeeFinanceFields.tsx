@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { previewWageStructure } from '../../lib/hr/wageSplitPreview';
 import { listCashboxes } from '../../lib/api/cashboxesApi';
 
 export type FinanceFormState = {
@@ -25,7 +26,6 @@ export const emptyFinance = (): FinanceFormState => ({
 
 const inputCls = 'w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
 const n = (v: string) => (v.trim() === '' ? 0 : Number(v) || 0);
-const r2 = (x: number) => Math.round(x * 100) / 100;
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -69,20 +69,10 @@ export const EmployeeFinanceFields: React.FC<{
   }, []);
   const set = <K extends keyof FinanceFormState>(k: K, v: FinanceFormState[K]) => onChange({ ...value, [k]: v });
 
-  const calc = useMemo(() => {
-    if (value.wageMode === 'COMPONENTS') {
-      const basic = n(value.basicWage), tr = n(value.transportAllowance), ot = n(value.otherAllowances), rg = n(value.regularityIncentive), q = n(value.qualityIncentive);
-      return { comprehensive: r2(basic + tr + ot + rg + q), basic, transport: tr, other: ot, regularity: rg, quality: q };
-    }
-    const c = n(baseSalary), tr = n(value.transportAllowance), ot = n(value.otherAllowances);
-    const rest = Math.max(0, r2(c - tr - ot));
-    const pct = Number(baseSharePercent);
-    if (!(pct > 0 && pct <= 100)) return { comprehensive: c, basic: rest, transport: tr, other: ot, regularity: 0, quality: 0 };
-    const basic = r2(rest * (pct / 100));
-    const inc = r2(rest - basic);
-    const reg = r2(inc * 0.35);
-    return { comprehensive: c, basic, transport: tr, other: ot, regularity: reg, quality: r2(inc - reg) };
-  }, [value, baseSalary, baseSharePercent]);
+  const calc = useMemo(() => previewWageStructure({
+    mode: value.wageMode, comprehensive: n(baseSalary), basic: n(value.basicWage), transport: n(value.transportAllowance), other: n(value.otherAllowances),
+    regularity: n(value.regularityIncentive), quality: n(value.qualityIncentive), baseSharePercent: Number(baseSharePercent),
+  }), [value, baseSalary, baseSharePercent]);
 
   const age = ageFromBirth(birthDate);
   const lockWage = editing; // تغيير أجر موظف قائم يتم بسجل مؤرخ

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Loader2, Lock, X } from 'lucide-react';
 import { getMonthDetail, type MonthDetailDto } from '../../lib/api/attendanceApi';
 
@@ -18,6 +19,7 @@ function Row({ k, v, strong }: { k: string; v: React.ReactNode; strong?: boolean
 
 /** كشف الانتظام الشهري المفصّل لموظف: الأجر الساري، الحضور، الإضافي، الإجازات والرصيد، الغياب والجزاء، والصافي. يعرض اللقطة المجمّدة إن اعتُمد الشهر. */
 export const MonthDetailModal: React.FC<{ employeeId: string; year: number; month: number; onClose: () => void }> = ({ employeeId, year, month, onClose }) => {
+  const { t } = useTranslation('hrAttendance');
   const [res, setRes] = useState<Awaited<ReturnType<typeof getMonthDetail>>['data'] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -42,6 +44,9 @@ export const MonthDetailModal: React.FC<{ employeeId: string; year: number; mont
                 <div className="flex items-center gap-2 rounded-lg bg-emerald-50 p-3 text-xs font-bold text-emerald-800"><Lock className="h-4 w-4" />كشف معتمد ومجمّد — اعتمده {res.approvedBy ?? '—'} في {res.approvedAt?.slice(0, 16).replace('T', ' ')}{res.reviewedBy ? ` — راجعه ${res.reviewedBy}` : ''}</div>
               ) : (
                 <div className="rounded-lg bg-amber-50 p-3 text-xs font-bold text-amber-800">كشف حيّ (غير معتمد بعد){res.reviewedBy ? ` — راجعه ${res.reviewedBy} في ${res.reviewedAt?.slice(0, 16).replace('T', ' ')}` : ' — لم تتم مراجعته'}</div>
+              )}
+              {d.wage.allowancesSource && d.wage.allowancesSource !== 'RECORD' && (
+                <div className="rounded-lg bg-amber-50 p-3 text-xs font-bold text-amber-800">{t(`allowancesSource.${d.wage.allowancesSource}`)}</div>
               )}
               <table className="w-full">
                 <tbody>

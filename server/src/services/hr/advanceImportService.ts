@@ -1,3 +1,4 @@
+import { computeWageStructure, wageComponents } from './wageStructure.js';
 import type { PoolClient } from 'pg';
 import { matchEmployeeByName, normalizeArabicName, type NameCandidate } from './employeeNameMatch.js';
 
@@ -210,9 +211,10 @@ export async function importAdvancesFromExcel(client: PoolClient, input: ImportA
           emp = { id: ins.rows[0].id, employee_code: employeeCode, fingerprint_code: code ?? null, full_name: name };
           if ((row.comprehensiveWage ?? 0) > 0) {
             await client.query(
-              `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id)
-               VALUES ($1,$2,current_date,$3,'مستورد مع ملف السلف (الأجر الشامل)',$4)`,
-              [input.companyId, emp.id, round2(row.comprehensiveWage ?? 0), input.userId],
+              `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, components)
+               VALUES ($1,$2,current_date,$3,'مستورد مع ملف السلف (الأجر الشامل)',$4,$5::jsonb)`,
+              [input.companyId, emp.id, round2(row.comprehensiveWage ?? 0), input.userId,
+                JSON.stringify(wageComponents(computeWageStructure({ mode: 'COMPREHENSIVE', comprehensive: row.comprehensiveWage })))],
             );
           }
         }

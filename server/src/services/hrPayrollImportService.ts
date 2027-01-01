@@ -1,3 +1,4 @@
+import { computeWageStructure, wageComponents } from './hr/wageStructure.js';
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { checkStoredWage, deriveEmployeeWage } from './hr/employeeWageFromPayroll.js';
@@ -72,6 +73,12 @@ export type ImportDepartmentPayrollResult = {
   wageMismatches: WageMismatch[];
 };
 
+/** C-066: كل سجل أجر يُحفظ مع مكوّناته. بدلات محفوظة أكبر من الأجر المستورد لا تُقتطع منه. */
+function importedComponents(comprehensive: number, baseSharePercent: number | null, transport = 0, other = 0): string {
+  const fits = transport + other <= comprehensive;
+  return JSON.stringify(wageComponents(computeWageStructure({ mode: 'COMPREHENSIVE', comprehensive, baseSharePercent, transport: fits ? transport : 0, other: fits ? other : 0 })));
+}
+
 async function resolveOrCreateEmployee(
   client: PoolClient,
   companyId: string,
@@ -80,8 +87,8 @@ async function resolveOrCreateEmployee(
   workdayHours: number | null,
 ): Promise<{ id: string; created: boolean; mismatch: WageMismatch | null; wageFilled: boolean }> {
   const derived = deriveEmployeeWage({ comprehensive: row.comprehensiveWage, base: row.baseSalary });
-  const existing = await client.query<{ id: string; base_salary: string; full_name: string; notes: string | null }>(
-    `SELECT id, base_salary, full_name, notes FROM payroll_employees WHERE company_id = $1 AND fingerprint_code = $2`,
+  const existing = await client.query<{ id: string; base_salary: string; full_name: string; notes: string | null; base_share_percent: string | null; transport_allowance: string | null; other_allowances: string | null }>(
+    `SELECT id, base_salary, full_name, notes, base_share_percent, transport_allowance, other_allowances FROM payroll_employees WHERE company_id = $1 AND fingerprint_code = $2`,
     [companyId, row.employeeCode],
   );
   if (existing.rows.length) {
@@ -132,9 +139,9 @@ async function resolveOrCreateEmployee(
     }
     if (fillWage) {
       await client.query(
-        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id)
-         VALUES ($1,$2,COALESCE($3::date, current_date),$4,'تعبئة أجر كان صفراً من ملف مرتبات Excel (الأجر الشامل)',$5)`,
-        [companyId, e.id, row.hireDate ?? null, derived.employeeWage, null],
+        `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, components)
+         VALUES ($1,$2,COALESCE($3::date, current_date),$4,'تعبئة أجر كان صفراً من ملف مرتبات Excel (الأجر الشامل)',$5,$6::jsonb)`,
+        [companyId, e.id, row.hireDate ?? null, derived.employeeWage, null, importedComponents(derived.employeeWage, e.base_share_percent == null ? derived.baseSharePercent : Number(e.base_share_percent), Number(e.transport_allowance), Number(e.other_allowances))],
       );
     }
     let mismatch: WageMismatch | null = null;
@@ -181,9 +188,9 @@ async function resolveOrCreateEmployee(
   );
   const employeeId = ins.rows[0].id;
   await client.query(
-    `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id)
-     VALUES ($1,$2,COALESCE($3::date, current_date),$4,'مستورد تلقائياً من كشف رواتب Excel',$5)`,
-    [companyId, employeeId, row.hireDate ?? null, derived.employeeWage, null],
+    `INSERT INTO employee_wage_rule_history (company_id, employee_id, effective_from, base_salary, notes, created_by_user_id, components)
+     VALUES ($1,$2,COALESCE($3::date, current_date),$4,'مستورد تلقائياً من كشف رواتب Excel',$5,$6::jsonb)`,
+    [companyId, employeeId, row.hireDate ?? null, derived.employeeWage, null, importedComponents(derived.employeeWage, derived.baseSharePercent)],
   );
   return { id: employeeId, created: true, mismatch: null, wageFilled: false };
 }

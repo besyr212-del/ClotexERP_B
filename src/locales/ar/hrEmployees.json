@@ -58,7 +58,6 @@
   "modal.fields.insuranceStartDate": "بداية التأمينات (لشريحة الإجازة 30 يوماً)",
   "modal.fields.baseSharePercent": "نسبة الأساسي من الأجر الشامل % (صالة النسيج 75، الإدارة 80)",
   "modal.fields.workdayHours": "ساعات يوم العمل (صالة 8، إدارة 9) — لأجر ساعة الإضافي",
-  "modal.fields.splitPreview": "أساسي {{base}} + حوافز {{incentives}} (انتظام {{regularity}} / جودة {{quality}})",
   "filters.factory": "المصنع",
   "filters.department": "القسم",
   "filters.jobTitle": "الوظيفة",
