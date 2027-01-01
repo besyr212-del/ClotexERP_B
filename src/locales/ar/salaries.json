@@ -50,6 +50,7 @@
       "ADVANCE_REQUEST_EDITED": "تعديل طلب سلفة",
       "ADVANCE_REVIEWED": "مراجعة سلفة",
       "ADVANCE_APPROVED": "اعتماد سلفة",
+      "ADVANCE_DISBURSEMENT_REVERSED": "إلغاء صرف سلفة",
       "ADVANCE_CANCELLED": "إلغاء طلب سلفة",
       "ADVANCE_SCHEDULE_CHANGED": "تعديل جدول أقساط سلفة",
       "ATTENDANCE_STATUS_SET": "تسجيل حالة يوم",
@@ -347,5 +348,48 @@
     "open": "أرصدة الإجازات",
     "colUsed": "المستخدم",
     "colRemaining": "المتبقي"
+  },
+  "advancesPanel": {
+    "title": "طلبات السلف",
+    "allStatuses": "كل الحالات",
+    "empty": "لا طلبات سلف.",
+    "installmentsCount": "{{count}} قسط",
+    "requestedBy": "طلبها {{name}}",
+    "reviewedBy": "راجعها {{name}}",
+    "approvedBy": "اعتمدها {{name}}",
+    "disbursedBy": "صرفها {{name}}",
+    "status": {
+      "REQUESTED": "طلب جديد",
+      "REVIEWED": "تمت المراجعة",
+      "APPROVED": "معتمدة — بانتظار الصرف",
+      "DISBURSED": "مصروفة",
+      "CANCELLED": "ملغاة"
+    },
+    "actions": {
+      "review": "مراجعة",
+      "approve": "اعتماد",
+      "disburse": "صرف",
+      "reverseDisbursement": "إلغاء الصرف",
+      "cancelRequest": "إلغاء الطلب"
+    },
+    "disburseModal": {
+      "title": "صرف السلفة {{no}} — {{amount}} {{currency}}",
+      "cashboxPlaceholder": "— الصندوق —",
+      "ratePlaceholder": "سعر صرف {{currency}} مقابل الدولار",
+      "cancel": "إلغاء",
+      "confirm": "تأكيد الصرف",
+      "success": "تم صرف السلفة",
+      "failed": "تعذّر الصرف"
+    },
+    "reverseModal": {
+      "title": "إلغاء صرف السلفة {{no}} — {{amount}} {{currency}}",
+      "hint": "سيتم عكس سند الصرف وإعادة المبلغ إلى الصندوق وإرجاع السلفة إلى حالة «معتمدة — بانتظار الصرف» دون حذف الأقساط.",
+      "reasonLabel": "سبب إلغاء الصرف (إلزامي)",
+      "reasonPlaceholder": "اكتب سبب إلغاء الصرف (3 أحرف على الأقل)...",
+      "cancel": "تراجع",
+      "confirm": "تأكيد إلغاء الصرف",
+      "success": "تم إلغاء صرف السلفة وإعادتها إلى معتمدة",
+      "failed": "تعذّر إلغاء صرف السلفة"
+    }
   }
 }

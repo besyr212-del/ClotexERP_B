@@ -714,6 +714,13 @@ export async function disburseAdvance(advanceId: string, payload: { cashboxId: s
   return apiFetch<{ ok: boolean }>(`/api/payroll/advances/${encodeURIComponent(advanceId)}/disburse`, { method: 'POST', body: JSON.stringify(payload) });
 }
 
+export async function reverseAdvanceDisbursement(advanceId: string, reason: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; status: string; reversedVoucherId: string } }>(
+    `/api/payroll/advances/${encodeURIComponent(advanceId)}/reverse-disbursement`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+}
+
 /** خصم كل الأقساط المستحقة حتى شهر المسير لكل موظفيه دفعة واحدة (مسير مسودة). لا يُخصم القسط مرتين. */
 export async function applyDueInstallmentsToRun(runId: string) {
   return apiFetch<{ ok: boolean; data: { linesTouched: number; installments: number; totalAmount: number } }>(

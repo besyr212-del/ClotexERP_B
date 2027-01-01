@@ -50,6 +50,7 @@
       "ADVANCE_REQUEST_EDITED": "Avans talebi düzenlendi",
       "ADVANCE_REVIEWED": "Avans incelendi",
       "ADVANCE_APPROVED": "Avans onaylandı",
+      "ADVANCE_DISBURSEMENT_REVERSED": "Avans ödemesi iptal edildi",
       "ADVANCE_CANCELLED": "Avans talebi iptal edildi",
       "ADVANCE_SCHEDULE_CHANGED": "Avans taksit planı değiştirildi",
       "ATTENDANCE_STATUS_SET": "Gün durumu kaydedildi",
@@ -347,5 +348,48 @@
     "open": "İzin bakiyeleri",
     "colUsed": "Kullanılan",
     "colRemaining": "Kalan"
+  },
+  "advancesPanel": {
+    "title": "Avans Talepleri",
+    "allStatuses": "Tüm durumlar",
+    "empty": "Avans talebi yok.",
+    "installmentsCount": "{{count}} taksit",
+    "requestedBy": "Talep eden: {{name}}",
+    "reviewedBy": "İnceleyen: {{name}}",
+    "approvedBy": "Onaylayan: {{name}}",
+    "disbursedBy": "Ödeyen: {{name}}",
+    "status": {
+      "REQUESTED": "Yeni talep",
+      "REVIEWED": "İncelendi",
+      "APPROVED": "Onaylandı — Ödeme bekliyor",
+      "DISBURSED": "Ödendi",
+      "CANCELLED": "İptal edildi"
+    },
+    "actions": {
+      "review": "İncele",
+      "approve": "Onayla",
+      "disburse": "Öde",
+      "reverseDisbursement": "Ödemeyi iptal et",
+      "cancelRequest": "Talebi iptal et"
+    },
+    "disburseModal": {
+      "title": "Avans ödemesi {{no}} — {{amount}} {{currency}}",
+      "cashboxPlaceholder": "— Kasa —",
+      "ratePlaceholder": "USD karşısında {{currency}} kuru",
+      "cancel": "İptal",
+      "confirm": "Ödemeyi onayla",
+      "success": "Avans ödendi",
+      "failed": "Ödeme yapılamadı"
+    },
+    "reverseModal": {
+      "title": "Avans ödemesini iptal et {{no}} — {{amount}} {{currency}}",
+      "hint": "Ödeme fişi ters kayıtla iptal edilecek, tutar kasaya iade edilecek ve avans taksitler silinmeden «Onaylandı — Ödeme bekliyor» durumuna dönecektir.",
+      "reasonLabel": "Ödeme iptal nedeni (zorunlu)",
+      "reasonPlaceholder": "Ödeme iptal nedenini yazın (en az 3 karakter)...",
+      "cancel": "Vazgeç",
+      "confirm": "Ödeme iptalini onayla",
+      "success": "Avans ödemesi iptal edildi ve onaylı duruma döndürüldü",
+      "failed": "Avans ödemesi iptal edilemedi"
+    }
   }
 }

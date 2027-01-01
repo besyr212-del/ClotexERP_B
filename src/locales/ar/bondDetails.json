@@ -69,7 +69,13 @@
   "reference": {
     "SALE_INVOICE": "فاتورة بيع",
     "PURCHASE_INVOICE": "فاتورة شراء",
-    "CUSTOMER_ORDER": "أوردر عميل"
+    "CUSTOMER_ORDER": "أوردر عميل",
+    "EMPLOYEE_ADVANCE": "سلفة موظف",
+    "CUSTODY": "عهدة"
+  },
+  "employeeAdvanceBlock": {
+    "message": "هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف",
+    "goToAdvances": "الانتقال إلى شاشة السلف"
   },
   "checks": {
     "title": "الشيكات",

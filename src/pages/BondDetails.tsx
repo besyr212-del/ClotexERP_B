@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLiveRefresh } from '../lib/liveSync';
 import { fmtDate } from '../lib/dateFormat';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowDownRight, ArrowUpRight, Loader2, Printer } from 'lucide-react';
 import { ApiRequestError } from '../lib/api/client';
@@ -46,6 +46,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
   const [bond, setBond] = useState<VoucherRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [advanceBlockNotice, setAdvanceBlockNotice] = useState(false);
   const [busy, setBusy] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
@@ -54,6 +55,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     if (!id) return;
     setLoading(true);
     setError(null);
+    setAdvanceBlockNotice(false);
     try {
       const res = await getVoucher(id);
       setBond(res.data);
@@ -63,7 +65,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, t]);
   useLiveRefresh(['treasury', 'accounts'], () => void load());
 
   useEffect(() => {
@@ -99,6 +101,9 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
       showToast({ type: 'success', message: t('toast.cancelSuccess') });
       await load();
     } catch (e) {
+      if (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || (e instanceof ApiRequestError && e.status === 409)) {
+        setAdvanceBlockNotice(bond.reference_document_type === 'EMPLOYEE_ADVANCE');
+      }
       showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('toast.cancelError') });
     } finally {
       setBusy(false);
@@ -222,6 +227,23 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
               )}
             </div>
           </div>
+
+          {bond.status === 'CONFIRMED' && (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || advanceBlockNotice) && (
+            <div
+              className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+              data-testid="employee-advance-cancel-block"
+            >
+              <span className="font-semibold">{t('employeeAdvanceBlock.message')}</span>
+              <Link
+                to="/salaries"
+                onClick={() => onClose?.()}
+                data-testid="link-go-to-advances"
+                className="inline-flex items-center rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 transition"
+              >
+                {t('employeeAdvanceBlock.goToAdvances')}
+              </Link>
+            </div>
+          )}
 
           <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="rounded-xl border border-slate-200 p-4">

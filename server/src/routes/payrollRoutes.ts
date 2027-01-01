@@ -13,7 +13,7 @@ import { computeMonthDetail } from '../services/hr/hrReportService.js';
 import { resolveCashboxOutAmount, resolvePaymentRateToUsd } from '../services/cashboxCrossCurrencyService.js';
 import { importDepartmentPayrollExcel } from '../services/hrPayrollImportService.js';
 import { importAdvancesFromExcel } from '../services/hr/advanceImportService.js';
-import { applyVoucherConfirmation, insertDraftVoucher } from '../services/voucherCashboxService.js';
+import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from '../services/voucherCashboxService.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import {
   applyItemsChange,
@@ -1161,8 +1161,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   }
 
   const advErr = (reply: import('fastify').FastifyReply, e: unknown) => {
-    const err = e as { code?: string; message?: string };
+    const err = e as { code?: string; statusCode?: number; message?: string };
     if (err.code === 'VALIDATION' || err.code === 'NOT_FOUND') return sendError(reply, err.code === 'NOT_FOUND' ? 404 : 400, err.message ?? ArabicErrors.validation, err.code);
+    if (err.code === 'INVALID_STATE' || err.code === 'CONFLICT') return sendError(reply, err.statusCode ?? 409, err.message ?? ArabicErrors.validation, err.code);
     throw e;
   };
 
@@ -1304,6 +1305,182 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const res = await disburseAdvanceTx(client, companyId, userId, id, parsed.data);
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { id, status: 'DISBURSED', voucher_id: res.voucherId, voucher_no: res.voucherNo } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      return advErr(reply, e);
+    } finally {
+      client.release();
+    }
+  });
+
+  /** C-082: إلغاء صرف السلفة في معاملة واحدة وتحت القفل؛ يعكس السند ويعيد السلفة إلى APPROVED مع الإبقاء على الأقساط. */
+  app.post('/advances/:id/reverse-disbursement', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!hasAdvancePermission(req.user, 'disburse')) return sendError(reply, 403, 'ليست لديك صلاحية صرف السلف أو تنفيذ حركة صندوق', 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'معرّف السلفة غير صالح', 'VALIDATION');
+    const reason = String((req.body as { reason?: unknown } | null)?.reason ?? '').trim().slice(0, 500);
+    if (reason.length < 3) return sendError(reply, 400, 'سبب إلغاء صرف السلفة إلزامي (3 أحرف على الأقل)', 'VALIDATION');
+
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const cur = await client.query<{
+        id: string;
+        employee_id: string;
+        employee_code: string;
+        full_name: string;
+        advance_no: string;
+        amount: string;
+        currency_code: string;
+        status: string;
+        voucher_id: string | null;
+        settled_at: string | null;
+        settled_payroll_run_id: string | null;
+      }>(
+        `SELECT a.id, a.employee_id, e.employee_code, e.full_name, a.advance_no, a.amount::text AS amount,
+                a.currency_code, a.status, a.voucher_id, a.settled_at::text AS settled_at, a.settled_payroll_run_id
+           FROM payroll_employee_advances a
+           JOIN payroll_employees e ON e.id = a.employee_id AND e.company_id = a.company_id
+          WHERE a.id=$1 AND a.company_id=$2
+          FOR UPDATE OF a`,
+        [id, companyId],
+      );
+      if (!cur.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 404, 'السلفة غير موجودة', 'NOT_FOUND');
+      }
+      const a = cur.rows[0];
+      if (a.status !== 'DISBURSED') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'لا يمكن إلغاء الصرف إلا لسلفة مصروفة', 'INVALID_STATE');
+      }
+
+      const instRes = await client.query<{ id: string; status: string; paid_amount: string }>(
+        `SELECT id, status, paid_amount::text AS paid_amount
+           FROM advance_installments
+          WHERE advance_id=$1 AND company_id=$2
+          ORDER BY installment_no
+          FOR UPDATE`,
+        [id, companyId],
+      );
+
+      const activeRun = await client.query<{ payroll_no: string; status: string }>(
+        `SELECT r.payroll_no, r.status
+           FROM payroll_runs r
+           JOIN payroll_run_lines l ON l.payroll_run_id = r.id AND l.company_id = r.company_id
+          WHERE r.company_id = $1
+            AND r.status <> 'CANCELLED'
+            AND (
+              ($3::uuid IS NOT NULL AND r.id = $3::uuid)
+              OR EXISTS (
+                SELECT 1
+                  FROM payroll_run_line_items it
+                  JOIN advance_installments ai ON ai.id = it.installment_id AND ai.company_id = it.company_id
+                 WHERE it.payroll_run_line_id = l.id
+                   AND it.company_id = $1
+                   AND ai.advance_id = $2
+              )
+              OR (
+                jsonb_typeof(l.settled_installment_ids) = 'array'
+                AND EXISTS (
+                  SELECT 1
+                    FROM jsonb_array_elements_text(l.settled_installment_ids) AS elem
+                   WHERE elem = ('INSTANT:' || $2::text)
+                      OR elem IN (
+                        SELECT ai2.id::text FROM advance_installments ai2 WHERE ai2.advance_id = $2 AND ai2.company_id = $1
+                      )
+                )
+              )
+            )
+          ORDER BY r.created_at DESC
+          LIMIT 1`,
+        [companyId, id, a.settled_payroll_run_id],
+      );
+      if (activeRun.rows.length) {
+        await client.query('ROLLBACK');
+        return sendError(
+          reply,
+          409,
+          `لا يمكن إلغاء صرف السلفة: مدرجة في المسير ${activeRun.rows[0].payroll_no}`,
+          'INVALID_STATE',
+        );
+      }
+
+      if (a.settled_at) {
+        let settledRunNo: string | null = null;
+        if (a.settled_payroll_run_id) {
+          const sr = await client.query<{ payroll_no: string }>(
+            `SELECT payroll_no FROM payroll_runs WHERE id=$1 AND company_id=$2`,
+            [a.settled_payroll_run_id, companyId],
+          );
+          settledRunNo = sr.rows[0]?.payroll_no ?? null;
+        }
+        await client.query('ROLLBACK');
+        return sendError(
+          reply,
+          409,
+          settledRunNo
+            ? `لا يمكن إلغاء صرف السلفة: سُوِّيت في المسير ${settledRunNo}`
+            : 'لا يمكن إلغاء صرف السلفة بعد تسويتها',
+          'INVALID_STATE',
+        );
+      }
+
+      if (instRes.rows.some((i) => i.status !== 'PENDING' || Number(i.paid_amount) > 0)) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'لا يمكن إلغاء صرف السلفة بعد دفع قسط منها', 'INVALID_STATE');
+      }
+
+      if (!a.voucher_id) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'لا يوجد سند صرف مرتبط بهذه السلفة لإلغائه', 'INVALID_STATE');
+      }
+
+      const vCheck = await client.query<{ voucher_no: string; status: string }>(
+        `SELECT voucher_no, status FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [a.voucher_id, companyId],
+      );
+      if (!vCheck.rows.length || vCheck.rows[0].status !== 'CONFIRMED') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'سند صرف السلفة غير مؤكد أو ملغى مسبقاً', 'INVALID_STATE');
+      }
+
+      await cancelConfirmedVoucher(client, {
+        companyId,
+        voucherId: a.voucher_id,
+        userId,
+        allowEmployeeAdvance: true,
+      });
+
+      await client.query(
+        `UPDATE payroll_employee_advances
+            SET status='APPROVED',
+                voucher_id=NULL,
+                cashbox_id=NULL,
+                disbursed_by_user_id=NULL,
+                disbursed_at=NULL
+          WHERE id=$1 AND company_id=$2`,
+        [id, companyId],
+      );
+
+      await insertAuditLog(client, {
+        companyId,
+        userId,
+        action: 'ADVANCE_DISBURSEMENT_REVERSED',
+        entityType: 'payroll_employee_advance',
+        entityId: id,
+        details: {
+          employeeId: a.employee_id,
+          employeeCode: a.employee_code,
+          amount: Number(a.amount),
+          currencyCode: a.currency_code,
+          voucherNo: vCheck.rows[0].voucher_no,
+          reason,
+        },
+      });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id, status: 'APPROVED', reversedVoucherId: a.voucher_id } });
     } catch (e) {
       await client.query('ROLLBACK');
       return advErr(reply, e);
@@ -1650,13 +1827,17 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       for (const it of items) {
         if (it.kind === 'ADVANCE_INSTALLMENT') {
           if (!it.installmentId) throw Object.assign(new Error('بند القسط يتطلب اختيار قسط محدد'), { code: 'VALIDATION' });
-          const inst = await client.query<{ employee_id: string; status: string; amount: string }>(
-            `SELECT employee_id, status, amount::text AS amount FROM advance_installments WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+          const inst = await client.query<{ employee_id: string; status: string; amount: string; advance_status: string }>(
+            `SELECT ai.employee_id, ai.status, ai.amount::text AS amount, a.status AS advance_status
+               FROM advance_installments ai
+               JOIN payroll_employee_advances a ON a.id = ai.advance_id AND a.company_id = ai.company_id
+              WHERE ai.id=$1 AND ai.company_id=$2 FOR UPDATE OF ai`,
             [it.installmentId, companyId],
           );
           if (!inst.rows.length || inst.rows[0].employee_id !== lineEmp.rows[0]?.employee_id) {
             throw Object.assign(new Error('القسط غير موجود أو لا يتبع هذا الموظف'), { code: 'VALIDATION' });
           }
+          if (inst.rows[0].advance_status !== 'DISBURSED') throw Object.assign(new Error('لا يُخصم قسط سلفة غير مصروفة'), { code: 'VALIDATION' });
           if (inst.rows[0].status !== 'PENDING') throw Object.assign(new Error('هذا القسط مدفوع/مخصوم مسبقاً'), { code: 'VALIDATION' });
         }
         await client.query(
@@ -2275,6 +2456,16 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'لا يمكن الإلغاء', 'INVALID_STATE');
       }
+      await client.query(
+        `UPDATE payroll_run_line_items
+            SET installment_id = NULL
+          WHERE company_id=$2
+            AND installment_id IS NOT NULL
+            AND payroll_run_line_id IN (
+              SELECT id FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2
+            )`,
+        [id, companyId],
+      );
       await client.query('COMMIT');
       return reply.send({ ok: true, data: upd.rows[0] });
     } catch (e) {
@@ -2353,6 +2544,16 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
                  AND elem NOT LIKE 'INSTANT:%'
             )
           )`,
+        [id, companyId],
+      );
+      await client.query(
+        `UPDATE payroll_run_line_items
+            SET installment_id = NULL
+          WHERE company_id=$2
+            AND installment_id IS NOT NULL
+            AND payroll_run_line_id IN (
+              SELECT id FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2
+            )`,
         [id, companyId],
       );
       await client.query(
@@ -2477,7 +2678,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
          JOIN payroll_runs r ON r.id = l.payroll_run_id AND r.company_id = l.company_id
          JOIN advance_installments ai ON ai.employee_id = l.employee_id AND ai.company_id = l.company_id
          JOIN payroll_employee_advances a ON a.id = ai.advance_id
-        WHERE l.id=$1 AND l.payroll_run_id=$2 AND l.company_id=$3 AND ai.status='PENDING'
+        WHERE l.id=$1 AND l.payroll_run_id=$2 AND l.company_id=$3 AND ai.status='PENDING' AND a.status='DISBURSED'
           AND (ai.due_year * 100 + ai.due_month) <= (r.period_year * 100 + r.period_month)
           AND NOT EXISTS (SELECT 1 FROM payroll_run_line_items i WHERE i.installment_id = ai.id AND i.payroll_run_line_id <> $1)
         ORDER BY ai.due_year, ai.due_month, ai.installment_no`,
@@ -2507,7 +2708,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
              JOIN payroll_runs r ON r.id = pl.payroll_run_id AND r.company_id = pl.company_id
              JOIN advance_installments ai ON ai.employee_id = pl.employee_id AND ai.company_id = pl.company_id
              JOIN payroll_employee_advances a ON a.id = ai.advance_id
-            WHERE pl.id=$1 AND pl.payroll_run_id=$2 AND pl.company_id=$3 AND ai.status='PENDING'
+            WHERE pl.id=$1 AND pl.payroll_run_id=$2 AND pl.company_id=$3 AND ai.status='PENDING' AND a.status='DISBURSED'
               AND (ai.due_year * 100 + ai.due_month) <= (r.period_year * 100 + r.period_month)
               AND NOT EXISTS (SELECT 1 FROM payroll_run_line_items i WHERE i.installment_id = ai.id)
             ORDER BY ai.due_year, ai.due_month, ai.installment_no`, [l.id, id, companyId]);

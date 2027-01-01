@@ -69,7 +69,13 @@
   "reference": {
     "SALE_INVOICE": "Satış faturası",
     "PURCHASE_INVOICE": "Alış faturası",
-    "CUSTOMER_ORDER": "Müşteri siparişi"
+    "CUSTOMER_ORDER": "Müşteri siparişi",
+    "EMPLOYEE_ADVANCE": "Çalışan avansı",
+    "CUSTODY": "Emanet / Avans"
+  },
+  "employeeAdvanceBlock": {
+    "message": "Bu bir çalışan avans fişidir: ödemesini Avanslar ekranından iptal edin",
+    "goToAdvances": "Avanslar ekranına git"
   },
   "checks": {
     "title": "Çekler",

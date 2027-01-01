@@ -1385,6 +1385,10 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 409, 'هذا سند عهدة: يُعكس من شاشة «العهد والتسويات» حتى تبقى أرصدة العهدة مطابقة', 'INVALID_STATE');
       }
+      if (row.reference_document_type === 'EMPLOYEE_ADVANCE') {
+        await client.query('ROLLBACK');
+        return sendError(reply, 409, 'هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف', 'INVALID_STATE');
+      }
 
       // شيكات استُلمت بهذا السند: لا إلغاء إن تحرّك أحدها (أُودع/حُصّل/صُرف)، وإلا تُعلَّم «مرتجع» مع الإلغاء.
       let receivedChecks: { id: string; status: string; check_no: string; amount: string; currency_code: string; party_type: string | null; party_id: string | null; party_name: string | null }[] = [];

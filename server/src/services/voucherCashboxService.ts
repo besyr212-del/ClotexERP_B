@@ -441,6 +441,7 @@ export async function cancelConfirmedVoucher(
     companyId: string;
     voucherId: string;
     userId: string | null;
+    allowEmployeeAdvance?: boolean;
   },
 ): Promise<void> {
   const v = await client.query(
@@ -451,6 +452,12 @@ export async function cancelConfirmedVoucher(
   const row = v.rows[0];
   await assertFreshVersion(client, 'vouchers', input.companyId, input.voucherId, row.row_version);
   if (row.status === 'CANCELLED') return;
+  if (row.reference_document_type === 'EMPLOYEE_ADVANCE' && !input.allowEmployeeAdvance) {
+    throw Object.assign(new Error('هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف'), {
+      code: 'INVALID_STATE',
+      statusCode: 409,
+    });
+  }
   if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, input.companyId, input.voucherId);
 
   if (row.status === 'CONFIRMED' && row.cashbox_id) {
