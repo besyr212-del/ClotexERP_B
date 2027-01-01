@@ -52,11 +52,13 @@
     "historical": "Kesinleşmiş Maliyet",
     "fallback": "Tahmini Maliyet",
     "missing": "Henüz maliyet yok",
+    "missingExchangeRate": "Döviz kuru yok",
     "partial": "Kısmi Maliyet",
     "unknown": "Bilinmiyor",
     "historicalShort": "Kesinleşmiş",
     "fallbackShort": "Tahmini",
     "missingShort": "Eksik",
+    "missingExchangeRateShort": "Kur yok",
     "partialShort": "Kısmi"
   },
   "units": {
@@ -78,10 +80,17 @@
     "realizedProfit": "Tahsil Edilen Kâr",
     "receivableProfit": "Alacaklı Kalan Kâr",
     "missingCostCount": "Henüz maliyeti olmayan kalemler",
+    "missingExchangeRateCount": "Döviz kuru olmayan faturalar",
     "fallbackCostCount": "Tahmini Maliyetli Kalemler"
   },
   "warnings": {
-    "groupProrationNote": "Gruplamadaki tahsilat ve bakiye, kalem tutarına göre orantılı dağılımla hesaplanmıştır; kesin tahsilat fişi eşleştirmesi değildir."
+    "groupProrationNote": "Gruplamadaki tahsilat ve bakiye, kalem tutarına göre orantılı dağılımla hesaplanmıştır; kesin tahsilat fişi eşleştirmesi değildir.",
+    "branchCurrencyCurrentRate": "Şube para birimindeki faturalar güncel döviz kuru ile hesaplanmıştır: {{rate}}",
+    "missingExchangeRate": "Aktif döviz kuru olmayan şube para birimi faturaları var: toplam kâra dahil edilmedi.",
+    "missingCost": "Henüz maliyeti olmayan faturalar veya kalemler var: maliyeti belirlenene kadar kâra dahil edilmedi.",
+    "currentCostFallback": "Bazı eski faturalarda geçmiş maliyet kaydı bulunmadığından tahmini olarak güncel maliyet kullanıldı.",
+    "partialCost": "Kısmi maliyetli veya ana para birimine dönüşümü tamamlanmamış kalemler bulunuyor.",
+    "voucherAllocationLimited": "Tahsil edilen ve kalan tutarlar faturadan alınmıştır; genel tahsilat fişleri bu sürümde faturalara birebir dağıtılmamaktadır."
   },
   "topCustomer": {
     "cardTitle": "En Çok Alışveriş Yapan Müşteri",

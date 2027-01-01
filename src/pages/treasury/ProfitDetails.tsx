@@ -12,6 +12,7 @@ import { fetchUnifiedReport } from '../../lib/api/reportsApi';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { buildPrintableHtml, exportReportPdf, printReport } from '../../lib/reports/printReport';
+import { formatReportWarningsList, localizeCostQualityCode } from '../../lib/reports/reportWarnings';
 import type { UnifiedReportPayload } from '../../lib/reports/types';
 import i18n from '../../i18n/config';
 import { todayYmd } from '../../lib/businessDate';
@@ -28,8 +29,25 @@ const fmtMoney = (value: unknown) => `${Number(value || 0).toLocaleString('en-US
   maximumFractionDigits: 2,
 })} USD`;
 
-/** ربح غير معروف (بضاعة بلا تكلفة بعد) يُكتب صراحة بدل رقم مضلل. */
-const fmtProfit = (value: unknown) => (value == null ? i18n.t('costQuality.missing', { ns: 'profitDetails' }) : fmtMoney(value));
+/** مبلغ غير معروف في التقرير الموحّد بالدولار (عند غياب سعر صرف نشط) يُكتب صراحة بدل صفر مضلل. */
+const fmtRowMoney = (value: unknown, row?: Record<string, unknown>) => {
+  if (value == null) {
+    return row?.cost_quality === 'MISSING_EXCHANGE_RATE'
+      ? i18n.t('costQuality.missingExchangeRate', { ns: 'profitDetails' })
+      : '—';
+  }
+  return fmtMoney(value);
+};
+
+/** ربح غير معروف (بضاعة بلا تكلفة بعد أو فاتورة بلا سعر صرف نشط) يُكتب صراحة بدل رقم مضلل. */
+const fmtProfit = (value: unknown, row?: Record<string, unknown>) => {
+  if (value == null) {
+    return row?.cost_quality === 'MISSING_EXCHANGE_RATE'
+      ? i18n.t('costQuality.missingExchangeRate', { ns: 'profitDetails' })
+      : i18n.t('costQuality.missing', { ns: 'profitDetails' });
+  }
+  return fmtMoney(value);
+};
 
 const fmtMeters = (value: unknown) => `${Number(value || 0).toLocaleString('en-US', {
   minimumFractionDigits: 2,
@@ -61,6 +79,7 @@ const costQualityClass = (quality: unknown) => {
     case 'CURRENT_COST_FALLBACK':
       return 'bg-amber-50 text-amber-700 border-amber-200';
     case 'MISSING_COST':
+    case 'MISSING_EXCHANGE_RATE':
       return 'bg-rose-50 text-rose-700 border-rose-200';
     case 'PARTIAL_COST':
       return 'bg-orange-50 text-orange-700 border-orange-200';
@@ -69,21 +88,8 @@ const costQualityClass = (quality: unknown) => {
   }
 };
 
-const costQualityLabel = (row: Record<string, unknown>) => {
-  if (row.cost_quality_label) return String(row.cost_quality_label);
-  switch (String(row.cost_quality || '')) {
-    case 'HISTORICAL_SNAPSHOT':
-      return i18n.t('costQuality.historical', { ns: 'profitDetails' });
-    case 'CURRENT_COST_FALLBACK':
-      return i18n.t('costQuality.fallback', { ns: 'profitDetails' });
-    case 'MISSING_COST':
-      return i18n.t('costQuality.missing', { ns: 'profitDetails' });
-    case 'PARTIAL_COST':
-      return i18n.t('costQuality.partial', { ns: 'profitDetails' });
-    default:
-      return i18n.t('costQuality.unknown', { ns: 'profitDetails' });
-  }
-};
+const costQualityLabel = (row: Record<string, unknown>) =>
+  localizeCostQualityCode(row.cost_quality, row.cost_quality_label);
 
 const CostBadge = ({ row }: { row: Record<string, unknown> }) => (
   <span
@@ -263,7 +269,7 @@ export const ProfitDetails = () => {
     };
   }, []);
 
-  const warnings = report?.warnings ?? [];
+  const warningLines = useMemo(() => (report ? formatReportWarningsList(report) : []), [report, i18n.language]);
   const topCustomer = report?.insights?.topCustomer ?? null;
   const summaryCards = useMemo(() => {
     if (!report) return [];
@@ -280,6 +286,7 @@ export const ProfitDetails = () => {
       { label: t('stats.receivableProfit'), value: `${totals.receivable_profit ?? '0.00'} USD` },
     ];
     if (report.meta?.missingCostCount) base.push({ label: t('stats.missingCostCount'), value: String(report.meta.missingCostCount) });
+    if (report.meta?.missingExchangeRateCount) base.push({ label: t('stats.missingExchangeRateCount'), value: String(report.meta.missingExchangeRateCount) });
     if (report.meta?.fallbackCostCount) base.push({ label: t('stats.fallbackCostCount'), value: String(report.meta.fallbackCostCount) });
     return base;
   }, [report, t]);
@@ -451,11 +458,10 @@ export const ProfitDetails = () => {
       </div>
 
       {error && <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-4 font-bold">{error}</div>}
-      {(report?.meta?.note || warnings.length > 0 || (isLineMode && groupBy !== 'none')) && (
+      {(warningLines.length > 0 || (isLineMode && groupBy !== 'none')) && (
         <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm font-bold space-y-1">
-          {report?.meta?.note && <p>{report.meta.note}</p>}
-          {warnings.map((warning) => (
-            <p key={warning.code}>{warning.message}{warning.count != null ? ` (${warning.count})` : ''}</p>
+          {warningLines.map((line, idx) => (
+            <p key={idx}>{line}</p>
           ))}
           {isLineMode && <p>{t('filters.lineHint')}</p>}
           {isLineMode && groupBy !== 'none' && (
@@ -709,6 +715,7 @@ const GroupSummaryTable = ({
                 <QualityCount label={t('costQuality.historicalShort')} value={group.totals.historical_snapshot_count} className="bg-emerald-50 text-emerald-700 border-emerald-200" />
                 <QualityCount label={t('costQuality.fallbackShort')} value={group.totals.fallback_cost_count} className="bg-amber-50 text-amber-700 border-amber-200" />
                 <QualityCount label={t('costQuality.missingShort')} value={group.totals.missing_cost_count} className="bg-rose-50 text-rose-700 border-rose-200" />
+                <QualityCount label={t('costQuality.missingExchangeRateShort')} value={group.totals.missing_exchange_rate_count} className="bg-rose-50 text-rose-700 border-rose-200" />
                 <QualityCount label={t('costQuality.partialShort')} value={group.totals.partial_cost_count} className="bg-orange-50 text-orange-700 border-orange-200" />
               </div>
             </td>
@@ -760,16 +767,16 @@ const InvoiceTable = ({ rows, loading }: { rows: Record<string, unknown>[]; load
           <td className="p-3 font-mono">{fmtDate(row.invoice_date as string)}</td>
           <td className="p-3 font-mono text-indigo-700">{dash(row.invoice_no)}</td>
           <td className="p-3 font-bold text-slate-900">{dash(row.customer_name)}</td>
-          <td className="p-3 font-mono">{fmtMoney(row.sales_amount)}</td>
-          <td className="p-3 font-mono text-emerald-700">{fmtMoney(row.paid_amount)}</td>
-          <td className="p-3 font-mono text-amber-700">{fmtMoney(row.remaining_amount)}</td>
+          <td className="p-3 font-mono">{fmtRowMoney(row.sales_amount, row)}</td>
+          <td className="p-3 font-mono text-emerald-700">{fmtRowMoney(row.paid_amount, row)}</td>
+          <td className="p-3 font-mono text-amber-700">{fmtRowMoney(row.remaining_amount, row)}</td>
           <td className="p-3">
-            <div className="font-mono">{fmtMoney(row.cost_amount)}</div>
+            <div className="font-mono">{fmtRowMoney(row.cost_amount, row)}</div>
             <CostBadge row={row} />
           </td>
-          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit)}</td>
-          <td className="p-3 font-mono text-emerald-700">{fmtProfit(row.realized_profit)}</td>
-          <td className="p-3 font-mono text-amber-700">{fmtProfit(row.receivable_profit)}</td>
+          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit, row)}</td>
+          <td className="p-3 font-mono text-emerald-700">{fmtProfit(row.realized_profit, row)}</td>
+          <td className="p-3 font-mono text-amber-700">{fmtProfit(row.receivable_profit, row)}</td>
         </tr>
       ))}
       {!loading && rows.length === 0 && (
@@ -827,11 +834,11 @@ const LineTable = ({ rows, loading }: { rows: Record<string, unknown>[]; loading
           <td className="p-3 font-mono">{dash(row.quantity)}</td>
           <td className="p-3">{dash(row.unit)}</td>
           <td className="p-3 font-mono">{dash(row.quantity_meters)}</td>
-          <td className="p-3 font-mono">{fmtMoney(row.sales_amount)}</td>
-          <td className="p-3 font-mono">{fmtMoney(row.cost_amount)}</td>
-          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit)}</td>
-          <td className="p-3 font-mono text-emerald-700">{fmtMoney(row.paid_amount)}</td>
-          <td className="p-3 font-mono text-amber-700">{fmtMoney(row.remaining_amount)}</td>
+          <td className="p-3 font-mono">{fmtRowMoney(row.sales_amount, row)}</td>
+          <td className="p-3 font-mono">{fmtRowMoney(row.cost_amount, row)}</td>
+          <td className="p-3 font-mono font-bold">{fmtProfit(row.gross_profit, row)}</td>
+          <td className="p-3 font-mono text-emerald-700">{fmtRowMoney(row.paid_amount, row)}</td>
+          <td className="p-3 font-mono text-amber-700">{fmtRowMoney(row.remaining_amount, row)}</td>
           <td className="p-3"><CostBadge row={row} /></td>
         </tr>
       ))}

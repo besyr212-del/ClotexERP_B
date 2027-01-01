@@ -2,17 +2,43 @@ import { saleLineSourceRollSql } from './rollCutLinkHelper.js';
 import { itemCodeDisplaySql } from '../utils/displayMaterialCode.js';
 import { formatTotalsByCurrency } from './currencyTotals.js';
 import { getPool } from '../db/pool.js';
-import type { UnifiedReportPayload } from './reportTypes.js';
+import type { ReportWarning, UnifiedReportPayload } from './reportTypes.js';
 import { nowIso } from './reportTypes.js';
 import { buildReportPayload, dateCol, emptyReport, moneyCol, numCol, pageParams, textCol } from './reportHelpers.js';
 import { reportPartyActivity } from './reportService.js';
 
-// ─── Sales (operational) ────────────────────────────────────────────────────
+// ─── Sales (operational) & C-049 centralized native-currency USD conversion ──
 
-/** Net line revenue in USD — respects line_discount or legacy header discount allocation. */
+const sqlActiveRateToUsd = (companyIdExpr: string, currencyExpr: string) =>
+  `(SELECT er.exchange_rate_to_usd FROM exchange_rates er WHERE er.company_id = ${companyIdExpr} AND UPPER(er.currency_code) = UPPER(${currencyExpr}) AND er.is_active = true AND er.exchange_rate_to_usd > 0 LIMIT 1)`;
+
+const sqlIsUnconvertedNonUsd = (docAlias: string) =>
+  `(COALESCE(${docAlias}.usd_converted, true) IS FALSE AND UPPER(COALESCE(${docAlias}.currency_code, 'USD')) <> 'USD')`;
+
+const sqlIsMissingExchangeRate = (docAlias: string) =>
+  `(${sqlIsUnconvertedNonUsd(docAlias)} AND ${sqlActiveRateToUsd(`${docAlias}.company_id`, `${docAlias}.currency_code`)} IS NULL)`;
+
+const sqlDocAmountUsd = (docAlias: string, origExpr: string, usdExpr?: string) => `
+  (CASE
+    WHEN ${sqlIsUnconvertedNonUsd(docAlias)}
+      THEN (${origExpr})::numeric / NULLIF(${sqlActiveRateToUsd(`${docAlias}.company_id`, `${docAlias}.currency_code`)}, 0)
+    ELSE ${
+      usdExpr
+        ? `COALESCE(${usdExpr}, CASE WHEN UPPER(${docAlias}.currency_code) = 'USD' THEN (${origExpr})::numeric ELSE (${origExpr})::numeric / NULLIF(${docAlias}.exchange_rate_to_usd, 0) END, 0)`
+        : `CASE WHEN UPPER(${docAlias}.currency_code) = 'USD' THEN (${origExpr})::numeric ELSE (${origExpr})::numeric / NULLIF(${docAlias}.exchange_rate_to_usd, 0) END`
+    }
+  END)::numeric`;
+
+/** Net line revenue in USD — respects line_discount or legacy header discount allocation, and C-049 current active rate for unconverted branch-currency invoices. */
 const SQL_NET_LINE_REVENUE_USD = `
   ROUND(
     CASE
+      WHEN ${sqlIsUnconvertedNonUsd('si')} THEN
+        (CASE
+          WHEN COALESCE(sil.line_discount, 0) > 0 THEN sil.line_total
+          WHEN si.discount_total > 0 AND si.subtotal > 0 THEN sil.line_total * (si.total_amount / NULLIF(si.subtotal, 0))
+          ELSE sil.line_total
+        END) / NULLIF(${sqlActiveRateToUsd('si.company_id', 'si.currency_code')}, 0)
       WHEN COALESCE(sil.line_discount, 0) > 0 OR COALESCE(sil.line_discount_usd, 0) > 0
         THEN COALESCE(
           sil.line_total_usd,
@@ -34,34 +60,91 @@ const SQL_NET_LINE_REVENUE_USD = `
     4
   )::numeric`;
 
-/** ربح السطر/الفاتورة: مجهول (NULL) ما دام فيها بضاعة بلا تكلفة بعد، فلا يظهر ثمن البيع كاملاً على أنه ربح. */
-const LINE_PROFIT_USD = `(CASE WHEN cost_quality = 'MISSING_COST' THEN NULL ELSE sales_amount - cost_amount END)`;
-/** الهامش يُحسب على المبيعات المعروفة تكلفتها فقط؛ ثمن ما بيع بلا تكلفة بعد يظهر في عمود مستقل. */
-const MARGIN_COSTED_REVENUE = `((COALESCE(s.revenue, 0) - COALESCE(s.uncosted, 0)) - (COALESCE(r.ret_revenue, 0) - COALESCE(r.ret_uncosted, 0)))`;
-const INVOICE_PROFIT_USD = `(CASE WHEN missing_cost_count > 0 THEN NULL ELSE sales_amount - cost_amount END)`;
+/** Net return line amount in USD — handles unconverted branch-currency returns and header return discounts. */
+const sqlReturnLineNetUsd = (riAlias = 'ri', rilAlias = 'ril') => `
+  ROUND(
+    CASE
+      WHEN COALESCE(${riAlias}.settlement_type, 'CREDIT_BALANCE') = 'NO_FINANCIAL_EFFECT' THEN 0
+      WHEN ${sqlIsUnconvertedNonUsd(riAlias)} THEN
+        (CASE
+          WHEN COALESCE(${riAlias}.subtotal, 0) > 0
+            THEN (${rilAlias}.line_total / ${riAlias}.subtotal) * GREATEST(0, COALESCE(${riAlias}.subtotal, 0) - COALESCE(${riAlias}.discount_total, 0))
+          ELSE ${rilAlias}.line_total
+        END) / NULLIF(${sqlActiveRateToUsd(`${riAlias}.company_id`, `${riAlias}.currency_code`)}, 0)
+      WHEN COALESCE(${riAlias}.subtotal, 0) > 0 AND (COALESCE(${riAlias}.subtotal_usd, 0) > 0 OR COALESCE(${rilAlias}.line_total_usd, 0) > 0)
+        THEN (COALESCE(NULLIF(${rilAlias}.line_total_usd, 0), CASE WHEN ${riAlias}.currency_code = 'USD' THEN ${rilAlias}.line_total ELSE ${rilAlias}.line_total / NULLIF(${riAlias}.exchange_rate_to_usd, 0) END, 0) / ${riAlias}.subtotal)
+             * GREATEST(0, COALESCE(NULLIF(${riAlias}.subtotal_usd, 0), CASE WHEN ${riAlias}.currency_code = 'USD' THEN ${riAlias}.subtotal ELSE ${riAlias}.subtotal / NULLIF(${riAlias}.exchange_rate_to_usd, 0) END, 0) - COALESCE(${riAlias}.discount_total_usd, 0))
+      ELSE COALESCE(
+        NULLIF(${rilAlias}.line_total_usd, 0),
+        CASE WHEN ${riAlias}.currency_code = 'USD' THEN ${rilAlias}.line_total ELSE ${rilAlias}.line_total / NULLIF(${riAlias}.exchange_rate_to_usd, 0) END,
+        0
+      )
+    END,
+    4
+  )::numeric`;
 
-const SQL_LINE_COST_USD = `
+const SQL_RETURN_LINE_NET_USD = sqlReturnLineNetUsd('ri', 'ril');
+
+/** ربح السطر/الفاتورة: مجهول (NULL) ما دام فيها بضاعة بلا تكلفة بعد أو فاتورة بلا سعر صرف نشط، فلا يظهر صفراً ولا خسارة ولا ربحاً مضللاً. */
+const LINE_PROFIT_USD = `(CASE WHEN cost_quality IN ('MISSING_COST', 'MISSING_EXCHANGE_RATE') OR sales_amount IS NULL OR cost_amount IS NULL THEN NULL ELSE sales_amount - cost_amount END)`;
+/** الهامش يُحسب على المبيعات المعروفة تكلفتها وسعر صرفها فقط؛ ثمن ما بيع بلا تكلفة بعد يظهر في عمود مستقل. */
+const MARGIN_COSTED_REVENUE = `((COALESCE(s.revenue, 0) - COALESCE(s.uncosted, 0)) - (COALESCE(r.ret_revenue, 0) - COALESCE(r.ret_uncosted, 0)))`;
+const INVOICE_PROFIT_USD = `(CASE WHEN missing_exchange_rate OR missing_cost_count > 0 OR sales_amount IS NULL OR cost_amount IS NULL THEN NULL ELSE sales_amount - cost_amount END)`;
+
+const sqlLineCostUsd = (siAlias = 'si', silAlias = 'sil', frAlias = 'fr') => `
   CASE
-    WHEN sil.cost_source IS NOT NULL
-         AND sil.cost_source <> 'MISSING'
-         AND COALESCE(sil.cost_missing, false) IS FALSE
-         AND sil.cost_total_usd IS NOT NULL
-      THEN sil.cost_total_usd
-    WHEN sil.cost_source IS NOT NULL
-         AND sil.cost_source <> 'MISSING'
-         AND COALESCE(sil.cost_missing, false) IS FALSE
-         AND sil.cost_total IS NOT NULL
-         AND sil.cost_exchange_rate_to_usd IS NOT NULL
-         AND sil.cost_exchange_rate_to_usd > 0
-      THEN sil.cost_total / sil.cost_exchange_rate_to_usd
-    WHEN sil.cost_source IS NULL AND fr.unit_cost IS NOT NULL AND fr.unit_cost > 0
+    WHEN ${sqlIsUnconvertedNonUsd(siAlias)} THEN
+      CASE
+        WHEN ${silAlias}.cost_source = 'MISSING'
+             OR (COALESCE(${silAlias}.cost_missing, false) IS TRUE AND (${silAlias}.cost_total IS NULL OR ${silAlias}.cost_total <= 0))
+          THEN 0
+        WHEN ${silAlias}.cost_source IS NOT NULL AND ${silAlias}.cost_source <> 'MISSING' THEN
+          CASE
+            WHEN UPPER(COALESCE(${silAlias}.cost_currency_code, '')) = UPPER(COALESCE(${siAlias}.currency_code, ''))
+              THEN ${silAlias}.cost_total / NULLIF(${sqlActiveRateToUsd(`${siAlias}.company_id`, `${siAlias}.currency_code`)}, 0)
+            WHEN UPPER(COALESCE(${silAlias}.cost_currency_code, 'USD')) = 'USD'
+              THEN COALESCE(${silAlias}.cost_total_usd, ${silAlias}.cost_total)
+            WHEN ${silAlias}.cost_total_usd IS NOT NULL AND COALESCE(${silAlias}.cost_missing, false) IS FALSE
+              THEN ${silAlias}.cost_total_usd
+            WHEN ${silAlias}.cost_exchange_rate_to_usd IS NOT NULL AND ${silAlias}.cost_exchange_rate_to_usd > 0
+              THEN ${silAlias}.cost_total / ${silAlias}.cost_exchange_rate_to_usd
+            ELSE ${silAlias}.cost_total / NULLIF(${sqlActiveRateToUsd(`${siAlias}.company_id`, `${silAlias}.cost_currency_code`)}, 0)
+          END
+        WHEN ${silAlias}.cost_source IS NULL AND COALESCE(${silAlias}.cost_missing, false) IS FALSE AND ${frAlias}.unit_cost IS NOT NULL AND ${frAlias}.unit_cost > 0 THEN
+          (
+            (CASE WHEN ${silAlias}.unit = 'yard' THEN ${silAlias}.quantity * 0.9144 WHEN ${silAlias}.unit = 'kg' AND ${frAlias}.entry_basis = 'WEIGHT' THEN ${silAlias}.quantity WHEN ${silAlias}.unit = 'kg' THEN 0 ELSE ${silAlias}.quantity END) * ${frAlias}.unit_cost
+            / NULLIF(
+              CASE
+                WHEN UPPER(COALESCE(${frAlias}.currency_code, 'USD')) = 'USD' THEN 1
+                WHEN UPPER(COALESCE(${frAlias}.currency_code, ${siAlias}.currency_code, '')) = UPPER(COALESCE(${siAlias}.currency_code, ''))
+                  THEN ${sqlActiveRateToUsd(`${siAlias}.company_id`, `${siAlias}.currency_code`)}
+                ELSE ${sqlActiveRateToUsd(`${siAlias}.company_id`, `${frAlias}.currency_code`)}
+              END,
+              0
+            )
+          )
+        ELSE 0
+      END
+    WHEN ${silAlias}.cost_source IS NOT NULL
+         AND ${silAlias}.cost_source <> 'MISSING'
+         AND COALESCE(${silAlias}.cost_missing, false) IS FALSE
+         AND ${silAlias}.cost_total_usd IS NOT NULL
+      THEN ${silAlias}.cost_total_usd
+    WHEN ${silAlias}.cost_source IS NOT NULL
+         AND ${silAlias}.cost_source <> 'MISSING'
+         AND COALESCE(${silAlias}.cost_missing, false) IS FALSE
+         AND ${silAlias}.cost_total IS NOT NULL
+         AND ${silAlias}.cost_exchange_rate_to_usd IS NOT NULL
+         AND ${silAlias}.cost_exchange_rate_to_usd > 0
+      THEN ${silAlias}.cost_total / ${silAlias}.cost_exchange_rate_to_usd
+    WHEN ${silAlias}.cost_source IS NULL AND ${frAlias}.unit_cost IS NOT NULL AND ${frAlias}.unit_cost > 0
       THEN (
-        (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END) * fr.unit_cost
+        (CASE WHEN ${silAlias}.unit = 'yard' THEN ${silAlias}.quantity * 0.9144 WHEN ${silAlias}.unit = 'kg' THEN 0 ELSE ${silAlias}.quantity END) * ${frAlias}.unit_cost
         / NULLIF(
           CASE
-            WHEN UPPER(COALESCE(fr.currency_code, si.currency_code, 'USD')) = 'USD' THEN 1
-            WHEN UPPER(COALESCE(fr.currency_code, '')) = UPPER(COALESCE(si.currency_code, ''))
-              THEN si.exchange_rate_to_usd
+            WHEN UPPER(COALESCE(${frAlias}.currency_code, ${siAlias}.currency_code, 'USD')) = 'USD' THEN 1
+            WHEN UPPER(COALESCE(${frAlias}.currency_code, '')) = UPPER(COALESCE(${siAlias}.currency_code, ''))
+              THEN ${siAlias}.exchange_rate_to_usd
             ELSE NULL
           END,
           0
@@ -69,6 +152,106 @@ const SQL_LINE_COST_USD = `
       )
     ELSE 0
   END::numeric`;
+
+const SQL_LINE_COST_USD = sqlLineCostUsd('si', 'sil', 'fr');
+
+const sqlLineIsMissingCost = (siAlias = 'si', silAlias = 'sil', frAlias = 'fr') => `(
+  NOT ${sqlIsMissingExchangeRate(siAlias)}
+  AND (
+    ${silAlias}.cost_source = 'MISSING'
+    OR (COALESCE(${silAlias}.cost_missing, false) IS TRUE AND NOT (${sqlIsUnconvertedNonUsd(siAlias)} AND COALESCE(${silAlias}.cost_total, 0) > 0))
+    OR (${silAlias}.cost_source IS NULL AND (${frAlias}.unit_cost IS NULL OR ${frAlias}.unit_cost <= 0))
+  )
+)`;
+
+const sqlLineCostQuality = (siAlias = 'si', silAlias = 'sil', frAlias = 'fr') => `
+  CASE
+    WHEN ${sqlIsMissingExchangeRate(siAlias)} THEN 'MISSING_EXCHANGE_RATE'
+    WHEN ${silAlias}.cost_source IS NOT NULL
+         AND ${silAlias}.cost_source <> 'MISSING'
+         AND (
+           (NOT ${sqlIsUnconvertedNonUsd(siAlias)}
+             AND COALESCE(${silAlias}.cost_missing, false) IS FALSE
+             AND (${silAlias}.cost_total_usd IS NOT NULL OR (${silAlias}.cost_total IS NOT NULL AND ${silAlias}.cost_exchange_rate_to_usd IS NOT NULL AND ${silAlias}.cost_exchange_rate_to_usd > 0)))
+           OR (${sqlIsUnconvertedNonUsd(siAlias)}
+             AND (
+               (UPPER(COALESCE(${silAlias}.cost_currency_code, '')) = UPPER(COALESCE(${siAlias}.currency_code, '')) AND COALESCE(${silAlias}.cost_total, 0) > 0)
+               OR (UPPER(COALESCE(${silAlias}.cost_currency_code, 'USD')) = 'USD' AND COALESCE(${silAlias}.cost_total_usd, ${silAlias}.cost_total, 0) > 0)
+               OR (${silAlias}.cost_total_usd IS NOT NULL AND COALESCE(${silAlias}.cost_missing, false) IS FALSE)
+             ))
+         )
+      THEN 'HISTORICAL_SNAPSHOT'
+    WHEN ${silAlias}.cost_source IS NOT NULL
+         AND ${silAlias}.cost_source <> 'MISSING'
+         AND (COALESCE(${silAlias}.cost_missing, false) IS TRUE OR ${silAlias}.cost_total_usd IS NULL)
+         AND COALESCE(${silAlias}.cost_total, 0) > 0
+      THEN 'PARTIAL_COST'
+    WHEN ${silAlias}.cost_source IS NULL AND COALESCE(${silAlias}.cost_missing, false) IS FALSE AND ${frAlias}.unit_cost IS NOT NULL AND ${frAlias}.unit_cost > 0
+      THEN 'CURRENT_COST_FALLBACK'
+    WHEN ${silAlias}.cost_source = 'MISSING' OR COALESCE(${silAlias}.cost_missing, false) IS TRUE OR ${frAlias}.unit_cost IS NULL OR ${frAlias}.unit_cost <= 0
+      THEN 'MISSING_COST'
+    ELSE 'UNKNOWN'
+  END`;
+
+function formatRateValue(raw: unknown): string {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return String(raw ?? '');
+  return Number(n.toFixed(6)).toString();
+}
+
+async function queryNativeRateWarnings(
+  pool: ReturnType<typeof getPool>,
+  fromAndJoinsSql: string,
+  whereSql: string,
+  params: unknown[],
+): Promise<{ warnings: ReportWarning[]; missingExchangeRateCount: number; currentRateNotice?: string }> {
+  const res = await pool.query<{ currency_code: string; active_rate: string | null; invoice_count: number }>(
+    `WITH unconverted AS (
+       SELECT DISTINCT si.id, si.company_id, UPPER(si.currency_code) AS currency_code
+         FROM ${fromAndJoinsSql}
+        WHERE (${whereSql}) AND ${sqlIsUnconvertedNonUsd('si')}
+     )
+     SELECT u.currency_code,
+            ${sqlActiveRateToUsd('u.company_id', 'u.currency_code')}::text AS active_rate,
+            COUNT(*)::int AS invoice_count
+       FROM unconverted u
+      GROUP BY u.company_id, u.currency_code
+      ORDER BY u.currency_code`,
+    params,
+  );
+  const warnings: ReportWarning[] = [];
+  const convertedParts: string[] = [];
+  let missingExchangeRateCount = 0;
+
+  for (const row of res.rows) {
+    const count = Number(row.invoice_count ?? 0);
+    if (count <= 0) continue;
+    if (row.active_rate != null && Number(row.active_rate) > 0) {
+      convertedParts.push(`${formatRateValue(row.active_rate)} ${row.currency_code}`);
+    } else {
+      missingExchangeRateCount += count;
+    }
+  }
+
+  let currentRateNotice: string | undefined;
+  if (convertedParts.length > 0) {
+    const rateLabel = convertedParts.join('، ');
+    currentRateNotice = `فواتير بعملة الفرع محسوبة بسعر الصرف الحالي: ${rateLabel}`;
+    warnings.push({
+      code: 'BRANCH_CURRENCY_CURRENT_RATE',
+      rate: rateLabel,
+      message: currentRateNotice,
+    });
+  }
+  if (missingExchangeRateCount > 0) {
+    warnings.push({
+      code: 'MISSING_EXCHANGE_RATE',
+      count: missingExchangeRateCount,
+      message: 'توجد فواتير بعملة الفرع بلا سعر صرف نشط: لم تدخل في إجمالي الربح.',
+    });
+  }
+  return { warnings, missingExchangeRateCount, currentRateNotice };
+}
 
 /**
  * فلتر التصنيف الداخلي (موسم / نمط القماش) على صف يحمل معرّف الخامة. يؤثر على النتائج والإجماليات من الخادم نفسه.
@@ -87,9 +270,9 @@ export async function reportSalesSummary(companyId: string): Promise<UnifiedRepo
   const pool = getPool();
   const si = await pool.query(
     `SELECT
-       COUNT(*) FILTER (WHERE document_status = 'CONFIRMED')::int AS confirmed_count,
-       COALESCE(SUM(total_amount_usd) FILTER (WHERE document_status = 'CONFIRMED'), 0)::numeric AS confirmed_total_usd
-     FROM sales_invoices WHERE company_id = $1`,
+       COUNT(*) FILTER (WHERE si.document_status = 'CONFIRMED')::int AS confirmed_count,
+       COALESCE(SUM(${sqlDocAmountUsd('si', 'si.total_amount', 'si.total_amount_usd')}) FILTER (WHERE si.document_status = 'CONFIRMED'), 0)::numeric AS confirmed_total_usd
+     FROM sales_invoices si WHERE si.company_id = $1`,
     [companyId],
   );
   // الإجماليات الأصلية لكل عملة على حدة (لا جمع بين عملات مختلفة)
@@ -118,6 +301,12 @@ export async function reportSalesSummary(companyId: string): Promise<UnifiedRepo
     `SELECT COUNT(*)::int AS n FROM party_activity_logs WHERE company_id = $1 AND party_type='CUSTOMER'`,
     [companyId],
   );
+  const nativeUsage = await queryNativeRateWarnings(
+    pool,
+    'sales_invoices si',
+    `si.company_id = $1 AND si.document_status = 'CONFIRMED'`,
+    [companyId],
+  );
   return buildReportPayload({
     key: 'sa1',
     title: 'ملخص المبيعات (تشغيلي)',
@@ -137,7 +326,11 @@ export async function reportSalesSummary(companyId: string): Promise<UnifiedRepo
       { k: 'إجمالي مرتجع مبيعات', v: formatTotalsByCurrency(p.rows.map((r) => ({ currency_code: r.currency_code, total: r.t }))) },
       { k: 'سجلات نشاط عملاء', v: l.rows[0].n },
     ],
-    meta: { dataCompleteness: 'FULL' },
+    warnings: nativeUsage.warnings.length ? nativeUsage.warnings : undefined,
+    meta: {
+      dataCompleteness: nativeUsage.missingExchangeRateCount > 0 ? 'PARTIAL' : 'FULL',
+      missingExchangeRateCount: nativeUsage.missingExchangeRateCount || undefined,
+    },
   });
 }
 
@@ -181,14 +374,27 @@ export async function reportSalesDetails(
 
 const SQL_GROSS_LINE_USD = `
   ROUND(
-    (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END * sil.unit_price)
-    / NULLIF(CASE WHEN si.currency_code = 'USD' THEN 1 ELSE si.exchange_rate_to_usd END, 0),
+    CASE
+      WHEN ${sqlIsUnconvertedNonUsd('si')}
+        THEN (sil.line_total + COALESCE(sil.line_discount, 0)) / NULLIF(${sqlActiveRateToUsd('si.company_id', 'si.currency_code')}, 0)
+      ELSE
+        (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END * sil.unit_price)
+        / NULLIF(CASE WHEN si.currency_code = 'USD' THEN 1 ELSE si.exchange_rate_to_usd END, 0)
+    END,
     4
   )::numeric`;
 
 const SQL_LINE_DISCOUNT_USD = `
   ROUND(
     CASE
+      WHEN ${sqlIsUnconvertedNonUsd('si')} THEN
+        CASE
+          WHEN COALESCE(sil.line_discount, 0) > 0
+            THEN sil.line_discount / NULLIF(${sqlActiveRateToUsd('si.company_id', 'si.currency_code')}, 0)
+          WHEN si.discount_total > 0 AND si.subtotal > 0
+            THEN (${SQL_GROSS_LINE_USD}) * (si.discount_total / NULLIF(si.subtotal, 0))
+          ELSE 0
+        END
       WHEN COALESCE(sil.line_discount, 0) > 0 OR COALESCE(sil.line_discount_usd, 0) > 0
         THEN COALESCE(
           sil.line_discount_usd,
@@ -237,13 +443,7 @@ export async function reportSalesByItemColorForCustomer(
       SELECT ril.original_sales_invoice_line_id AS line_id,
              SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END)::numeric AS returned_meters,
              SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END)::numeric AS returned_kg,
-             SUM(
-               ROUND(
-                 ril.line_total / NULLIF(
-                   CASE WHEN ri.currency_code = 'USD' THEN 1 ELSE ri.exchange_rate_to_usd END, 0
-                 ), 4
-               )
-             )::numeric AS returned_amount_usd
+             SUM(${SQL_RETURN_LINE_NET_USD})::numeric AS returned_amount_usd
       FROM return_invoice_lines ril
       INNER JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
       WHERE ril.company_id = $1
@@ -377,6 +577,12 @@ export async function reportSalesByItem(
     Boolean(q.search?.trim());
 
   const where = filters.join(' AND ');
+  const salesItemJoins = `sales_invoice_lines sil
+    INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+    LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+    LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id
+    LEFT JOIN fabric_item_variants fv ON fv.id = sil.variant_id AND fv.company_id = sil.company_id`;
+  const nativeUsage = await queryNativeRateWarnings(pool, salesItemJoins, where, params);
 
   if (materialFilterActive) {
     const detailBaseSql = `
@@ -384,12 +590,7 @@ export async function reportSalesByItem(
         SELECT ril.original_sales_invoice_line_id AS line_id,
                SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END)::numeric AS returned_meters,
                SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END)::numeric AS returned_kg,
-               SUM(
-                 CASE WHEN COALESCE(ri.subtotal, 0) > 0
-                   THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
-                   ELSE COALESCE(ril.line_total_usd, 0)
-                 END
-               )::numeric AS returned_amount_usd,
+               SUM(${SQL_RETURN_LINE_NET_USD})::numeric AS returned_amount_usd,
                STRING_AGG(DISTINCT ri.return_no, ', ' ORDER BY ri.return_no) AS return_nos,
                STRING_AGG(DISTINCT ri.return_date::text, ', ' ORDER BY ri.return_date::text) AS return_dates
         FROM return_invoice_lines ril
@@ -411,6 +612,7 @@ export async function reportSalesByItem(
           ${itemCodeDisplaySql('fi')} AS material_code,
           (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters_num,
           (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg_num,
+          ${sqlIsMissingExchangeRate('si')} AS missing_rate,
           ${SQL_NET_LINE_REVENUE_USD} AS net_sales_usd,
           COALESCE(ra.returned_amount_usd, 0)::numeric AS returned_amount_usd,
           COALESCE(ra.returned_meters, 0)::numeric AS returned_meters_num,
@@ -439,7 +641,7 @@ export async function reportSalesByItem(
          material_code,
          ROUND(quantity_meters_num, 2)::text AS quantity_meters,
          ROUND(quantity_kg_num, 2)::text AS quantity_kg,
-         ROUND(net_sales_usd - returned_amount_usd, 2)::text AS net_sales_amount,
+         CASE WHEN missing_rate OR net_sales_usd IS NULL THEN NULL ELSE ROUND(net_sales_usd - returned_amount_usd, 2)::text END AS net_sales_amount,
          ROUND(returned_meters_num, 2)::text AS returned_meters,
          ROUND(returned_kg_num, 2)::text AS returned_kg,
          COALESCE(return_dates, '—') AS return_date,
@@ -461,7 +663,7 @@ export async function reportSalesByItem(
        SELECT
          ROUND(COALESCE(SUM(quantity_meters_num), 0), 2)::text AS quantity_meters,
          ROUND(COALESCE(SUM(quantity_kg_num), 0), 2)::text AS quantity_kg,
-         ROUND(COALESCE(SUM(net_sales_usd - returned_amount_usd), 0), 2)::text AS net_sales_amount,
+         ROUND(COALESCE(SUM(CASE WHEN missing_rate OR net_sales_usd IS NULL THEN NULL ELSE net_sales_usd - returned_amount_usd END), 0), 2)::text AS net_sales_amount,
          ROUND(COALESCE(SUM(returned_meters_num), 0), 2)::text AS returned_meters,
          ROUND(COALESCE(SUM(returned_kg_num), 0), 2)::text AS returned_kg,
          ROUND(COALESCE(SUM(quantity_meters_num - returned_meters_num), 0), 2)::text AS net_meters,
@@ -495,11 +697,13 @@ export async function reportSalesByItem(
       ],
       rows: data.rows as Record<string, unknown>[],
       totals: totals.rows[0] ?? {},
+      warnings: nativeUsage.warnings.length ? nativeUsage.warnings : undefined,
       meta: {
         page,
         pageSize,
         total: parseInt(cnt.rows[0]?.c ?? '0', 10),
-        dataCompleteness: data.rows.length ? 'FULL' : 'EMPTY_REASON',
+        dataCompleteness: nativeUsage.missingExchangeRateCount > 0 ? 'PARTIAL' : data.rows.length ? 'FULL' : 'EMPTY_REASON',
+        missingExchangeRateCount: nativeUsage.missingExchangeRateCount || undefined,
         note: 'حركة تفصيلية لسطور البيع المطابقة للصنف المحدد، مع تاريخ وفاتورة الإرجاع إن وُجد.',
       },
     });
@@ -510,13 +714,7 @@ export async function reportSalesByItem(
       SELECT ril.original_sales_invoice_line_id AS line_id,
              SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END)::numeric AS returned_meters,
              SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END)::numeric AS returned_kg,
-             SUM(
-               ROUND(
-                 ril.line_total / NULLIF(
-                   CASE WHEN ri.currency_code = 'USD' THEN 1 ELSE ri.exchange_rate_to_usd END, 0
-                 ), 4
-               )
-             )::numeric AS returned_amount_usd
+             SUM(${SQL_RETURN_LINE_NET_USD})::numeric AS returned_amount_usd
       FROM return_invoice_lines ril
       INNER JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
       WHERE ril.company_id = $1
@@ -531,6 +729,11 @@ export async function reportSalesByItem(
       WHERE false
     ),`;
 
+  const netCostMultiplierSql = `CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END`;
+  const lineNetRevenueExpr = `(CASE WHEN sl.missing_rate OR sl.net_sales_usd IS NULL THEN NULL ELSE sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0) END)`;
+  const lineNetCostExpr = `(CASE WHEN sl.missing_rate THEN NULL ELSE sl.cost_usd * (${netCostMultiplierSql}) END)`;
+  const lineProfitExpr = `(CASE WHEN sl.missing_rate OR sl.missing_cost OR sl.net_sales_usd IS NULL OR sl.cost_usd IS NULL THEN NULL ELSE (${lineNetRevenueExpr}) - (${lineNetCostExpr}) END)`;
+
   const baseSql = `
     WITH ${returnCte}
     sales_lines AS (
@@ -543,6 +746,8 @@ export async function reportSalesByItem(
         (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters,
         (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg,
         sil.quantity,
+        ${sqlIsMissingExchangeRate('si')} AS missing_rate,
+        ${sqlLineIsMissingCost('si', 'sil', 'fr')} AS missing_cost,
         ${SQL_GROSS_LINE_USD} AS gross_sales_usd,
         ${SQL_LINE_DISCOUNT_USD} AS discount_usd,
         ${SQL_NET_LINE_REVENUE_USD} AS net_sales_usd,
@@ -565,20 +770,20 @@ export async function reportSalesByItem(
         ROUND(COALESCE(SUM(sl.quantity_kg), 0), 2)::text AS kg_sold,
         ROUND(COALESCE(SUM(sl.gross_sales_usd), 0), 2)::text AS gross_sales_amount,
         ROUND(COALESCE(SUM(sl.discount_usd), 0), 2)::text AS discount_amount,
-        ROUND(COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0), 2)::text AS net_sales_amount,
-        ROUND(COALESCE(SUM(sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS cost_amount,
-        ROUND(COALESCE(SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END), 0), 2)::text AS gross_profit,
+        ROUND(COALESCE(SUM(${lineNetRevenueExpr}), 0), 2)::text AS net_sales_amount,
+        ROUND(COALESCE(SUM(${lineNetCostExpr}), 0), 2)::text AS cost_amount,
+        ROUND(COALESCE(SUM(${lineProfitExpr}), 0), 2)::text AS gross_profit,
         CASE
-          WHEN (COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0)) > 0
-            THEN ROUND((SUM((sl.net_sales_usd - COALESCE(rbl.returned_amount_usd, 0)) - sl.cost_usd * CASE WHEN sl.quantity_meters > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_meters, 0) / sl.quantity_meters) WHEN sl.quantity_kg > 0 THEN GREATEST(0, 1 - COALESCE(rbl.returned_kg, 0) / sl.quantity_kg) ELSE 1 END) / (SUM(sl.net_sales_usd) - COALESCE(SUM(rbl.returned_amount_usd), 0))) * 100, 2)::text
+          WHEN COALESCE(SUM(${lineNetRevenueExpr}) FILTER (WHERE NOT sl.missing_cost), 0) > 0
+            THEN ROUND((COALESCE(SUM(${lineProfitExpr}), 0) / SUM(${lineNetRevenueExpr}) FILTER (WHERE NOT sl.missing_cost)) * 100, 2)::text
           ELSE '0.00'
         END AS profit_percent,
         ROUND(COALESCE(SUM(rbl.returned_meters), 0), 2)::text AS returned_quantity,
         ROUND(COALESCE(SUM(rbl.returned_kg), 0), 2)::text AS returned_kg,
-        ROUND(COALESCE(SUM(rbl.returned_amount_usd), 0), 2)::text AS returned_amount,
+        ROUND(COALESCE(SUM(CASE WHEN sl.missing_rate THEN NULL ELSE rbl.returned_amount_usd END), 0), 2)::text AS returned_amount,
         ROUND(COALESCE(SUM(sl.quantity_meters), 0) - COALESCE(SUM(rbl.returned_meters), 0), 2)::text AS net_quantity_after_returns,
         ROUND(COALESCE(SUM(sl.quantity_kg), 0) - COALESCE(SUM(rbl.returned_kg), 0), 2)::text AS net_kg_after_returns,
-        ROUND(COALESCE(SUM(sl.net_sales_usd), 0) - COALESCE(SUM(rbl.returned_amount_usd), 0), 2)::text AS net_revenue_after_returns
+        ROUND(COALESCE(SUM(${lineNetRevenueExpr}), 0), 2)::text AS net_revenue_after_returns
       FROM sales_lines sl
       LEFT JOIN return_by_line rbl ON rbl.line_id = sl.line_id
       GROUP BY 1, 2, 3, 4
@@ -634,11 +839,13 @@ export async function reportSalesByItem(
     ],
     rows: data.rows as Record<string, unknown>[],
     totals: totals.rows[0] ?? {},
+    warnings: nativeUsage.warnings.length ? nativeUsage.warnings : undefined,
     meta: {
       page,
       pageSize,
       total: parseInt(cnt.rows[0]?.c ?? '0', 10),
-      dataCompleteness: data.rows.length ? 'FULL' : 'EMPTY_REASON',
+      dataCompleteness: nativeUsage.missingExchangeRateCount > 0 ? 'PARTIAL' : data.rows.length ? 'FULL' : 'EMPTY_REASON',
+      missingExchangeRateCount: nativeUsage.missingExchangeRateCount || undefined,
       note: includeReturns ? 'يشمل خصم المرتجعات المرتبطة بأسطر البيع' : 'بدون خصم المرتجعات',
     },
   });
@@ -771,6 +978,12 @@ export async function reportSalesByColor(companyId: string, q: Record<string, st
   let conds = `si.company_id = $1 AND si.document_status = 'CONFIRMED'`;
   if (q.fromDate) { params.push(q.fromDate); conds += ` AND si.invoice_date >= $${params.length}::date`; }
   if (q.toDate) { params.push(q.toDate); conds += ` AND si.invoice_date <= $${params.length}::date`; }
+  const nativeUsage = await queryNativeRateWarnings(
+    pool,
+    `sales_invoice_lines sil JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id`,
+    conds,
+    params,
+  );
   const data = await pool.query(
     `SELECT COALESCE(fc.name_ar, fc.name_tr, '(بدون لون)') AS color_name,
             COUNT(sil.id)::int AS rolls,
@@ -792,7 +1005,12 @@ export async function reportSalesByColor(companyId: string, q: Record<string, st
     filtersApplied: { fromDate: q.fromDate ?? null, toDate: q.toDate ?? null },
     columns: [textCol('color_name', 'اللون'), numCol('rolls', 'أتواب/أسطر'), moneyCol('meters', 'أمتار (م)'), moneyCol('amount', 'صافي القيمة (USD)')],
     rows: data.rows as Record<string, unknown>[],
-    meta: { total: data.rows.length },
+    warnings: nativeUsage.warnings.length ? nativeUsage.warnings : undefined,
+    meta: {
+      total: data.rows.length,
+      dataCompleteness: nativeUsage.missingExchangeRateCount > 0 ? 'PARTIAL' : undefined,
+      missingExchangeRateCount: nativeUsage.missingExchangeRateCount || undefined,
+    },
   });
 }
 
@@ -811,12 +1029,13 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
     conds += ` AND si.invoice_date <= $${params.length}::date`;
     retConds += ` AND ri.return_date <= $${params.length}::date`;
   }
+  const nativeUsage = await queryNativeRateWarnings(pool, `sales_invoices si`, conds, params);
   const data = await pool.query(
     `WITH sales_agg AS (
        SELECT COALESCE(fi.name, sil.description, 'بدون خامة') AS item,
               COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}), 0) AS revenue,
-              COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}) FILTER (WHERE sil.cost_missing IS TRUE), 0) AS uncosted,
-              COALESCE(SUM(${SQL_LINE_COST_USD}), 0) AS cost
+              COALESCE(SUM(${SQL_NET_LINE_REVENUE_USD}) FILTER (WHERE ${sqlLineIsMissingCost('si', 'sil', 'fr')}), 0) AS uncosted,
+              COALESCE(SUM(CASE WHEN ${sqlIsMissingExchangeRate('si')} THEN NULL ELSE ${SQL_LINE_COST_USD} END), 0) AS cost
          FROM sales_invoice_lines sil
          JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
          LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
@@ -826,21 +1045,14 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
      ),
      returns_agg AS (
        SELECT COALESCE(fi.name, ril.description, 'بدون خامة') AS item,
-              COALESCE(SUM(
-                CASE WHEN COALESCE(ri.subtotal, 0) > 0
-                  THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
-                  ELSE COALESCE(ril.line_total_usd, 0)
-                END
-              ), 0) AS ret_revenue,
-              COALESCE(SUM(
-                CASE WHEN COALESCE(ri.subtotal, 0) > 0
-                  THEN (COALESCE(ril.line_total_usd, 0) / ri.subtotal) * GREATEST(0, COALESCE(ri.subtotal_usd, 0) - COALESCE(ri.discount_total_usd, 0))
-                  ELSE COALESCE(ril.line_total_usd, 0)
-                END
-              ) FILTER (WHERE os.cost_missing IS TRUE), 0) AS ret_uncosted,
+              COALESCE(SUM(${SQL_RETURN_LINE_NET_USD}), 0) AS ret_revenue,
+              COALESCE(SUM(${SQL_RETURN_LINE_NET_USD}) FILTER (WHERE CASE WHEN osi.id IS NOT NULL THEN ${sqlLineIsMissingCost('osi', 'os', 'fr')} ELSE os.cost_missing IS TRUE END), 0) AS ret_uncosted,
               COALESCE(SUM(
                 CASE
-                  WHEN os.cost_missing IS TRUE THEN 0
+                  WHEN ${sqlIsMissingExchangeRate('ri')} OR (osi.id IS NOT NULL AND ${sqlIsMissingExchangeRate('osi')}) THEN NULL
+                  WHEN CASE WHEN osi.id IS NOT NULL THEN ${sqlLineIsMissingCost('osi', 'os', 'fr')} ELSE os.cost_missing IS TRUE END THEN 0
+                  WHEN osi.id IS NOT NULL AND ${sqlIsUnconvertedNonUsd('osi')} AND COALESCE(os.quantity, 0) > 0
+                    THEN (${sqlLineCostUsd('osi', 'os', 'fr')}) * LEAST(1, COALESCE(ril.quantity, 0) / os.quantity)
                   WHEN ril.unit = 'kg' THEN COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
                   WHEN ril.unit = 'yard' THEN COALESCE(ril.quantity, 0) * 0.9144 * COALESCE(fr.unit_cost, 0)
                   ELSE COALESCE(ril.quantity, 0) * COALESCE(fr.unit_cost, 0)
@@ -849,6 +1061,7 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
          FROM return_invoice_lines ril
          JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id
          LEFT JOIN sales_invoice_lines os ON os.id = ril.original_sales_invoice_line_id AND os.company_id = ril.company_id
+         LEFT JOIN sales_invoices osi ON osi.id = os.invoice_id AND osi.company_id = os.company_id
          LEFT JOIN fabric_rolls fr ON fr.id = ril.fabric_roll_id AND fr.company_id = ril.company_id
          LEFT JOIN fabric_items fi ON fi.id = fr.item_id AND fi.company_id = fr.company_id
         WHERE ${retConds}
@@ -882,14 +1095,24 @@ export async function reportSalesMargins(companyId: string, q: Record<string, st
       cost: sum('cost'),
       margin: sum('margin'),
     },
-    meta: { total: data.rows.length },
+    warnings: nativeUsage.warnings.length ? nativeUsage.warnings : undefined,
+    meta: {
+      total: data.rows.length,
+      dataCompleteness: nativeUsage.missingExchangeRateCount > 0 ? 'PARTIAL' : undefined,
+      missingExchangeRateCount: nativeUsage.missingExchangeRateCount || undefined,
+    },
   });
 }
 
 // ─── Purchases ──────────────────────────────────────────────────────────────
 
-function buildCostWarnings(input: { missingCostCount: number; fallbackCostCount: number; partialCostCount: number }) {
-  const warnings: Array<{ code: string; count?: number; message: string }> = [];
+function buildCostWarnings(input: {
+  missingCostCount: number;
+  fallbackCostCount: number;
+  partialCostCount: number;
+  nativeWarnings?: ReportWarning[];
+}) {
+  const warnings: ReportWarning[] = [...(input.nativeWarnings ?? [])];
   if (input.missingCostCount > 0) {
     warnings.push({
       code: 'MISSING_COST',
@@ -999,14 +1222,14 @@ async function queryProfitTopCustomerInsight(
         ${itemCodeDisplaySql('fi')} AS material_code,
         ${SQL_NET_LINE_REVENUE_USD} AS sales_amount,
         ${SQL_LINE_COST_USD} AS cost_amount,
-        CASE WHEN sil.cost_missing IS TRUE THEN 'MISSING_COST' ELSE '' END AS cost_quality,
+        ${sqlLineCostQuality('si', 'sil', 'fr')} AS cost_quality,
         (CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END)::numeric AS quantity_meters,
         (CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS quantity_kg,
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_meters,
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_kg,
-        COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS total_amount_usd,
-        COALESCE(si.paid_amount_usd, CASE WHEN si.currency_code='USD' THEN si.paid_amount ELSE si.paid_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS paid_amount_usd,
-        COALESCE(si.remaining_amount_usd, CASE WHEN si.currency_code='USD' THEN si.remaining_amount ELSE si.remaining_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS remaining_amount_usd
+        ${sqlDocAmountUsd('si', 'si.total_amount', 'si.total_amount_usd')} AS total_amount_usd,
+        ${sqlDocAmountUsd('si', 'si.paid_amount', 'si.paid_amount_usd')} AS paid_amount_usd,
+        ${sqlDocAmountUsd('si', 'si.remaining_amount', 'si.remaining_amount_usd')} AS remaining_amount_usd
       FROM sales_invoice_lines sil
       INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
       INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
@@ -1149,6 +1372,13 @@ async function reportProfitDetailsByLine(
   }
 
   const where = filters.join(' AND ');
+  const lineProfitJoins = `sales_invoice_lines sil
+    INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
+    INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
+    LEFT JOIN fabric_rolls fr ON fr.id = sil.fabric_roll_id AND fr.company_id = sil.company_id
+    LEFT JOIN fabric_items fi ON fi.id = COALESCE(sil.fabric_item_id, fr.item_id) AND fi.company_id = sil.company_id`;
+  const nativeUsage = await queryNativeRateWarnings(pool, lineProfitJoins, where, params);
+
   const groupBy = profitGroupBy(q.groupBy);
   const lineGroupExpr =
     groupBy === 'customer'
@@ -1191,30 +1421,21 @@ async function reportProfitDetailsByLine(
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_meters,
         COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric AS returned_kg,
         sil.unit_price,
-        GREATEST(0, (${SQL_NET_LINE_REVENUE_USD}) - COALESCE((SELECT SUM(CASE WHEN ri.currency_code = 'USD' THEN ril.line_total ELSE ril.line_total / NULLIF(ri.exchange_rate_to_usd, 0) END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0))::numeric AS sales_amount,
-        GREATEST(0, (${SQL_LINE_COST_USD}) * CASE
-          WHEN COALESCE(sil.quantity, 0) > 0 THEN GREATEST(0, 1 - COALESCE((SELECT SUM(ril.quantity) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0) / sil.quantity)
-          ELSE 1
-        END)::numeric AS cost_amount,
         CASE
-          WHEN sil.cost_source IS NOT NULL
-               AND sil.cost_source <> 'MISSING'
-               AND COALESCE(sil.cost_missing, false) IS FALSE
-               AND (sil.cost_total_usd IS NOT NULL OR (sil.cost_total IS NOT NULL AND sil.cost_exchange_rate_to_usd IS NOT NULL AND sil.cost_exchange_rate_to_usd > 0))
-            THEN 'HISTORICAL_SNAPSHOT'
-          WHEN sil.cost_source IS NOT NULL
-               AND sil.cost_source <> 'MISSING'
-               AND (COALESCE(sil.cost_missing, false) IS TRUE OR sil.cost_total_usd IS NULL)
-            THEN 'PARTIAL_COST'
-          WHEN sil.cost_source IS NULL AND fr.unit_cost IS NOT NULL AND fr.unit_cost > 0
-            THEN 'CURRENT_COST_FALLBACK'
-          WHEN sil.cost_source = 'MISSING' OR COALESCE(sil.cost_missing, false) IS TRUE OR fr.unit_cost IS NULL OR fr.unit_cost <= 0
-            THEN 'MISSING_COST'
-          ELSE 'UNKNOWN'
-        END AS cost_quality,
-        si.total_amount_usd,
-        si.paid_amount_usd,
-        si.remaining_amount_usd
+          WHEN ${sqlIsMissingExchangeRate('si')} THEN NULL::numeric
+          ELSE GREATEST(0, (${SQL_NET_LINE_REVENUE_USD}) - COALESCE((SELECT SUM(${SQL_RETURN_LINE_NET_USD}) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0))::numeric
+        END AS sales_amount,
+        CASE
+          WHEN (${SQL_LINE_COST_USD}) IS NULL THEN NULL::numeric
+          ELSE GREATEST(0, (${SQL_LINE_COST_USD}) * CASE
+            WHEN COALESCE(sil.quantity, 0) > 0 THEN GREATEST(0, 1 - COALESCE((SELECT SUM(ril.quantity) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0) / sil.quantity)
+            ELSE 1
+          END)::numeric
+        END AS cost_amount,
+        ${sqlLineCostQuality('si', 'sil', 'fr')} AS cost_quality,
+        ${sqlDocAmountUsd('si', 'si.total_amount', 'si.total_amount_usd')} AS total_amount_usd,
+        ${sqlDocAmountUsd('si', 'si.paid_amount', 'si.paid_amount_usd')} AS paid_amount_usd,
+        ${sqlDocAmountUsd('si', 'si.remaining_amount', 'si.remaining_amount_usd')} AS remaining_amount_usd
       FROM sales_invoice_lines sil
       INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
       INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
@@ -1243,13 +1464,14 @@ async function reportProfitDetailsByLine(
             ROUND(sales_amount, 2)::text AS sales_amount,
             ROUND(cost_amount, 2)::text AS cost_amount,
             ROUND(${LINE_PROFIT_USD}, 2)::text AS gross_profit,
-            CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((paid_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS paid_amount,
-            CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((remaining_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS remaining_amount,
+            CASE WHEN sales_amount IS NULL THEN NULL WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((paid_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS paid_amount,
+            CASE WHEN sales_amount IS NULL THEN NULL WHEN COALESCE(total_amount_usd, 0) > 0 THEN ROUND((remaining_amount_usd / total_amount_usd) * sales_amount, 2)::text ELSE '0.00' END AS remaining_amount,
             cost_quality,
             CASE cost_quality
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تكلفة تقديرية'
               WHEN 'MISSING_COST' THEN 'بلا تكلفة بعد'
+              WHEN 'MISSING_EXCHANGE_RATE' THEN 'بلا سعر صرف'
               WHEN 'PARTIAL_COST' THEN 'تكلفة جزئية'
               ELSE 'غير معروف'
             END AS cost_quality_label,
@@ -1257,6 +1479,7 @@ async function reportProfitDetailsByLine(
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة وقت البيع'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تم استخدام تكلفة حالية كتقدير'
               WHEN 'MISSING_COST' THEN 'لا توجد تكلفة مثبتة لهذا البند/الفاتورة'
+              WHEN 'MISSING_EXCHANGE_RATE' THEN 'لا يوجد سعر صرف نشط لعملة الفاتورة'
               WHEN 'PARTIAL_COST' THEN 'تكلفة موجودة لكن التحويل إلى العملة الأساسية غير مكتمل'
               ELSE 'حالة التكلفة غير معروفة'
             END AS cost_warning,
@@ -1269,7 +1492,7 @@ async function reportProfitDetailsByLine(
   const totals = await pool.query(
     `${baseSql}
      SELECT ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
-            ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
+            ROUND(COALESCE(SUM(CASE WHEN cost_quality = 'MISSING_EXCHANGE_RATE' THEN NULL ELSE cost_amount END), 0), 2)::text AS cost_amount,
             ROUND(COALESCE(SUM${LINE_PROFIT_USD}, 0), 2)::text AS gross_profit,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS paid_amount,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS remaining_amount,
@@ -1291,6 +1514,7 @@ async function reportProfitDetailsByLine(
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
             ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * ${LINE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
             COUNT(*) FILTER (WHERE cost_quality = 'MISSING_COST')::int AS missing_cost_count,
+            COUNT(DISTINCT invoice_id) FILTER (WHERE cost_quality = 'MISSING_EXCHANGE_RATE')::int AS missing_exchange_rate_count,
             COUNT(*) FILTER (WHERE cost_quality = 'CURRENT_COST_FALLBACK')::int AS fallback_cost_count,
             COUNT(*) FILTER (WHERE cost_quality = 'HISTORICAL_SNAPSHOT')::int AS historical_snapshot_count,
             COUNT(*) FILTER (WHERE cost_quality = 'PARTIAL_COST')::int AS partial_cost_count
@@ -1307,7 +1531,7 @@ async function reportProfitDetailsByLine(
              SELECT ${lineGroupExpr.key} AS group_key,
                     ${lineGroupExpr.label} AS group_label,
                     ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
-                    ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
+                    ROUND(COALESCE(SUM(CASE WHEN cost_quality = 'MISSING_EXCHANGE_RATE' THEN NULL ELSE cost_amount END), 0), 2)::text AS cost_amount,
                     ROUND(COALESCE(SUM${LINE_PROFIT_USD}, 0), 2)::text AS gross_profit,
                     ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (paid_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS paid_amount,
                     ROUND(COALESCE(SUM(CASE WHEN COALESCE(total_amount_usd, 0) > 0 THEN (remaining_amount_usd / total_amount_usd) * sales_amount ELSE 0 END), 0), 2)::text AS remaining_amount,
@@ -1331,6 +1555,7 @@ async function reportProfitDetailsByLine(
                     COUNT(DISTINCT invoice_id)::int AS invoice_count,
                     COUNT(*)::int AS line_count,
                     COUNT(*) FILTER (WHERE cost_quality = 'MISSING_COST')::int AS missing_cost_count,
+                    COUNT(DISTINCT invoice_id) FILTER (WHERE cost_quality = 'MISSING_EXCHANGE_RATE')::int AS missing_exchange_rate_count,
                     COUNT(*) FILTER (WHERE cost_quality = 'CURRENT_COST_FALLBACK')::int AS fallback_cost_count,
                     COUNT(*) FILTER (WHERE cost_quality = 'HISTORICAL_SNAPSHOT')::int AS historical_snapshot_count,
                     COUNT(*) FILTER (WHERE cost_quality = 'PARTIAL_COST')::int AS partial_cost_count
@@ -1360,16 +1585,23 @@ async function reportProfitDetailsByLine(
             invoice_count: row.invoice_count,
             line_count: row.line_count,
             missing_cost_count: row.missing_cost_count,
+            missing_exchange_rate_count: row.missing_exchange_rate_count,
             fallback_cost_count: row.fallback_cost_count,
             historical_snapshot_count: row.historical_snapshot_count,
             partial_cost_count: row.partial_cost_count,
           },
         }));
   const missingCostCount = Number(totalRow.missing_cost_count ?? 0);
+  const missingExchangeRateCount = Number(totalRow.missing_exchange_rate_count ?? nativeUsage.missingExchangeRateCount ?? 0);
   const fallbackCostCount = Number(totalRow.fallback_cost_count ?? 0);
   const historicalSnapshotCount = Number(totalRow.historical_snapshot_count ?? 0);
   const partialCostCount = Number(totalRow.partial_cost_count ?? 0);
-  const warnings = buildCostWarnings({ missingCostCount, fallbackCostCount, partialCostCount });
+  const warnings = buildCostWarnings({
+    missingCostCount,
+    fallbackCostCount,
+    partialCostCount,
+    nativeWarnings: nativeUsage.warnings,
+  });
   const topCustomer = await queryProfitTopCustomerInsight(companyId, q);
 
   return buildReportPayload({
@@ -1419,8 +1651,12 @@ async function reportProfitDetailsByLine(
       page,
       pageSize,
       total: Number(count.rows[0]?.total ?? 0),
-      dataCompleteness: missingCostCount > 0 || fallbackCostCount > 0 || partialCostCount > 0 ? 'PARTIAL' : 'FULL',
+      dataCompleteness:
+        missingExchangeRateCount > 0 || missingCostCount > 0 || fallbackCostCount > 0 || partialCostCount > 0
+          ? 'PARTIAL'
+          : 'FULL',
       missingCostCount,
+      missingExchangeRateCount: missingExchangeRateCount || undefined,
       fallbackCostCount,
       historicalSnapshotCount,
       partialCostCount,
@@ -1464,6 +1700,12 @@ export async function reportProfitDetails(
     params.push(q.paymentStatus);
   }
   const where = filters.join(' AND ');
+  const nativeUsage = await queryNativeRateWarnings(
+    pool,
+    `sales_invoices si INNER JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id`,
+    where,
+    params,
+  );
   const groupBy = profitGroupBy(q.groupBy);
   const invoiceGroupExpr =
     groupBy === 'customer'
@@ -1475,44 +1717,22 @@ export async function reportProfitDetails(
     WITH line_costs AS (
       SELECT sil.invoice_id,
               SUM(${SQL_LINE_COST_USD})::numeric AS cost_amount,
+              BOOL_OR((${SQL_LINE_COST_USD}) IS NULL) AS any_null_cost,
               SUM((CASE WHEN sil.unit = 'yard' THEN sil.quantity * 0.9144 WHEN sil.unit = 'kg' THEN 0 ELSE sil.quantity END))::numeric AS sold_meters,
               SUM(CASE WHEN sil.unit = 'kg' THEN sil.quantity ELSE 0 END)::numeric AS sold_kg,
               SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'yard' THEN ril.quantity * 0.9144 WHEN ril.unit = 'kg' THEN 0 ELSE ril.quantity END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_meters,
               SUM(COALESCE((SELECT SUM(CASE WHEN ril.unit = 'kg' THEN ril.quantity ELSE 0 END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_kg,
-              SUM(COALESCE((SELECT SUM(CASE WHEN ri.currency_code = 'USD' THEN ril.line_total ELSE ril.line_total / NULLIF(ri.exchange_rate_to_usd, 0) END) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_amount_usd,
+              SUM(COALESCE((SELECT SUM(${SQL_RETURN_LINE_NET_USD}) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0)::numeric)::numeric AS returned_amount_usd,
               SUM(
                 ${SQL_LINE_COST_USD} * CASE
                   WHEN sil.quantity > 0 THEN LEAST(1, COALESCE((SELECT SUM(ril.quantity) FROM return_invoice_lines ril JOIN return_invoices ri ON ri.id = ril.return_invoice_id AND ri.company_id = ril.company_id WHERE ril.original_sales_invoice_line_id = sil.id AND ri.status = 'CONFIRMED' AND ri.return_type = 'SALES_RETURN'), 0) / sil.quantity)
                   ELSE 0
                 END
               )::numeric AS returned_cost_usd,
-             COUNT(*) FILTER (
-               WHERE (
-                 sil.cost_source = 'MISSING'
-                 OR COALESCE(sil.cost_missing, false) IS TRUE
-                 OR (sil.cost_source IS NULL AND (fr.unit_cost IS NULL OR fr.unit_cost <= 0))
-               )
-             )::int AS missing_cost_count,
-             COUNT(*) FILTER (
-               WHERE sil.cost_source IS NULL AND fr.unit_cost IS NOT NULL AND fr.unit_cost > 0
-             )::int AS fallback_cost_count,
-             COUNT(*) FILTER (
-               WHERE sil.cost_source IS NOT NULL
-                 AND sil.cost_source <> 'MISSING'
-                 AND COALESCE(sil.cost_missing, false) IS FALSE
-                 AND (
-                   sil.cost_total_usd IS NOT NULL
-                   OR (sil.cost_total IS NOT NULL AND sil.cost_exchange_rate_to_usd IS NOT NULL AND sil.cost_exchange_rate_to_usd > 0)
-                 )
-             )::int AS historical_snapshot_count,
-             COUNT(*) FILTER (
-               WHERE sil.cost_source IS NOT NULL
-                 AND sil.cost_source <> 'MISSING'
-                 AND (
-                   COALESCE(sil.cost_missing, false) IS TRUE
-                   OR (sil.cost_total_usd IS NULL AND (sil.cost_exchange_rate_to_usd IS NULL OR sil.cost_exchange_rate_to_usd <= 0))
-                 )
-             )::int AS partial_cost_count,
+             COUNT(*) FILTER (WHERE (${sqlLineCostQuality('si', 'sil', 'fr')}) = 'MISSING_COST')::int AS missing_cost_count,
+             COUNT(*) FILTER (WHERE (${sqlLineCostQuality('si', 'sil', 'fr')}) = 'CURRENT_COST_FALLBACK')::int AS fallback_cost_count,
+             COUNT(*) FILTER (WHERE (${sqlLineCostQuality('si', 'sil', 'fr')}) = 'HISTORICAL_SNAPSHOT')::int AS historical_snapshot_count,
+             COUNT(*) FILTER (WHERE (${sqlLineCostQuality('si', 'sil', 'fr')}) = 'PARTIAL_COST')::int AS partial_cost_count,
              COUNT(*)::int AS line_count
       FROM sales_invoice_lines sil
       INNER JOIN sales_invoices si ON si.id = sil.invoice_id AND si.company_id = sil.company_id
@@ -1522,10 +1742,23 @@ export async function reportProfitDetails(
     ),
     invoice_profit AS (
       SELECT si.id, si.invoice_date, si.invoice_no, c.name AS customer_name, si.currency_code,
-             GREATEST(0, COALESCE(si.total_amount_usd, CASE WHEN si.currency_code='USD' THEN si.total_amount ELSE si.total_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0) - COALESCE(lc.returned_amount_usd, 0))::numeric AS sales_amount,
-             COALESCE(si.paid_amount_usd, CASE WHEN si.currency_code='USD' THEN si.paid_amount ELSE si.paid_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0)::numeric AS paid_amount,
-             GREATEST(0, COALESCE(si.remaining_amount_usd, CASE WHEN si.currency_code='USD' THEN si.remaining_amount ELSE si.remaining_amount / NULLIF(si.exchange_rate_to_usd, 0) END, 0) - COALESCE(lc.returned_amount_usd, 0))::numeric AS remaining_amount,
-             GREATEST(0, COALESCE(lc.cost_amount, 0) - COALESCE(lc.returned_cost_usd, 0))::numeric AS cost_amount,
+             ${sqlIsMissingExchangeRate('si')} AS missing_exchange_rate,
+             CASE
+               WHEN ${sqlIsMissingExchangeRate('si')} THEN NULL::numeric
+               ELSE GREATEST(0, (${sqlDocAmountUsd('si', 'si.total_amount', 'si.total_amount_usd')}) - COALESCE(lc.returned_amount_usd, 0))::numeric
+             END AS sales_amount,
+             CASE
+               WHEN ${sqlIsMissingExchangeRate('si')} THEN NULL::numeric
+               ELSE (${sqlDocAmountUsd('si', 'si.paid_amount', 'si.paid_amount_usd')})::numeric
+             END AS paid_amount,
+             CASE
+               WHEN ${sqlIsMissingExchangeRate('si')} THEN NULL::numeric
+               ELSE GREATEST(0, (${sqlDocAmountUsd('si', 'si.remaining_amount', 'si.remaining_amount_usd')}) - COALESCE(lc.returned_amount_usd, 0))::numeric
+             END AS remaining_amount,
+             CASE
+               WHEN COALESCE(lc.any_null_cost, false) THEN NULL::numeric
+               ELSE GREATEST(0, COALESCE(lc.cost_amount, 0) - COALESCE(lc.returned_cost_usd, 0))::numeric
+             END AS cost_amount,
              COALESCE(lc.sold_meters, 0)::numeric AS sold_meters,
              COALESCE(lc.sold_kg, 0)::numeric AS sold_kg,
              COALESCE(lc.returned_meters, 0)::numeric AS returned_meters,
@@ -1536,6 +1769,7 @@ export async function reportProfitDetails(
              COALESCE(lc.partial_cost_count, 0)::int AS partial_cost_count,
              COALESCE(lc.line_count, 0)::int AS line_count,
              CASE
+               WHEN ${sqlIsMissingExchangeRate('si')} THEN 'MISSING_EXCHANGE_RATE'
                WHEN COALESCE(lc.line_count, 0) = 0 THEN 'UNKNOWN'
                WHEN COALESCE(lc.missing_cost_count, 0) >= COALESCE(lc.line_count, 0) THEN 'MISSING_COST'
                WHEN COALESCE(lc.missing_cost_count, 0) > 0 OR COALESCE(lc.partial_cost_count, 0) > 0 THEN 'PARTIAL_COST'
@@ -1567,13 +1801,14 @@ export async function reportProfitDetails(
             ROUND(sold_meters - returned_meters, 2)::text AS net_meters,
             ROUND(sold_kg - returned_kg, 2)::text AS net_kg,
             ROUND(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * sold_meters ELSE 0 END, 2)::text AS remaining_receivable_meters,
-            ROUND(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END, 2)::text AS realized_profit,
-            ROUND(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END, 2)::text AS receivable_profit,
+            CASE WHEN (${INVOICE_PROFIT_USD}) IS NULL THEN NULL WHEN sales_amount > 0 THEN ROUND((paid_amount / sales_amount) * (${INVOICE_PROFIT_USD}), 2)::text ELSE '0.00' END AS realized_profit,
+            CASE WHEN (${INVOICE_PROFIT_USD}) IS NULL THEN NULL WHEN sales_amount > 0 THEN ROUND((remaining_amount / sales_amount) * (${INVOICE_PROFIT_USD}), 2)::text ELSE '0.00' END AS receivable_profit,
             cost_quality,
             CASE cost_quality
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تكلفة تقديرية'
               WHEN 'MISSING_COST' THEN 'بلا تكلفة بعد'
+              WHEN 'MISSING_EXCHANGE_RATE' THEN 'بلا سعر صرف'
               WHEN 'PARTIAL_COST' THEN 'تكلفة جزئية'
               ELSE 'غير معروف'
             END AS cost_quality_label,
@@ -1581,6 +1816,7 @@ export async function reportProfitDetails(
               WHEN 'HISTORICAL_SNAPSHOT' THEN 'تكلفة مثبتة وقت البيع'
               WHEN 'CURRENT_COST_FALLBACK' THEN 'تم استخدام تكلفة حالية كتقدير'
               WHEN 'MISSING_COST' THEN 'لا توجد تكلفة مثبتة لهذا البند/الفاتورة'
+              WHEN 'MISSING_EXCHANGE_RATE' THEN 'لا يوجد سعر صرف نشط لعملة الفاتورة'
               WHEN 'PARTIAL_COST' THEN 'تكلفة موجودة لكن التحويل إلى العملة الأساسية أو بعض البنود غير مكتمل'
               ELSE 'حالة التكلفة غير معروفة'
             END AS cost_warning
@@ -1594,7 +1830,7 @@ export async function reportProfitDetails(
      SELECT ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
             ROUND(COALESCE(SUM(paid_amount), 0), 2)::text AS paid_amount,
             ROUND(COALESCE(SUM(remaining_amount), 0), 2)::text AS remaining_amount,
-            ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
+            ROUND(COALESCE(SUM(CASE WHEN missing_exchange_rate THEN NULL ELSE cost_amount END), 0), 2)::text AS cost_amount,
             ROUND(COALESCE(SUM${INVOICE_PROFIT_USD}, 0), 2)::text AS gross_profit,
             ROUND(COALESCE(SUM(sold_meters), 0), 2)::text AS sold_meters,
             ROUND(COALESCE(SUM(sold_kg), 0), 2)::text AS sold_kg,
@@ -1606,6 +1842,7 @@ export async function reportProfitDetails(
             ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (paid_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS realized_profit,
             ROUND(COALESCE(SUM(CASE WHEN sales_amount > 0 THEN (remaining_amount / sales_amount) * ${INVOICE_PROFIT_USD} ELSE 0 END), 0), 2)::text AS receivable_profit,
             COALESCE(SUM(missing_cost_count), 0)::int AS missing_cost_count,
+            COUNT(*) FILTER (WHERE missing_exchange_rate)::int AS missing_exchange_rate_count,
             COALESCE(SUM(fallback_cost_count), 0)::int AS fallback_cost_count,
             COALESCE(SUM(historical_snapshot_count), 0)::int AS historical_snapshot_count,
             COALESCE(SUM(partial_cost_count), 0)::int AS partial_cost_count
@@ -1624,7 +1861,7 @@ export async function reportProfitDetails(
                     ROUND(COALESCE(SUM(sales_amount), 0), 2)::text AS sales_amount,
                     ROUND(COALESCE(SUM(paid_amount), 0), 2)::text AS paid_amount,
                     ROUND(COALESCE(SUM(remaining_amount), 0), 2)::text AS remaining_amount,
-                    ROUND(COALESCE(SUM(cost_amount), 0), 2)::text AS cost_amount,
+                    ROUND(COALESCE(SUM(CASE WHEN missing_exchange_rate THEN NULL ELSE cost_amount END), 0), 2)::text AS cost_amount,
                     ROUND(COALESCE(SUM${INVOICE_PROFIT_USD}, 0), 2)::text AS gross_profit,
                     ROUND(COALESCE(SUM(sold_meters), 0), 2)::text AS sold_meters,
                     ROUND(COALESCE(SUM(sold_kg), 0), 2)::text AS sold_kg,
@@ -1638,6 +1875,7 @@ export async function reportProfitDetails(
                     COUNT(DISTINCT id)::int AS invoice_count,
                     COALESCE(SUM(line_count), 0)::int AS line_count,
                     COALESCE(SUM(missing_cost_count), 0)::int AS missing_cost_count,
+                    COUNT(*) FILTER (WHERE missing_exchange_rate)::int AS missing_exchange_rate_count,
                     COALESCE(SUM(fallback_cost_count), 0)::int AS fallback_cost_count,
                     COALESCE(SUM(historical_snapshot_count), 0)::int AS historical_snapshot_count,
                     COALESCE(SUM(partial_cost_count), 0)::int AS partial_cost_count
@@ -1667,12 +1905,14 @@ export async function reportProfitDetails(
             invoice_count: row.invoice_count,
             line_count: row.line_count,
             missing_cost_count: row.missing_cost_count,
+            missing_exchange_rate_count: row.missing_exchange_rate_count,
             fallback_cost_count: row.fallback_cost_count,
             historical_snapshot_count: row.historical_snapshot_count,
             partial_cost_count: row.partial_cost_count,
           },
         }));
   const missingCostCount = Number(totalRow.missing_cost_count ?? 0);
+  const missingExchangeRateCount = Number(totalRow.missing_exchange_rate_count ?? nativeUsage.missingExchangeRateCount ?? 0);
   const fallbackCostCount = Number(totalRow.fallback_cost_count ?? 0);
   const historicalSnapshotCount = Number(totalRow.historical_snapshot_count ?? 0);
   const partialCostCount = Number(totalRow.partial_cost_count ?? 0);
@@ -1680,7 +1920,12 @@ export async function reportProfitDetails(
     missingCostCount > 0 || fallbackCostCount > 0 || partialCostCount > 0
       ? 'SALES_LINE_SNAPSHOT_WITH_CURRENT_ROLL_FALLBACK'
       : 'SALES_LINE_SNAPSHOT';
-  const warnings = buildCostWarnings({ missingCostCount, fallbackCostCount, partialCostCount });
+  const warnings = buildCostWarnings({
+    missingCostCount,
+    fallbackCostCount,
+    partialCostCount,
+    nativeWarnings: nativeUsage.warnings,
+  });
   const topCustomer = await queryProfitTopCustomerInsight(companyId, q);
   return buildReportPayload({
     key: 'profit_details',
@@ -1727,8 +1972,12 @@ export async function reportProfitDetails(
       page,
       pageSize,
       total: Number(count.rows[0]?.total ?? 0),
-      dataCompleteness: missingCostCount > 0 || fallbackCostCount > 0 || partialCostCount > 0 ? 'PARTIAL' : 'FULL',
+      dataCompleteness:
+        missingExchangeRateCount > 0 || missingCostCount > 0 || fallbackCostCount > 0 || partialCostCount > 0
+          ? 'PARTIAL'
+          : 'FULL',
       missingCostCount,
+      missingExchangeRateCount: missingExchangeRateCount || undefined,
       fallbackCostCount,
       historicalSnapshotCount,
       partialCostCount,

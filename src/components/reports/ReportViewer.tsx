@@ -3,6 +3,7 @@ import { fmtDate } from '../../lib/dateFormat';
 import { Loader2, ArrowUp, ArrowDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { formatReportWarningsList } from '../../lib/reports/reportWarnings';
 import type { UnifiedReportPayload, ReportColumnDef } from '../../lib/reports/types';
 
 interface Props {
@@ -144,13 +145,16 @@ export const ReportViewer = ({
 
   // ── Render ──────────────────────────────────────────────────────────────
   const displayRows = report.rows ?? [];
+  const warningLines = formatReportWarningsList(report);
 
   return (
     <div className="space-y-3" dir="rtl">
       {report.subtitle ? <p className="text-sm text-slate-600 font-medium border-r-4 border-indigo-200 pr-3">{report.subtitle}</p> : null}
-      {report.meta?.note ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/80 text-amber-950 px-4 py-3 text-sm">
-          {report.meta.note}
+      {warningLines.length > 0 ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/80 text-amber-950 px-4 py-3 text-sm space-y-1">
+          {warningLines.map((line, idx) => (
+            <p key={idx}>{line}</p>
+          ))}
         </div>
       ) : null}
       {((report.summaryCards && report.summaryCards.length > 0) || totalsCards.length > 0) ? (

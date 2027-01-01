@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { fmtDate } from '../dateFormat';
 import i18n from '../../i18n/config';
+import { formatExportCellForProfit, formatReportWarningsList } from './reportWarnings';
 import type { UnifiedReportPayload } from './types';
 
 function t(key: string, options?: Record<string, unknown>): string {
@@ -36,6 +37,7 @@ function exportTotalLabel(label: string): string {
     discount_amount: 'الخصم',
     quantity_meters: 'الكمية بالمتر',
     missing_cost_count: 'أسطر بلا تكلفة',
+    missing_exchange_rate_count: 'فواتير بلا سعر صرف',
     fallback_cost_count: 'أسطر بتكلفة تقديرية',
     historical_snapshot_count: 'أسطر بلقطة تاريخية',
     partial_cost_count: 'أسطر بتكلفة جزئية',
@@ -76,7 +78,9 @@ export function exportReportToExcel(report: UnifiedReportPayload, filename: stri
   wsData.push(['CLOTEX ERP']);
   wsData.push([report.title]);
   if (report.subtitle) wsData.push([t('export.descriptionLabel'), report.subtitle]);
-  if (report.meta?.note) wsData.push([t('export.noteLabel'), report.meta.note]);
+  for (const noteLine of formatReportWarningsList(report)) {
+    wsData.push([t('export.noteLabel'), noteLine]);
+  }
   wsData.push([t('export.generatedDateLabel'), fmtDate(new Date(report.generatedAt))]);
   wsData.push([
     t('export.filtersLabel'),
@@ -93,7 +97,7 @@ export function exportReportToExcel(report: UnifiedReportPayload, filename: stri
   for (const row of report.rows) {
     wsData.push(
       report.columns.map((col) => {
-        const v = row[col.key];
+        const v = formatExportCellForProfit(report.key, row, col.key, row[col.key]);
         if (v === null || v === undefined) return '';
         if (typeof v === 'object') return JSON.stringify(v);
         return v as string | number | boolean;

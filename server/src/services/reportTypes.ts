@@ -17,6 +17,7 @@ export interface SummaryCard {
 export interface ReportWarning {
   code: string;
   count?: number;
+  rate?: string;
   message: string;
 }
 
@@ -77,6 +78,7 @@ export interface UnifiedReportPayload {
     note?: string;
     dataCompleteness?: 'FULL' | 'PARTIAL' | 'EMPTY_REASON';
     missingCostCount?: number;
+    missingExchangeRateCount?: number;
     fallbackCostCount?: number;
     historicalSnapshotCount?: number;
     partialCostCount?: number;

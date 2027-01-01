@@ -1,6 +1,7 @@
 import type { UnifiedReportPayload } from './types';
 import { fmtDate } from '../dateFormat';
 import i18n from '../../i18n/config';
+import { formatExportCellForProfit, formatReportWarningsList } from './reportWarnings';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 
@@ -106,7 +107,7 @@ export function buildPrintableHtml(report: UnifiedReportPayload): string {
       const isGroupSummary = row.__is_group_summary;
       const tds = report.columns
         .map((col) => {
-          const v = row[col.key];
+          const v = formatExportCellForProfit(report.key, row, col.key, row[col.key]);
           const s = v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
           return `<td>${esc(s)}</td>`;
         })
@@ -126,11 +127,11 @@ export function buildPrintableHtml(report: UnifiedReportPayload): string {
   const cards = allCards.length ? `<div class="cards">${allCards.join('')}</div>` : '';
 
   const subtitleBlock = report.subtitle
-    ? `<div class="note note-sub">${esc(report.subtitle)}</div>`
+    ? `<p class="note note-sub">${esc(report.subtitle)}</p>`
     : '';
-  const metaNote = report.meta?.note;
-  const metaNoteBlock = metaNote
-    ? `<div class="note note-meta">${esc(metaNote)}</div>`
+  const warningNotes = formatReportWarningsList(report);
+  const metaNoteBlock = warningNotes.length
+    ? warningNotes.map((msg) => `<p class="note note-meta">${esc(msg)}</p>`).join('')
     : '';
 
   const emptyRow = `<tr><td colspan="${report.columns.length}">${t('printReport.noData')}</td></tr>`;
@@ -244,6 +245,7 @@ export async function exportReportPdf(report: UnifiedReportPayload, fileName: st
         subtitle: pageIdx === 0 ? report.subtitle : undefined,
         summaryCards: pageIdx === 0 ? report.summaryCards : undefined,
         totals: pageIdx === 0 ? report.totals : undefined,
+        warnings: pageIdx === 0 ? report.warnings : undefined,
         meta: pageIdx === 0
           ? report.meta
           : {

@@ -52,11 +52,13 @@
     "historical": "تكلفة مثبتة",
     "fallback": "تكلفة تقديرية",
     "missing": "بلا تكلفة بعد",
+    "missingExchangeRate": "بلا سعر صرف",
     "partial": "تكلفة جزئية",
     "unknown": "غير معروف",
     "historicalShort": "مثبتة",
     "fallbackShort": "تقديرية",
     "missingShort": "بلا تكلفة",
+    "missingExchangeRateShort": "بلا سعر صرف",
     "partialShort": "جزئية"
   },
   "units": {
@@ -78,10 +80,17 @@
     "realizedProfit": "ربح محصل",
     "receivableProfit": "ربح متبق ضمن الذمم",
     "missingCostCount": "بنود بلا تكلفة بعد",
+    "missingExchangeRateCount": "فواتير بلا سعر صرف",
     "fallbackCostCount": "بنود تكلفة تقديرية"
   },
   "warnings": {
-    "groupProrationNote": "المحصل والمتبقي في التجميع محسوبان بناءً على التوزيع النسبي حسب قيمة البنود، وليس تخصيص سندات قبض دقيق."
+    "groupProrationNote": "المحصل والمتبقي في التجميع محسوبان بناءً على التوزيع النسبي حسب قيمة البنود، وليس تخصيص سندات قبض دقيق.",
+    "branchCurrencyCurrentRate": "فواتير بعملة الفرع محسوبة بسعر الصرف الحالي: {{rate}}",
+    "missingExchangeRate": "توجد فواتير بعملة الفرع بلا سعر صرف نشط: لم تدخل في إجمالي الربح.",
+    "missingCost": "توجد فواتير أو بنود بلا تكلفة بعد: لم تدخل في الربح حتى تُعرف تكلفتها.",
+    "currentCostFallback": "بعض الفواتير القديمة تستخدم تكلفة حالية كتقدير لأنها لا تحتوي تكلفة تاريخية محفوظة.",
+    "partialCost": "توجد بنود بتكلفة جزئية أو تحويل غير مكتمل إلى العملة الأساسية.",
+    "voucherAllocationLimited": "المحصل والمتبقي مأخوذان من الفاتورة؛ سندات القبض العامة غير موزعة على الفواتير بدقة في هذا الإصدار."
   },
   "topCustomer": {
     "cardTitle": "أكثر زبون يشتري",

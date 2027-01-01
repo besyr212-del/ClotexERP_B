@@ -45,6 +45,13 @@ export interface UnifiedReportInsights {
   topCustomer?: ProfitTopCustomerInsight | null;
 }
 
+export interface ReportWarningDef {
+  code: string;
+  count?: number;
+  rate?: string;
+  message: string;
+}
+
 export interface UnifiedReportPayload {
   key?: string;
   title: string;
@@ -56,7 +63,7 @@ export interface UnifiedReportPayload {
   totals?: Record<string, number | string>;
   groups?: Array<{ groupKey: string; groupLabel: string; totals: Record<string, number | string> }>;
   summaryCards?: Array<{ label: string; value: string | number; hint?: string }>;
-  warnings?: Array<{ code: string; count?: number; message: string }>;
+  warnings?: ReportWarningDef[];
   insights?: UnifiedReportInsights;
   meta?: {
     page?: number;
@@ -65,6 +72,7 @@ export interface UnifiedReportPayload {
     note?: string;
     dataCompleteness?: 'FULL' | 'PARTIAL' | 'EMPTY_REASON';
     missingCostCount?: number;
+    missingExchangeRateCount?: number;
     fallbackCostCount?: number;
     historicalSnapshotCount?: number;
     partialCostCount?: number;
