@@ -51,12 +51,15 @@ const importBody = z.object({
   rows: z.array(importRowSchema).min(1),
 });
 
+const BREAK_RANGE = 'مدة الاستراحة يجب أن تكون بين 0 و480 دقيقة';
 const shiftTypeBody = z.object({
   code: z.string().min(1),
   name: z.string().min(1),
   startTime: z.string().regex(timeRegex),
   endTime: z.string().regex(timeRegex),
   crossesMidnight: z.boolean().optional().default(false),
+  // C-072: للعرض فقط، لا تدخل في حساب الساعات أو الإضافي.
+  breakMinutes: z.number().int(BREAK_RANGE).min(0, BREAK_RANGE).max(480, BREAK_RANGE).optional().default(0),
 });
 
 const approveReviewBody = z.object({

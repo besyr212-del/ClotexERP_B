@@ -59,13 +59,15 @@ export interface ShiftTypeDto {
   start_time: string;
   end_time: string;
   crosses_midnight: boolean;
+  /** للعرض فقط، لا تدخل في حساب الساعات. */
+  break_minutes: number;
 }
 
 export async function listShiftTypes() {
   return apiFetch<{ ok: boolean; data: ShiftTypeDto[] }>('/api/attendance/shift-types');
 }
 
-export async function createShiftType(payload: { code: string; name: string; startTime: string; endTime: string; crossesMidnight?: boolean }) {
+export async function createShiftType(payload: { code: string; name: string; startTime: string; endTime: string; crossesMidnight?: boolean; breakMinutes?: number }) {
   return apiFetch<{ ok: boolean; data: ShiftTypeDto }>('/api/attendance/shift-types', {
     method: 'POST',
     body: JSON.stringify(payload),

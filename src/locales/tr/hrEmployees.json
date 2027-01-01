@@ -124,5 +124,6 @@
   "finance.otherAllowances": "Diğer Ödenekler",
   "finance.summaryBasic": "Temel",
   "finance.summaryOtherAllowances": "Diğer Ödenekler",
-  "finance.lockWageNotice": "Mevcut bir çalışanın ücretini değiştirmek için \"Ücret değişikliği kaydet\" seçeneğini kullanın (geçerlilik tarihli yıllık artış veya maaş düzenlemesi); önceki dönemler olduğu gibi kalır."
+  "finance.lockWageNotice": "Mevcut bir çalışanın ücretini değiştirmek için \"Ücret değişikliği kaydet\" seçeneğini kullanın (geçerlilik tarihli yıllık artış veya maaş düzenlemesi); önceki dönemler olduğu gibi kalır.",
+  "modal.newShift": "Yeni vardiya"
 }

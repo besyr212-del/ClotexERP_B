@@ -253,7 +253,7 @@ export async function updateAttendanceRecordManual(
 export async function listShiftTypes(companyId: string) {
   const pool = getPool();
   const res = await pool.query(
-    `SELECT id, code, name, start_time, end_time, crosses_midnight FROM attendance_shift_types
+    `SELECT id, code, name, start_time, end_time, crosses_midnight, break_minutes FROM attendance_shift_types
      WHERE company_id=$1 ORDER BY name ASC`,
     [companyId],
   );
@@ -262,12 +262,12 @@ export async function listShiftTypes(companyId: string) {
 
 export async function createShiftType(
   client: PoolClient,
-  input: { companyId: string; code: string; name: string; startTime: string; endTime: string; crossesMidnight: boolean },
+  input: { companyId: string; code: string; name: string; startTime: string; endTime: string; crossesMidnight: boolean; breakMinutes: number },
 ) {
   const row = await client.query(
-    `INSERT INTO attendance_shift_types (company_id, code, name, start_time, end_time, crosses_midnight)
-     VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [input.companyId, input.code.trim(), input.name.trim(), input.startTime, input.endTime, input.crossesMidnight],
+    `INSERT INTO attendance_shift_types (company_id, code, name, start_time, end_time, crosses_midnight, break_minutes)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, code, name, start_time, end_time, crosses_midnight, break_minutes`,
+    [input.companyId, input.code.trim(), input.name.trim(), input.startTime, input.endTime, input.crossesMidnight, input.breakMinutes],
   );
   return row.rows[0];
 }

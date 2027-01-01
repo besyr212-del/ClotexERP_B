@@ -1,3 +1,4 @@
+import { ShiftTypeForm, useShiftHours } from '../../components/hr/ShiftTypeForm';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,7 +13,6 @@ import {
   createEmployeesFromFingerprints,
   updateAttendanceRecord,
   listShiftTypes,
-  createShiftType,
   type AttendanceRecordDto,
   type AttendanceImportResultDto,
   type ShiftTypeDto,
@@ -427,13 +427,7 @@ function ShiftTypesPanel() {
   const { t } = useTranslation('hrAttendance');
   const [open, setOpen] = useState(false);
   const [shiftTypes, setShiftTypes] = useState<ShiftTypeDto[]>([]);
-  const [code, setCode] = useState('');
-  const [name, setName] = useState('');
-  const [startTime, setStartTime] = useState('08:00');
-  const [endTime, setEndTime] = useState('17:00');
-  const [crossesMidnight, setCrossesMidnight] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const shiftHours = useShiftHours();
 
   async function load() {
     try {
@@ -448,22 +442,6 @@ function ShiftTypesPanel() {
     if (open) void load();
   }, [open]);
 
-  async function handleCreate() {
-    if (!code.trim() || !name.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await createShiftType({ code: code.trim(), name: name.trim(), startTime, endTime, crossesMidnight });
-      setCode('');
-      setName('');
-      void load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('errors.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between p-4 text-start font-black text-slate-800 hover:bg-slate-50">
@@ -472,29 +450,16 @@ function ShiftTypesPanel() {
       </button>
       {open && (
         <div className="border-t border-slate-200 p-4 space-y-3">
-          {error && <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>}
           <ul className="space-y-1 text-sm">
             {shiftTypes.map((s) => (
-              <li key={s.id} className="flex justify-between rounded-lg border border-slate-100 px-3 py-1.5">
+              <li key={s.id} className="flex flex-wrap justify-between gap-x-3 rounded-lg border border-slate-100 px-3 py-1.5">
                 <span className="font-bold">{s.name} ({s.code})</span>
-                <span className="text-slate-500" dir="ltr">{s.start_time.slice(0, 5)} - {s.end_time.slice(0, 5)}{s.crosses_midnight ? ' ↷' : ''}</span>
+                <span className="text-slate-500">{shiftHours(s)}{s.crosses_midnight ? ` (${t('shiftTypes.crossesMidnight')})` : ''}</span>
               </li>
             ))}
             {shiftTypes.length === 0 && <li className="text-xs text-slate-400">{t('shiftTypes.empty')}</li>}
           </ul>
-          <div className="cx-filter-grid">
-            <input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t('shiftTypes.code')} className={inputCls} />
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('shiftTypes.name')} className={inputCls} />
-            <input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} className={inputCls} />
-            <input type="time" value={endTime} onChange={(e) => setEndTime(e.target.value)} className={inputCls} />
-            <label className="flex items-center gap-2 text-xs">
-              <input type="checkbox" checked={crossesMidnight} onChange={(e) => setCrossesMidnight(e.target.checked)} />
-              {t('shiftTypes.crossesMidnight')}
-            </label>
-          </div>
-          <button type="button" onClick={() => void handleCreate()} disabled={saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-60">
-            {t('shiftTypes.add')}
-          </button>
+          <ShiftTypeForm onCreated={() => void load()} />
         </div>
       )}
     </div>

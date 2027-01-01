@@ -122,5 +122,13 @@
   "status.colOvertime": "Fazla mesai",
   "status.overtimeHours": "{{hours}} saat",
   "modal.createEmployeesHint": "Gerçekten çalışan olanları seçin (cihaz/yer kodlarını atlayın). Her biri ad, parmak izi no ve ücret 0 ile oluşturulur; sonra devam satırları otomatik içe aktarılır.",
-  "modal.createEmployeesButton": "Seçilenleri ({{count}}) oluştur ve satırlarını yeniden aktar"
+  "modal.createEmployeesButton": "Seçilenleri ({{count}}) oluştur ve satırlarını yeniden aktar",
+  "shiftTypes.new": "Yeni vardiya",
+  "shiftTypes.close": "Kapat",
+  "shiftTypes.start": "Başlangıç",
+  "shiftTypes.end": "Bitiş",
+  "shiftTypes.break": "Mola (dakika)",
+  "shiftTypes.breakHint": "0–480 dakika. Yalnızca bilgi içindir, saatlerden düşülmez.",
+  "shiftTypes.hours": "{{from}} – {{to}}",
+  "shiftTypes.hoursWithBreak": "{{hours}}, mola {{minutes}} dakika"
 }

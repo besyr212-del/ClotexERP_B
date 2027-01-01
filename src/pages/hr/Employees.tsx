@@ -24,6 +24,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { EmployeeFinanceFields, emptyFinance, type FinanceFormState } from '../../components/hr/EmployeeFinanceFields';
 import { EmployeeLeaveLedgerPanel } from '../../components/hr/EmployeeLeaveLedgerModal';
 import { EmployeeRestDay } from '../../components/hr/EmployeeRestDay';
+import { ShiftTypeDialog, useShiftHours } from '../../components/hr/ShiftTypeForm';
 import { WageChangeModal } from '../../components/hr/WageChangeModal';
 
 type EmployeeFormState = {
@@ -131,6 +132,7 @@ export function Employees() {
   const { t } = useTranslation('hrEmployees');
   const { has: hasPermission } = usePermissions();
   const canManage = hasPermission('payroll.manage');
+  const canManageShifts = hasPermission('attendance.manage');
   const branchCurrency = useDefaultCurrency();
   const [employees, setEmployees] = useState<PayrollEmployeeDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -151,9 +153,20 @@ export function Employees() {
   const [fin, setFin] = useState<FinanceFormState>(() => emptyFinance());
   const [wageChangeFor, setWageChangeFor] = useState<PayrollEmployeeDto | null>(null);
 
+  const [shiftDialogOpen, setShiftDialogOpen] = useState(false);
+  const shiftHours = useShiftHours();
+
+  // C-072: تُقرأ الورديات كلما فُتح ملف موظف، فتظهر الوردية الجديدة بلا تحديث الصفحة.
+  async function loadShiftTypes() {
+    try {
+      setShiftTypes((await listShiftTypes()).data);
+    } catch {
+      // تعذرت القراءة: تبقى القائمة السابقة
+    }
+  }
   useEffect(() => {
-    listShiftTypes().then((res) => setShiftTypes(res.data)).catch(() => setShiftTypes([]));
-  }, []);
+    if (modalOpen) void loadShiftTypes();
+  }, [modalOpen]);
 
   async function load() {
     setLoading(true);
@@ -564,9 +577,14 @@ export function Employees() {
                   <select value={form.shiftTypeId} onChange={(e) => setForm({ ...form, shiftTypeId: e.target.value })} className={`${inputCls} bg-white`}>
                     <option value="">—</option>
                     {shiftTypes.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.start_time.slice(0, 5)}-{s.end_time.slice(0, 5)})</option>
+                      <option key={s.id} value={s.id}>{s.name} ({shiftHours(s)})</option>
                     ))}
                   </select>
+                  {canManageShifts && (
+                    <button type="button" data-testid="new-shift" onClick={() => setShiftDialogOpen(true)} className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-indigo-700 hover:bg-indigo-50">
+                      <Plus className="h-3.5 w-3.5" />{t('modal.newShift')}
+                    </button>
+                  )}
                 </Field>
                 <div className="md:col-span-3">
                   <EmployeeFinanceFields
@@ -657,6 +675,16 @@ export function Employees() {
             </div>
           </div>
         </div>
+      )}
+      {shiftDialogOpen && (
+        <ShiftTypeDialog
+          onClose={() => setShiftDialogOpen(false)}
+          onCreated={(shift) => {
+            setForm((f) => ({ ...f, shiftTypeId: shift.id }));
+            setShiftTypes((list) => [...list.filter((s) => s.id !== shift.id), shift]);
+            setShiftDialogOpen(false);
+          }}
+        />
       )}
     </div>
   );

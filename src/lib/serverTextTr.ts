@@ -188,6 +188,7 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يمكن تأكيد المناقلة في هذه الحالة': 'Bu durumdaki transfer onaylanamaz',
   'لا يمكن تأكيد مناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasındaki transfer onaylanamaz',
   'لا يُصرف راتب أو سلفة من خزينة الشيكات. اختر صندوقاً نقدياً أو حساباً بنكياً': 'Çek kasasından maaş veya avans ödenemez. Nakit kasa veya banka hesabı seçin',
+  'مدة الاستراحة يجب أن تكون بين 0 و480 دقيقة': 'Mola süresi 0 ile 480 dakika arasında olmalıdır',
   'سبب عكس دفعة الراتب إلزامي (3 أحرف على الأقل)': 'Maaş ödemesini geri alma nedeni zorunludur (en az 3 karakter)',
   'سبب إعادة فتح الشهر إلزامي (3 أحرف على الأقل)': 'Ayı yeniden açma nedeni zorunludur (en az 3 karakter)',
   'هذا الشهر غير معتمد لهذا الموظف': 'Bu ay bu çalışan için onaylı değil',

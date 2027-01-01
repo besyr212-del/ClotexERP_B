@@ -38,7 +38,7 @@
   "modal.fields.salaryPeriod": "فترة الأجر",
   "modal.fields.notes": "ملاحظات",
   "modal.fields.wageChangeNotes": "سبب تغيير الأجر (إن وُجد تغيير)",
-  "modal.fields.shiftType": "الشفت المُعيَّن",
+  "modal.fields.shiftType": "الوردية",
   "modal.salaryPeriod.weekly": "أسبوعي",
   "modal.salaryPeriod.monthly": "شهري",
   "modal.save": "حفظ",
@@ -124,5 +124,6 @@
   "finance.otherAllowances": "البدلات الأخرى",
   "finance.summaryBasic": "الأساسي",
   "finance.summaryOtherAllowances": "بدلات أخرى",
-  "finance.lockWageNotice": "لتغيير أجر موظف قائم استخدم «تسجيل تغيير أجر» (زيادة سنوية أو تعديل راتب بتاريخ سريان)؛ تبقى الفترات السابقة كما هي."
+  "finance.lockWageNotice": "لتغيير أجر موظف قائم استخدم «تسجيل تغيير أجر» (زيادة سنوية أو تعديل راتب بتاريخ سريان)؛ تبقى الفترات السابقة كما هي.",
+  "modal.newShift": "وردية جديدة"
 }
