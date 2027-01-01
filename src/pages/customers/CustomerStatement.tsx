@@ -865,6 +865,10 @@ const CustomerStatementInner = () => {
 
   const closePaymentModal = () => {
     if (payAttempt.submitting) return;
+    if (payAttempt.closeBlocked()) {
+      showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) });
+      return;
+    }
     payAttempt.resetAttempt('');
     setPaymentModalOpen(false);
     setPayAmount('');
@@ -970,6 +974,10 @@ const CustomerStatementInner = () => {
 
   const closeDiscountModal = () => {
     if (discountBusy || discountAttempt.submitting) return;
+    if (discountAttempt.closeBlocked()) {
+      showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) });
+      return;
+    }
     discountAttempt.resetAttempt('');
     setDiscountModalOpen(false);
     setDiscountAmount('');

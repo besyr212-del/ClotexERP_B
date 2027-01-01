@@ -155,6 +155,14 @@ export const Expenses = () => {
   );
   const expenseAttempt = useIdempotentAttempt(expenseSig);
 
+  const closeModal = () => {
+    if (expenseAttempt.closeBlocked()) {
+      showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) });
+      return;
+    }
+    setIsModalOpen(false);
+  };
+
   const resetForm = () => {
     expenseAttempt.resetAttempt('');
     setExpenseDate(todayYmd());
@@ -416,7 +424,7 @@ export const Expenses = () => {
               <button
                 type="button"
                 disabled={saving || expenseAttempt.submitting}
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeModal}
                 className="text-slate-400 hover:text-slate-600 disabled:opacity-40"
               >
                 &times;
@@ -595,7 +603,7 @@ export const Expenses = () => {
                 <button
                   type="button"
                   disabled={saving || expenseAttempt.submitting}
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={closeModal}
                   className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                 >
                   {t('cancel')}

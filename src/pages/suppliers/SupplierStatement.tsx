@@ -797,6 +797,10 @@ const SupplierStatementInner = () => {
 
   const resetPaymentOutModal = () => {
     if (payOutAttempt.submitting) return;
+    if (payOutAttempt.closeBlocked()) {
+      showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) });
+      return;
+    }
     payOutAttempt.resetAttempt('');
     setPaymentOutOpen(false);
     setPayOutAmount('');

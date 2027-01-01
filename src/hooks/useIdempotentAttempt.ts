@@ -186,5 +186,7 @@ export function useIdempotentAttempt(signature: string) {
     finishSuccess,
     finishError,
     resetAttempt,
+    /** النتيجة مجهولة: النافذة لا تُغلق قبل «تحقق»، فإغلاقها يمحو المعرّف ويسمح بتسجيل ثانٍ. يُقرأ لحظة الضغط لا من آخر رسم. */
+    closeBlocked: () => controllerRef.current!.getSnapshot().unknownOutcome,
   };
 }

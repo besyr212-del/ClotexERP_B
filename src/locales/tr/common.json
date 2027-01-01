@@ -178,6 +178,7 @@
   "serverDraft.keepMineReplaceServer": "Kendi sürümümü koru ve sunucudakini değiştir",
   "serverDraft.loadServerCopy": "Sunucu sürümünü yükle",
   "unknownOutcome": {
+    "closeBlocked": "Kayıt sonucu henüz bilinmiyor. Pencereyi kapatmadan önce «Kontrol Et» düğmesine basın.",
     "message": "Sunucudan yanıt alınamadı; işlem kaydedilmiş olabilir.",
     "verifyButton": "Kontrol Et",
     "verifying": "Kontrol ediliyor…"

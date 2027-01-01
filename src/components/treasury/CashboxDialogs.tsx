@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { DateInput } from '../common/DateInput';
 import { UnknownOutcomeBanner } from '../common/UnknownOutcomeBanner';
@@ -121,7 +122,11 @@ export const TransferDialog = ({ boxes, fromId, onClose, onDone, onStale }: {
     <FormDialog
       title={t('transferModal.title')}
       testId="transfer-dialog"
-      onClose={() => { if (!busy && !transferAttempt.submitting) onClose(); }}
+      onClose={() => {
+        if (busy || transferAttempt.submitting) return;
+        if (transferAttempt.closeBlocked()) { showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) }); return; }
+        onClose();
+      }}
       busy={busy || transferAttempt.submitting}
       error={error ?? (!transferAttempt.unknownOutcome && short ? t('transfer.insufficient') : null)}
       disabled={short || transferAttempt.fieldsLocked}

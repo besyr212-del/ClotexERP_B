@@ -178,6 +178,7 @@
   "serverDraft.keepMineReplaceServer": "الاحتفاظ بنسختي واستبدال نسخة الخادم",
   "serverDraft.loadServerCopy": "تحميل نسخة الخادم",
   "unknownOutcome": {
+    "closeBlocked": "لم تُعرف نتيجة الحفظ بعد. اضغط «تحقق» قبل إغلاق النافذة.",
     "message": "لم يصل رد الخادم، وقد تكون العملية حُفظت",
     "verifyButton": "تحقق",
     "verifying": "جارٍ التحقق…"

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
+import i18n from '../../i18n/config';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../../lib/api/client';
@@ -199,7 +200,11 @@ export const EndorseDialog = ({ check, boxes, ...props }: ActionProps) => {
     <FormDialog
       title={t('endorse.title')}
       testId="endorse-modal"
-      onClose={() => { if (!busy && !endorseAttempt.submitting) props.onClose(); }}
+      onClose={() => {
+        if (busy || endorseAttempt.submitting) return;
+        if (endorseAttempt.closeBlocked()) { showToast({ type: 'warning', message: i18n.t('unknownOutcome.closeBlocked', { ns: 'common' }) }); return; }
+        props.onClose();
+      }}
       busy={busy || endorseAttempt.submitting}
       disabled={endorseAttempt.fieldsLocked}
       error={error}
