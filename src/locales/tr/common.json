@@ -18,6 +18,7 @@
   "rate.noConversionHint": "Tutar yalnızca kendi para biriminde kaydedilir, USD karşılığı olmadan. Kur girmek için seçeneği açın.",
   "rate.autoHint": "Son onaylı kur kullanılacak: 1 USD = {{rate}} {{code}}",
   "rate.noStored": "{{code}} için onaylı kur yok — elle girişi açın veya kuru Döviz Kurları ekranından ekleyin",
+  "rate.nativeEgpNotice": "Bu şubenin faturaları Mısır Lirası olarak kaydedilir. Dolar karşılığı yalnızca raporlarda görünür.",
   "convert.toggle": "Kur ile dönüştür (isteğe bağlı)",
   "convert.rate": "1 {{from}} = ? {{to}}",
   "convert.result": "{{amount}} {{from}} ≈ {{converted}} {{to}}",

@@ -79,6 +79,7 @@
   "meta.currencyLabel": "العملة",
   "meta.exchangeRateLabel": "سعر الصرف مقابل الدولار",
   "meta.exchangeRateHelper": "عدد وحدات العملة مقابل 1 USD",
+  "meta.nativeEgpNotice": "فواتير هذا الفرع تُسجَّل بالجنيه. المعادل بالدولار يظهر في التقارير فقط",
   "meta.supplierInvoiceNoLabel": "رقم فاتورة المورد (اختياري)",
   "meta.notesLabel": "ملاحظات الفاتورة",
   "meta.notesPlaceholder": "اختياري",

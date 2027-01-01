@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, Plus, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { pickList, useFreshPickLists } from '../../lib/pickLists';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
@@ -9,10 +10,11 @@ import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { createPurchaseInvoice, type PurchaseInvoiceCreatePayload } from '../../lib/api/purchaseInvoicesApi';
 import { createCatalogItem, createOperatingWarehouse, listCatalog, listOperatingWarehouses, type CatalogItem, type CatalogKind, type CatalogUnit, type OperatingWarehouse } from '../../lib/api/purchaseCatalogApi';
 import { fetchMe } from '../../lib/api/authApi';
+import { inferFrontendBranchCurrency } from '../../hooks/useDefaultCurrency';
+import { isNativeEgpRateIgnored } from '../../lib/nativeLedgerUi';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { DateInput } from '../../components/common/DateInput';
-import i18n from '../../i18n/config';
 import { todayYmd } from '../../lib/businessDate';
 
 type Kind = CatalogKind;
@@ -42,6 +44,7 @@ const inp = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-s
 
 /** فاتورة شراء (للمحاسب): بنود بوحدات المتر/الكيلو/الطرد/القطعة، وإجماليات تلقائية، واستلام عبر المخزن بلا أي مخزون أو قيد مكرر. */
 export function PurchaseInvoiceCreate() {
+  const { t: tCommon, i18n } = useTranslation('common');
   const isTr = i18n.language === 'tr';
   const K = isTr ? KIND_TR : KIND;
   const UL = isTr ? UNIT_LABEL_TR : UNIT_LABEL;
@@ -52,12 +55,15 @@ export function PurchaseInvoiceCreate() {
   const [currency, setCurrencyState] = useState<string>('USD');
   const [currencyTouched, setCurrencyTouched] = useState(false);
   const [branchDefaultCurrency, setBranchDefaultCurrency] = useState<string>('USD');
+  const [branchLoaded, setBranchLoaded] = useState(false);
   const setCurrency = (v: string) => {
     const next = String(v || '').trim().toUpperCase();
     setCurrencyTouched(true);
     setCurrencyState(CURRENCIES.includes(next) ? next : branchDefaultCurrency);
   };
   const [manualRate, setManualRate] = useState(false), [rate, setRate] = useState('');
+  const nativeEgpRateIgnored = isNativeEgpRateIgnored(branchDefaultCurrency, currency);
+  const effectiveManualRate = !nativeEgpRateIgnored && manualRate;
   const [warehouseId, setWarehouseId] = useState(''), [notes, setNotes] = useState(''), [viaWarehouse] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]), [opWhs, setOpWhs] = useState<OperatingWarehouse[]>([]), [newItem, setNewItem] = useState(false);
@@ -68,12 +74,12 @@ export function PurchaseInvoiceCreate() {
   useEffect(() => {
     void fetchMe()
       .then((u) => {
-        const def = String(u.companyDefaultCurrency || 'USD').trim().toUpperCase();
-        const normalized = CURRENCIES.includes(def) ? def : 'USD';
+        const normalized = inferFrontendBranchCurrency(u);
         setBranchDefaultCurrency(normalized);
+        setBranchLoaded(true);
         if (!currencyTouched) setCurrencyState(normalized);
       })
-      .catch(() => undefined);
+      .catch(() => setBranchLoaded(true));
     void listSuppliers({ pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
     void listWarehouses({}).then(setWarehouses).catch(() => undefined);
     void listCatalog().then(setCatalog).catch(() => undefined);
@@ -115,13 +121,13 @@ export function PurchaseInvoiceCreate() {
       if (discountN > subtotal) throw new Error('الخصم لا يمكن أن يتجاوز مجموع البنود');
       if (payMethod === 'CASH' && !(total > 0)) throw new Error('الفاتورة النقدية تتطلب إجمالياً أكبر من صفر');
       if (confirm && payMethod === 'CASH' && !cashboxId) throw new Error('اختر الصندوق الذي دُفع منه نقداً');
-      const noConversion = currency !== 'USD' && !manualRate;
+      const noConversion = nativeEgpRateIgnored || (currency !== 'USD' && !effectiveManualRate);
       const rateN = Number(rate);
-      if (currency !== 'USD' && manualRate && !(rateN > 0)) throw new Error('أدخل سعر الصرف اليدوي');
+      if (currency !== 'USD' && effectiveManualRate && !(rateN > 0)) throw new Error('أدخل سعر الصرف اليدوي');
       setBusy(true);
       const payload: PurchaseInvoiceCreatePayload = {
         invoiceNo: '-', supplierId, supplierInvoiceNo: supplierInvoiceNo.trim(), invoiceDate: date, warehouseId: warehouseId || null, currencyCode: currency,
-        ...(currency !== 'USD' && manualRate ? { exchangeRateToUsd: rateN } : {}), convertToUsd: !noConversion, notes: notes.trim() || null,
+        ...(currency !== 'USD' && effectiveManualRate ? { exchangeRateToUsd: rateN } : {}), convertToUsd: !noConversion, notes: notes.trim() || null,
         subtotal, discountTotal: discountN, taxTotal: taxN, totalAmount: total, paidAmount: paidN, remainingAmount: remaining, receiveViaWarehouse: viaWarehouse, paymentMethod: payMethod,
         lines: valid.map((l) => {
           const unit = normalizePurchaseUnit(l.unit, l.kind);
@@ -198,7 +204,13 @@ export function PurchaseInvoiceCreate() {
       <label htmlFor="pi-header-currency" className="text-xs font-bold text-slate-600">{isTr ? 'Para Birimi' : 'العملة'}<select id="pi-header-currency" name="piHeaderCurrency" autoComplete="off" value={currency} onChange={(e) => setCurrency(e.target.value)} className={`${inp} mt-1 font-normal`}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Varsayılan Depo' : 'المخزن الافتراضي'}<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{isTr ? '— Kaleme göre —' : '— حسب البند —'}</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
       {lines.some((l) => l.kind === 'OTHER') && <label className="text-xs font-bold text-slate-600">{isTr ? 'Varsayılan İşletme Deposu' : 'المستودع التشغيلي الافتراضي (للمواد الأخرى)'}<select value={opWhDefault} onChange={(e) => setOpWhDefault(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{isTr ? '— Kaleme göre —' : '— حسب البند —'}</option>{opWhs.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>{!opWhs.length && <span className="mt-1 block font-normal text-amber-700">{isTr ? 'Henüz işletme deposu yok.' : 'لا مستودعات تشغيلية بعد — أنشئ من «المستودعات التشغيلية».'}</span>}</label>}
-      {currency !== 'USD' && <div className="text-xs font-bold text-slate-600"><label className="flex items-center gap-2"><input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} />{isTr ? 'USD karşılığı (manuel kur)' : 'معادل بالدولار (سعر صرف يدوي)'}</label>{manualRate ? <input type="number" min="0" step="0.0001" value={rate} onChange={(e) => setRate(e.target.value)} placeholder={`${currency} / 1 USD`} className={`${inp} mt-1 font-normal`} dir="ltr" /> : <p className="mt-1 font-normal text-slate-500">{isTr ? `Fatura yalnızca ${currency} olarak kaydedilir.` : `مطفأ: تُسجَّل الفاتورة بعملتها ${currency} فقط.`}</p>}</div>}
+      {currency !== 'USD' && (!branchLoaded && currency === 'EGP' ? null : nativeEgpRateIgnored ? (
+        <div data-testid="purchase-create-native-egp-rate-notice" className="self-end rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-normal text-slate-600 sm:col-span-2">
+          {tCommon('rate.nativeEgpNotice')}
+        </div>
+      ) : (
+        <div className="text-xs font-bold text-slate-600"><label className="flex items-center gap-2"><input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} />{isTr ? 'USD karşılığı (manuel kur)' : 'معادل بالدولار (سعر صرف يدوي)'}</label>{manualRate ? <input type="number" min="0" step="0.0001" value={rate} onChange={(e) => setRate(e.target.value)} placeholder={`${currency} / 1 USD`} className={`${inp} mt-1 font-normal`} dir="ltr" /> : <p className="mt-1 font-normal text-slate-500">{isTr ? `Fatura yalnızca ${currency} olarak kaydedilir.` : `مطفأ: تُسجَّل الفاتورة بعملتها ${currency} فقط.`}</p>}</div>
+      ))}
           </section>
 
     <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm lg:grid-cols-2">

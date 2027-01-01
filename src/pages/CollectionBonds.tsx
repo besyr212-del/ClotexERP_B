@@ -3,7 +3,8 @@ import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAcco
 import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
+import { useCurrencyWithBranchDefault, useDefaultCurrency } from '../hooks/useDefaultCurrency';
+import { isNativeEgpRateIgnored } from '../lib/nativeLedgerUi';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
@@ -93,9 +94,12 @@ export const CollectionBonds = () => {
   const [partyName, setPartyName] = useState('');
   const [purpose, setPurpose] = useState<VoucherPurpose>('INVOICE_PAYMENT');
   const [description, setDescription] = useState('');
+  const { defaultCurrency: branchDefaultCurrency, loaded: branchCurrencyLoaded } = useDefaultCurrency();
   const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault<'USD' | 'SYP' | 'TRY' | 'EGP'>(['USD', 'SYP', 'TRY', 'EGP'] as const);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [manualRate, setManualRate] = useState(false);
+  const nativeEgpRateIgnored = isNativeEgpRateIgnored(branchDefaultCurrency, currencyCode);
+  const effectiveManualRate = !nativeEgpRateIgnored && manualRate;
   const [conversion, setConversion] = useState<CurrencyConversion>(NO_CONVERSION);
   const storedRate = useMemo(() => {
     const row = exchangeRates.find((r) => r.currency_code === currencyCode);
@@ -344,13 +348,13 @@ export const CollectionBonds = () => {
         }
       }
       const party = resolveParty();
-      const rate = (currencyCode !== 'USD' && !manualRate ? 1 : resolveExchangeRate({ currencyCode, manual: manualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
+      const rate = (currencyCode !== 'USD' && !effectiveManualRate ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
       if (!rate) {
         showToast({ type: 'error', message: t('errors.invalidExchangeRate') });
         return;
       }
       const amountOriginal = Number(amount) || 0;
-      const amountUsd = currencyCode !== 'USD' && !manualRate ? 0 : round2(convertToUsd(amountOriginal, rate));
+      const amountUsd = currencyCode !== 'USD' && !effectiveManualRate ? 0 : round2(convertToUsd(amountOriginal, rate));
       const checkPayload = (d: CheckDraft) => ({
         checkNo: d.checkNo.trim(),
         bankName: d.bankName.trim(),
@@ -385,7 +389,7 @@ export const CollectionBonds = () => {
         amount: amountOriginal,
         currencyCode,
         exchangeRateToUsd: rate,
-        convertToUsd: currencyCode === 'USD' || manualRate,
+        convertToUsd: !nativeEgpRateIgnored && (currencyCode === 'USD' || effectiveManualRate),
         amountUsd,
         ...conversionPayload(conversion),
         purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
@@ -720,19 +724,22 @@ export const CollectionBonds = () => {
                 </div>
               </div>
 
-              <VoucherExtras hint={tv('moreHintReceipt')} used={manualRate || conversion.enabled || (splitMode) || (Boolean(partyName.trim()) && !partyId && partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT') || Boolean(customerOrderNo.trim())}>
+              <VoucherExtras hint={tv('moreHintReceipt')} used={effectiveManualRate || conversion.enabled || (splitMode) || (Boolean(partyName.trim()) && !partyId && partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT') || Boolean(customerOrderNo.trim())}>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <ExchangeRateField
-                      currencyCode={currencyCode}
-                      storedRate={storedRate}
-                      manual={manualRate}
-                      noConversionWhenOff
-                      onManualChange={setManualRate}
-                      value={exchangeRateToUsd}
-                      onValueChange={setExchangeRateToUsd}
-                      onKeyDown={focusNextFormControl}
-                    />
-                    {manualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
+                    {(!branchCurrencyLoaded && currencyCode === 'EGP') ? null : (
+                      <ExchangeRateField
+                        currencyCode={currencyCode}
+                        branchDefaultCurrency={branchDefaultCurrency}
+                        storedRate={storedRate}
+                        manual={effectiveManualRate}
+                        noConversionWhenOff
+                        onManualChange={setManualRate}
+                        value={exchangeRateToUsd}
+                        onValueChange={setExchangeRateToUsd}
+                        onKeyDown={focusNextFormControl}
+                      />
+                    )}
+                    {effectiveManualRate && currencyCode !== 'USD' && Number(exchangeRateToUsd) > 0 && Number(amount) > 0 && (
                       <p className="text-xs font-bold text-indigo-700" dir="ltr">
                         {Number(amount).toLocaleString('en-US')} {currencyCode} ÷ {Number(exchangeRateToUsd)} = {(Math.round((Number(amount) / Number(exchangeRateToUsd)) * 100) / 100).toLocaleString('en-US')} USD
                       </p>

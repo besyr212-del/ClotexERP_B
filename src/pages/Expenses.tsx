@@ -1,6 +1,7 @@
 import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useCurrencyWithBranchDefault } from '../hooks/useDefaultCurrency';
+import { useCurrencyWithBranchDefault, useDefaultCurrency } from '../hooks/useDefaultCurrency';
+import { isNativeEgpRateIgnored } from '../lib/nativeLedgerUi';
 import { Plus, Search, Loader2, CreditCard, Ban } from 'lucide-react';
 import { format } from 'date-fns';
 import { ar, tr } from 'date-fns/locale';
@@ -49,9 +50,12 @@ export const Expenses = () => {
   const [addingCategory, setAddingCategory] = useState(false);
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
+  const { defaultCurrency: branchDefaultCurrency, loaded: branchCurrencyLoaded } = useDefaultCurrency();
   const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault<'USD' | 'SYP' | 'TRY' | 'EGP'>(['USD', 'SYP', 'TRY', 'EGP'] as const);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [manualRate, setManualRate] = useState(false);
+  const nativeEgpRateIgnored = isNativeEgpRateIgnored(branchDefaultCurrency, currencyCode);
+  const effectiveManualRate = !nativeEgpRateIgnored && manualRate;
   const storedRate = useMemo(() => {
     const row = exchangeRates.find((r) => r.currency_code === currencyCode);
     const n = row ? Number(row.exchange_rate_to_usd) : NaN;
@@ -154,9 +158,9 @@ export const Expenses = () => {
     setSaving(true);
     setErr('');
     try {
-      // سعر الصرف مطفأ (غير الدولار): يُسجَّل المصروف بعملته بلا معادل دولار.
-      const noConversion = currencyCode !== 'USD' && !manualRate;
-      const rate = noConversion ? 1 : resolveExchangeRate({ currencyCode, manual: manualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate });
+      // سعر الصرف مطفأ (غير الدولار) أو فرع مصر بالجنيه (C-058): يُسجَّل المصروف بعملته بلا معادل دولار.
+      const noConversion = nativeEgpRateIgnored || (currencyCode !== 'USD' && !effectiveManualRate);
+      const rate = noConversion ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate });
       if (!rate) {
         setErr(t('invalidExchangeRate'));
         return;
@@ -456,25 +460,26 @@ export const Expenses = () => {
                 </div>
               </div>
 
-              {currencyCode !== 'USD' && (
+              {currencyCode !== 'USD' && (!branchCurrencyLoaded && currencyCode === 'EGP' ? null : (
                 <div>
                   <ExchangeRateField
                     currencyCode={currencyCode}
+                    branchDefaultCurrency={branchDefaultCurrency}
                     storedRate={storedRate}
-                    manual={manualRate}
+                    manual={effectiveManualRate}
                     noConversionWhenOff
                     onManualChange={setManualRate}
                     value={exchangeRateToUsd}
                     onValueChange={setExchangeRateToUsd}
                     inputClassName="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
                   />
-                  {amount && manualRate && (
+                  {amount && effectiveManualRate && (
                     <p className="text-xs text-slate-500 mt-1">
-                      {t('approxUsd', { value: round2(convertToUsd(Number(amount) || 0, resolveExchangeRate({ currencyCode, manual: manualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }) || 1)).toFixed(2) })}
+                      {t('approxUsd', { value: round2(convertToUsd(Number(amount) || 0, resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }) || 1)).toFixed(2) })}
                     </p>
                   )}
                 </div>
-              )}
+              ))}
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">{t('beneficiaryLabel')}</label>

@@ -20,6 +20,7 @@ import { canPriceUser, canEditDirectUser } from '../../lib/priceAccess';
 import { EditRequestBar } from '../../components/EditRequestBar';
 import React, { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useBranchPricingCurrency, useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
+import { isNativeEgpRateIgnored } from '../../lib/nativeLedgerUi';
 import { createPortal, flushSync } from 'react-dom';
 import { useNavigate, useLocation, useParams } from 'react-router-dom';
 import { useStore } from '../../store/useStore';
@@ -538,7 +539,11 @@ export const InvoiceForm = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCurrencyLockedForBranch, currency]);
   // سعر الصرف اختياري: مطفأ افتراضياً (يُستعمل السعر المسجّل للعملة)، ويُفعَّل يدوياً لفاتورة بعينها.
+  // C-058: في فرع مصر (EGP) لمستند بالجنيه (EGP) يتجاهل الخادم السعر عمداً، فيُخفى الخيار ويُعرض توضيح السياسة.
   const [manualRate, setManualRate] = useState(false);
+  const effectiveDocCurrency = String(isCurrencyLockedForBranch ? 'EGP' : currency || 'USD').trim().toUpperCase();
+  const nativeEgpRateIgnored = isNativeEgpRateIgnored(branchCurrency.currency, effectiveDocCurrency);
+  const effectiveManualRate = !nativeEgpRateIgnored && manualRate;
   const [exchangeRates, setExchangeRates] = useState<ExchangeRateDto[]>([]);
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('1');
   const [items, setItems] = useState<InvoiceFormItem[]>([emptyItem()]);
@@ -3017,8 +3022,8 @@ export const InvoiceForm = () => {
     }
 
     const currencyCode = String(currency || 'USD').trim().toUpperCase();
-    // سعر الصرف مطفأ (غير الدولار): تُسجَّل الفاتورة بعملتها فقط بلا أي معادل بالدولار.
-    const noConversion = currencyCode !== 'USD' && !manualRate;
+    // سعر الصرف مطفأ (غير الدولار) أو فرع مصر بالجنيه (C-058): تُسجَّل الفاتورة بعملتها فقط بلا أي معادل بالدولار.
+    const noConversion = nativeEgpRateIgnored || (currencyCode !== 'USD' && !effectiveManualRate);
     const rate = currencyCode === 'USD' || noConversion ? 1 : normalizeExchangeRate(exchangeRateToUsd);
     if (!rate) {
       showToast({ type: 'warning', message: t('validation.exchangeRateRequired') });
@@ -3831,32 +3836,41 @@ export const InvoiceForm = () => {
     </select>
   );
 
-  const exchangeRateBox = String(currency || 'USD').trim().toUpperCase() !== 'USD' ? (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
-      <div className="space-y-1.5">
-        <label className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600">
-          <input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} className="accent-indigo-600" />
-          تفعيل سعر الصرف لهذه الفاتورة (اختياري)
-        </label>
-        {manualRate ? (
-          <>
-            <label className="text-xs sm:text-sm font-bold text-slate-600">{t('meta.exchangeRateLabel')}</label>
-            <input
-              type="number"
-              step="0.000001"
-              value={exchangeRateToUsd}
-              onChange={(e) => setExchangeRateToUsd(e.target.value)}
-              onKeyDown={focusNextFormControl}
-              className={controlClass('w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 font-mono text-left')}
-              dir="ltr"
-            />
-            <p className="text-[11px] text-slate-500">{t('meta.exchangeRateHelper')}</p>
-          </>
-        ) : (
-          <p className="text-[11px] text-slate-500">تُسجَّل الفاتورة بعملتها فقط دون تحويل أو معادل بالدولار. فعّل الخيار لإدخال سعر صرف.</p>
-        )}
+  const exchangeRateBox = effectiveDocCurrency !== 'USD' ? (
+    !branchCurrency.loaded && effectiveDocCurrency === 'EGP' ? null : nativeEgpRateIgnored ? (
+      <div
+        data-testid="invoice-native-egp-rate-notice"
+        className="max-w-xl rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+      >
+        {t('meta.nativeEgpNotice')}
       </div>
-    </div>
+    ) : (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+        <div className="space-y-1.5">
+          <label className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-600">
+            <input type="checkbox" checked={manualRate} onChange={(e) => setManualRate(e.target.checked)} className="accent-indigo-600" />
+            تفعيل سعر الصرف لهذه الفاتورة (اختياري)
+          </label>
+          {manualRate ? (
+            <>
+              <label className="text-xs sm:text-sm font-bold text-slate-600">{t('meta.exchangeRateLabel')}</label>
+              <input
+                type="number"
+                step="0.000001"
+                value={exchangeRateToUsd}
+                onChange={(e) => setExchangeRateToUsd(e.target.value)}
+                onKeyDown={focusNextFormControl}
+                className={controlClass('w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-500 font-mono text-left')}
+                dir="ltr"
+              />
+              <p className="text-[11px] text-slate-500">{t('meta.exchangeRateHelper')}</p>
+            </>
+          ) : (
+            <p className="text-[11px] text-slate-500">تُسجَّل الفاتورة بعملتها فقط دون تحويل أو معادل بالدولار. فعّل الخيار لإدخال سعر صرف.</p>
+          )}
+        </div>
+      </div>
+    )
   ) : null;
 
   const notesField = (
@@ -4356,7 +4370,7 @@ export const InvoiceForm = () => {
                   testId="sales-options"
                   title={t('entry.moreOptions')}
                   hint={optionsHint}
-                  hasValue={Boolean(headerNotes.trim()) || Boolean(customerOrderId) || date !== openedOn || manualRate || isCurrencyMismatch || Boolean(editInvoiceId && deliveryLocId)}
+                  hasValue={Boolean(headerNotes.trim()) || Boolean(customerOrderId) || date !== openedOn || effectiveManualRate || isCurrencyMismatch || Boolean(editInvoiceId && deliveryLocId)}
                 >
                   <div>
                     <span className={entryLabelClass}>{t('typeField.label', { kind: t('typeField.sale') })}</span>

@@ -79,6 +79,7 @@
   "meta.currencyLabel": "Para Birimi",
   "meta.exchangeRateLabel": "Dolar Karşısında Döviz Kuru",
   "meta.exchangeRateHelper": "1 USD karşılığı para birimi miktarı",
+  "meta.nativeEgpNotice": "Bu şubenin faturaları Mısır Lirası olarak kaydedilir. Dolar karşılığı yalnızca raporlarda görünür.",
   "meta.supplierInvoiceNoLabel": "Tedarikçi Fatura Numarası (isteğe bağlı)",
   "meta.notesLabel": "Fatura Notları",
   "meta.notesPlaceholder": "İsteğe bağlı",
