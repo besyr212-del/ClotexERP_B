@@ -4,6 +4,15 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { pickList, useFreshPickLists } from '../../lib/pickLists';
+import { fetchMe, type AuthUser } from '../../lib/api/authApi';
+import { ApiRequestError } from '../../lib/api/client';
+import { getSupplierStatementByCurrency } from '../../lib/api/partyStatementsApi';
+import { canPriceUser } from '../../lib/priceAccess';
+import {
+  buildPartyPreviousBalanceView,
+  extractBalancesByCurrency,
+  partyBalanceToneColorClass,
+} from '../../lib/invoices/partyPreviousBalance';
 import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import { listWarehouses, type ApiWarehouse } from '../../lib/api/warehousesApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
@@ -45,6 +54,7 @@ const inp = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-s
 /** فاتورة شراء (للمحاسب): بنود بوحدات المتر/الكيلو/الطرد/القطعة، وإجماليات تلقائية، واستلام عبر المخزن بلا أي مخزون أو قيد مكرر. */
 export function PurchaseInvoiceCreate() {
   const { t: tCommon, i18n } = useTranslation('common');
+  const { t: tInv } = useTranslation('invoices');
   const isTr = i18n.language === 'tr';
   const K = isTr ? KIND_TR : KIND;
   const UL = isTr ? UNIT_LABEL_TR : UNIT_LABEL;
@@ -52,7 +62,7 @@ export function PurchaseInvoiceCreate() {
   const { showToast } = useToast();
   const [suppliers, setSuppliers] = useState<ApiSupplier[]>([]), [warehouses, setWarehouses] = useState<ApiWarehouse[]>([]), [cashboxes, setCashboxes] = useState<CashboxDto[]>([]);
   const [supplierId, setSupplierId] = useState(''), [supplierInvoiceNo, setSupplierInvoiceNo] = useState(''), [date, setDate] = useState(todayYmd());
-  const { defaultCurrency: branchDefaultCurrency, loaded: branchLoaded, loading: branchLoading, retry: retryBranchCurrency } = useDefaultCurrency();
+  const { defaultCurrency: branchDefaultCurrency, loaded: branchLoaded, loading: branchLoading, epoch: branchEpoch, retry: retryBranchCurrency } = useDefaultCurrency();
   const [currency, setCurrencyRaw] = useCurrencyWithBranchDefault<string>(CURRENCIES);
   const setCurrency = (v: string) => {
     const next = String(v || '').trim().toUpperCase();
@@ -67,6 +77,65 @@ export function PurchaseInvoiceCreate() {
   const [payMethod, setPayMethod] = useState<'CASH' | 'CREDIT'>('CREDIT'), [opWhDefault, setOpWhDefault] = useState('');
   const [discount, setDiscount] = useState(''), [tax, setTax] = useState(''), [cashboxId, setCashboxId] = useState('');
   const [busy, setBusy] = useState(false), [err, setErr] = useState('');
+  const [permUser, setPermUser] = useState<AuthUser | null>(null);
+  useEffect(() => {
+    let live = true;
+    void fetchMe()
+      .then((u) => { if (live) setPermUser(u); })
+      .catch(() => { if (live) setPermUser(null); });
+    return () => { live = false; };
+  }, [branchEpoch]);
+  const canPostInvoice = canPriceUser(permUser, 'purchases.invoices');
+  const [supplierBalanceState, setSupplierBalanceState] = useState<{
+    key: string;
+    balances: Record<string, number> | null;
+    failed: boolean;
+    forbidden?: boolean;
+  }>({ key: '', balances: null, failed: false });
+  const balanceTargetKey = `supplier:${supplierId}:${date}`;
+  useEffect(() => {
+    if (!canPostInvoice || !supplierId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(supplierId)) {
+      setSupplierBalanceState({ key: balanceTargetKey, balances: null, failed: true });
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await getSupplierStatementByCurrency(supplierId, { period: 'full', toDate: date });
+        if (!cancelled) {
+          setSupplierBalanceState({
+            key: balanceTargetKey,
+            balances: extractBalancesByCurrency(res.data.byCurrency),
+            failed: false,
+            forbidden: false,
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          const isForbidden = error instanceof ApiRequestError && error.statusCode === 403;
+          setSupplierBalanceState({
+            key: balanceTargetKey,
+            balances: null,
+            failed: !isForbidden,
+            forbidden: isForbidden,
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canPostInvoice, supplierId, date, balanceTargetKey]);
+  const isSupplierBalanceReady = supplierBalanceState.key === balanceTargetKey;
+  const supplierBalanceView = isSupplierBalanceReady
+    ? buildPartyPreviousBalanceView({
+        side: 'supplier',
+        invoiceCurrency: currency,
+        balancesByCurrency: supplierBalanceState.balances,
+        zeroBalanceLabel: tInv('party.zeroBalance'),
+      })
+    : null;
 
   useEffect(() => {
     void listSuppliers({ pageSize: 500 }).then((r) => setSuppliers(r.data)).catch(() => undefined);
@@ -189,8 +258,44 @@ export function PurchaseInvoiceCreate() {
 
     <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
       <b className="text-lg text-slate-900 sm:col-span-2 lg:col-span-4">{isTr ? '2 · Fatura Bilgileri' : '2 · بيانات الفاتورة'}</b>
-      <div className="text-xs font-bold text-slate-600">{isTr ? 'Tedarikçi' : 'المورد'}<div className="mt-1 font-normal"><SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={setSupplierId} placeholder={isTr ? 'Tedarikçi adı, kodu veya telefonu…' : 'ابحث باسم المورد أو رقمه أو هاتفه…'} className={inp} /></div></div>
-      <label className="text-xs font-bold text-slate-600">{isTr ? 'Tedarikçi Fatura No' : 'رقم فاتورة المورد'}<input value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
+      <div className="text-xs font-bold text-slate-600">
+        {isTr ? 'Tedarikçi' : 'المورد'}
+        <div className="mt-1 font-normal" data-testid="purchase-create-supplier-picker">
+          <SmartPartySearch options={suppliers} selectedId={supplierId} onSelect={setSupplierId} placeholder={isTr ? 'Tedarikçi adı, kodu veya telefonu…' : 'ابحث باسم المورد أو رقمه أو هاتفه…'} className={inp} />
+        </div>
+        {supplierId && canPostInvoice && !(isSupplierBalanceReady && supplierBalanceState.forbidden) ? (
+          <div data-testid="purchase-create-supplier-balance" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {!isSupplierBalanceReady ? (
+              <p data-testid="purchase-create-supplier-balance-loading" className="text-xs font-bold font-mono px-0.5 text-slate-500">
+                {tInv('party.loadingBalance')}
+              </p>
+            ) : supplierBalanceState.failed || !supplierBalanceView ? (
+              <p data-testid="purchase-create-supplier-balance-unavailable" className="text-xs font-bold font-mono px-0.5 text-amber-600" role="status">
+                {tInv('party.balanceUnavailable')}
+              </p>
+            ) : (
+              <div data-testid="purchase-create-supplier-balance-ready" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-bold font-mono px-0.5">
+                <span data-testid="purchase-create-supplier-balance-primary" className={partyBalanceToneColorClass(supplierBalanceView.primary.tone)}>
+                  {tInv('party.previousBalance', {
+                    amount: supplierBalanceView.primary.formattedAmount,
+                    status: supplierBalanceView.primary.statusText,
+                  })}
+                </span>
+                {supplierBalanceView.otherNonZero.map((other) => (
+                  <span
+                    key={other.currency}
+                    data-testid={`purchase-create-supplier-balance-other-${other.currency}`}
+                    className={partyBalanceToneColorClass(other.tone)}
+                  >
+                    · <bdi dir="ltr">{other.formattedAmount}</bdi> ({other.statusText})
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+      <label className="text-xs font-bold text-slate-600">{isTr ? 'Tedarikçi Fatura No' : 'رقم فاتورة المورد'}<input data-testid="purchase-create-supplier-inv-no" value={supplierInvoiceNo} onChange={(e) => setSupplierInvoiceNo(e.target.value)} className={`${inp} mt-1 font-normal`} dir="ltr" /></label>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Fatura Tarihi' : 'تاريخ الفاتورة'}<DateInput value={date} onChange={(e) => setDate(e.target.value)} className={`${inp} mt-1 font-normal`} /></label>
       <label htmlFor="pi-header-currency" className="text-xs font-bold text-slate-600">{isTr ? 'Para Birimi' : 'العملة'}<select id="pi-header-currency" name="piHeaderCurrency" autoComplete="off" disabled={!branchLoaded} value={currency} onChange={(e) => setCurrency(e.target.value)} className={`${inp} mt-1 font-normal disabled:bg-slate-100`}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
       <label className="text-xs font-bold text-slate-600">{isTr ? 'Varsayılan Depo' : 'المخزن الافتراضي'}<select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className={`${inp} mt-1 font-normal`}><option value="">{isTr ? '— Kaleme göre —' : '— حسب البند —'}</option>{warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
