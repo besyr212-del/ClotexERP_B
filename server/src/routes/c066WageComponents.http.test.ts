@@ -42,6 +42,13 @@ test('C-066: الأساسي والبدلات نفسها في كل شهر، وا�
     await put({ transportAllowance: 400, baseSalary: 7000 });
     assert.deepEqual(await records(), ['6000/300', '6000/400', '7000/400']);
 
+    // قبل C-066: زيادة مسجلة ببدلات قديمة، ثم عُدّلت البدلات في الملف بلا سجل. الشهر الساري من الملف، والأقدم من سجله
+    const d = await eg.employee(body);
+    await admin.call('POST', `/api/payroll/employees/${d.id}/wage-changes`, { changeType: 'ANNUAL_INCREASE', effectiveFrom: '2026-06-01', newWage: 7000 });
+    await q('UPDATE payroll_employees SET transport_allowance=500 WHERE id=$1', [d.id]);
+    assert.deepEqual(await wage(d.id, 2026, 12), [7000, 5040, 500, 200, 'RECORD']);
+    assert.deepEqual(await wage(d.id, 2026, 5), [6000, 4400, 300, 200, 'RECORD']);
+
     // الاستيراد
     await admin.call('POST', '/api/payroll/runs/import-excel', { departmentLabel: 'ق', periodMonth: 11, periodYear: 2026, currencyCode: 'EGP', exchangeRateToUsd: 50, fileName: 'f.xlsx', employeesOnly: true,
       rows: [{ employeeCode: '77', fullName: 'مستورد', baseSalary: 4000, comprehensiveWage: 5000, totalEntitlements: 5000, totalDeductions: 0, finalNet: 5000, hireDate: '2026-02-01' }] });

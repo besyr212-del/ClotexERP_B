@@ -1,3 +1,4 @@
+import { todayYmd } from '../../utils/businessDate.js';
 import type { Pool, PoolClient } from 'pg';
 import { computeMonthlyOvertime } from './overtime.js';
 import { summarizeMonthlyStatuses, usesGraduatedAbsenceRule } from './attendanceStatus.js';
@@ -67,11 +68,12 @@ export type AllowancesSource = 'RECORD' | 'CURRENT_FILE' | 'UNKNOWN';
 
 /**
  * هيكل الأجر الساري لشهر. الشامل وبدلاته من سجل الأجر نفسه؛ والأساسي والحوافز يُشتقان بنسبة الموظف كما في ملفه
- * (أو من السجل مباشرة لمن أجره مُدخَل بالمكوّنات). السجلات القديمة بلا مكوّنات تأخذ بدلات الملف الحالي مع علامة، ولا تُصفَّر بصمت.
+ * (أو من السجل مباشرة لمن أجره مُدخَل بالمكوّنات). إن كان السجل هو الساري اليوم والأجر لم يتغير فالملف هو الأحدث:
+ * تعديل البدلات وحدها لم يكن يكتب سجلاً قبل C-066. السجلات القديمة بلا مكوّنات تأخذ بدلات الملف الحالي مع علامة، ولا تُصفَّر بصمت.
  */
-function structureFor(e: EmpRow, wage: number, rec: WageHistoryPoint | null): { structure: WageStructure; allowancesSource: AllowancesSource } {
-  const c = rec?.components ?? null;
+function structureFor(e: EmpRow, wage: number, rec: WageHistoryPoint | null, isCurrentRecord: boolean): { structure: WageStructure; allowancesSource: AllowancesSource } {
   const unchanged = Math.abs(wage - Number(e.base_salary)) < 0.005;
+  const c = isCurrentRecord && unchanged ? null : rec?.components ?? null;
   if (e.wage_mode === 'COMPONENTS' && (c?.basic != null || unchanged)) {
     return {
       structure: computeWageStructure(c?.basic != null
@@ -116,11 +118,12 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
   const from = `${year}-${pad(month)}-01`;
   const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
   const histories = await loadWageHistories(db, companyId, [employeeId]);
-  const wageRecord = pickEffectiveRecord(histories.get(employeeId) ?? [], from);
+  const history = histories.get(employeeId) ?? [];
+  const wageRecord = pickEffectiveRecord(history, from);
   const effective = wageRecord?.wage ?? Number(e.base_salary);
   const svc = serviceInMonth(year, month, e.hire_date, e.termination_date);
   const prorated = proratedComprehensive(effective, svc);
-  const { structure, allowancesSource } = structureFor(e, effective, wageRecord);
+  const { structure, allowancesSource } = structureFor(e, effective, wageRecord, wageRecord === pickEffectiveRecord(history, todayYmd()));
   const monthly = e.salary_period === 'monthly';
 
   const allDays = await loadDays(db, companyId, employeeId, from, to);
