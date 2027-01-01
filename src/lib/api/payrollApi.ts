@@ -82,6 +82,7 @@ export interface PayrollRunDto {
   paid_cashbox_id?: string | null;
   paid_at?: string | null;
   reviewed_at?: string | null;
+  reviewed_by?: string | null;
   paid_cash_amount?: string | null;
   paid_bank_amount?: string | null;
   created_at: string;

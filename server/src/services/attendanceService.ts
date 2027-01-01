@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
-import { sqlIsWeeklyRest } from './hr/weeklyRest.js';
+import { todayYmd } from '../utils/businessDate.js';
+import { isWeeklyRestDate, resolveRestDay, sqlIsWeeklyRest } from './hr/weeklyRest.js';
 import { summarizeMonthlyStatuses, type MonthlyStatusSummary } from './hr/attendanceStatus.js';
 import { computeMonthlyOvertime, type OvertimeMonthResult } from './hr/overtime.js';
 import { getPool } from '../db/pool.js';
@@ -10,7 +11,7 @@ import { effectiveWageOn, loadWageHistories, applyDueWageChanges } from './hr/em
 import { computeMonthDetail } from './hr/hrReportService.js';
 import { isReviewRequired } from './hr/hrSettings.js';
 
-type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'EARLY_LEAVE_REASON_REQUIRED';
+type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'EARLY_LEAVE_REASON_REQUIRED' | 'MISSING_DAYS' | 'PAID_MONTH';
 
 function fail(message: string, code: ServiceErrorCode): never {
   throw Object.assign(new Error(message), { code });
@@ -63,6 +64,7 @@ export async function importAttendanceRows(
   let updated = 0;
   let protectedSkipped = 0;
   let incompleteKept = 0;
+  const touchedMonths = new Map<string, [string, string]>();
   const unmatchedCounts = new Map<string, { nameInFile: string; count: number }>();
 
   for (const row of input.rows) {
@@ -115,7 +117,9 @@ export async function importAttendanceRows(
       );
       imported++;
     }
+    touchedMonths.set(`${employeeId}|${row.attendanceDate.slice(0, 7)}`, [employeeId, row.attendanceDate]);
   }
+  for (const [employeeId, date] of touchedMonths.values()) await clearAttendanceReview(client, input.companyId, employeeId, date);
 
   return {
     imported,
@@ -187,8 +191,8 @@ export async function updateAttendanceRecordManual(
     reason?: string | null;
   },
 ) {
-  const existing = await client.query<{ check_in_time: string | null; check_out_time: string | null }>(
-    `SELECT check_in_time, check_out_time FROM attendance_daily_records WHERE id=$1 AND company_id=$2`,
+  const existing = await client.query<{ check_in_time: string | null; check_out_time: string | null; employee_id: string; attendance_date: string }>(
+    `SELECT check_in_time, check_out_time, employee_id, attendance_date::text AS attendance_date FROM attendance_daily_records WHERE id=$1 AND company_id=$2`,
     [input.id, input.companyId],
   );
   if (!existing.rows.length) fail('سجل الحضور غير موجود', 'NOT_FOUND');
@@ -240,6 +244,7 @@ export async function updateAttendanceRecordManual(
       input.otHoliday2Hours ?? null,
     ],
   );
+  await clearAttendanceReview(client, input.companyId, existing.rows[0].employee_id, existing.rows[0].attendance_date);
   return row.rows[0];
 }
 
@@ -289,7 +294,56 @@ export type MonthlyAttendanceSummary = {
   approvedAt: string | null;
   approvedBy: string | null;
   notes: string | null;
+  /** C-068: مراجعة قبل الاعتماد (الحالة في القاعدة تبقى DRAFT). */
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  /** أيام ضمن الخدمة، ليست راحة أسبوعية، بلا بصمة ولا حالة. وإن لم ينتهِ الشهر فمنها أيام لم تأتِ بعد. */
+  missingDates: string[];
+  monthEnded: boolean;
 };
+
+const lastDayOf = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+
+/** C-068: الأيام غير المسجلة لكل موظف في شهر. يوم معلَّم عطلة أو راحة في سجله يُعدّ مسجلاً. */
+async function missingAttendanceDates(
+  db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> }, companyId: string, year: number, month: number, employeeId?: string,
+): Promise<Map<string, string[]>> {
+  const last = lastDayOf(year, month);
+  const first = `${last.slice(0, 7)}-01`;
+  const emps = await db.query(
+    `SELECT e.id, e.hire_date::text AS hire_date, e.termination_date::text AS termination_date, e.weekly_rest_day,
+            (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = e.company_id) AS branch_rest_day
+       FROM payroll_employees e WHERE e.company_id=$1 ${employeeId ? 'AND e.id=$2' : ''}`,
+    employeeId ? [companyId, employeeId] : [companyId],
+  );
+  const recs = await db.query(
+    `SELECT employee_id, attendance_date::text AS d FROM attendance_daily_records
+      WHERE company_id=$1 AND attendance_date BETWEEN $2::date AND $3::date ${employeeId ? 'AND employee_id=$4' : ''}
+        AND (check_in_time IS NOT NULL OR check_out_time IS NOT NULL OR status_code IS NOT NULL OR day_type <> 'WORK')`,
+    employeeId ? [companyId, first, last, employeeId] : [companyId, first, last],
+  );
+  const recorded = new Set(recs.rows.map((r) => `${r.employee_id}|${r.d.slice(0, 10)}`));
+  const out = new Map<string, string[]>();
+  for (const e of emps.rows) {
+    const rest = resolveRestDay(e.weekly_rest_day, e.branch_rest_day);
+    const missing: string[] = [];
+    for (let n = 1; n <= Number(last.slice(8)); n++) {
+      const d = `${last.slice(0, 8)}${String(n).padStart(2, '0')}`;
+      if (isWithinService(d, e.hire_date, e.termination_date) && !isWeeklyRestDate(d, rest) && !recorded.has(`${e.id}|${d}`)) missing.push(d);
+    }
+    out.set(e.id, missing);
+  }
+  return out;
+}
+
+/** C-068: أي تعديل حضور بعد المراجعة يمسحها، فما رآه المراجع تغيّر. الشهر المعتمد لا يُمسّ. */
+async function clearAttendanceReview(client: PoolClient, companyId: string, employeeId: string, date: string): Promise<void> {
+  await client.query(
+    `UPDATE monthly_attendance_reviews SET reviewed_at=NULL, reviewed_by_user_id=NULL, updated_at=now()
+      WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='DRAFT' AND reviewed_at IS NOT NULL`,
+    [companyId, employeeId, Number(date.slice(0, 4)), Number(date.slice(5, 7))],
+  );
+}
 
 /** يحسب كشف انتظام شهري حيّاً من attendance_daily_records + الشفت المُعيَّن
  * للموظف (تأخير = دخول بعد بداية الشفت، إذن = خروج قبل نهاية الشفت) — أو يُعيد
@@ -327,15 +381,27 @@ export async function computeMonthlyAttendanceSummaries(
     approved_at: string | null;
     notes: string | null;
     approved_by: string | null;
+    reviewed_at: string | null;
+    reviewed_by: string | null;
   }>(
     `SELECT m.employee_id, m.status, m.days_present, m.total_hours, m.total_late_minutes, m.total_permission_minutes,
-            m.approved_at, m.notes, u.username AS approved_by
+            m.approved_at, m.notes, u.username AS approved_by, m.reviewed_at, COALESCE(NULLIF(ur.full_name, ''), ur.username) AS reviewed_by
      FROM monthly_attendance_reviews m
      LEFT JOIN users u ON u.id = m.approved_by_user_id
-     WHERE m.company_id=$1 AND m.period_month=$2 AND m.period_year=$3 AND m.status='APPROVED'`,
+     LEFT JOIN users ur ON ur.id = m.reviewed_by_user_id
+     WHERE m.company_id=$1 AND m.period_month=$2 AND m.period_year=$3`,
     [companyId, periodMonth, periodYear],
   );
-  const approvedByEmployee = new Map(approvedRes.rows.map((r) => [r.employee_id, r]));
+  const approvedByEmployee = new Map(approvedRes.rows.filter((r) => r.status === 'APPROVED').map((r) => [r.employee_id, r]));
+  const reviewByEmployee = new Map(approvedRes.rows.map((r) => [r.employee_id, r]));
+  const missing = await missingAttendanceDates(pool, companyId, periodYear, periodMonth, employeeId);
+  const monthEnded = todayYmd() > lastDayOf(periodYear, periodMonth);
+  const reviewInfo = (id: string) => ({
+    reviewedAt: reviewByEmployee.get(id)?.reviewed_at ?? null,
+    reviewedBy: reviewByEmployee.get(id)?.reviewed_by ?? null,
+    missingDates: missing.get(id) ?? [],
+    monthEnded,
+  });
 
   const results: MonthlyAttendanceSummary[] = [];
   for (const emp of employeesRes.rows) {
@@ -362,6 +428,7 @@ export async function computeMonthlyAttendanceSummaries(
         approvedAt: approved.approved_at,
         approvedBy: approved.approved_by,
         notes: approved.notes,
+        ...reviewInfo(emp.id),
       });
       continue;
     }
@@ -404,6 +471,7 @@ export async function computeMonthlyAttendanceSummaries(
       approvedAt: null,
       approvedBy: null,
       notes: null,
+      ...reviewInfo(emp.id),
     });
   }
 
@@ -415,7 +483,7 @@ export async function computeMonthlyAttendanceSummaries(
  * الراتب (المرحلة 4). محاولة اعتماد شهر مُعتمَد مسبقاً تُرفَض بوضوح. */
 export async function approveMonthlyAttendanceReview(
   client: PoolClient,
-  input: { companyId: string; userId: string | null; employeeId: string; periodMonth: number; periodYear: number; notes?: string | null },
+  input: { companyId: string; userId: string | null; employeeId: string; periodMonth: number; periodYear: number; notes?: string | null; confirmMissing?: { reason: string | null } | null },
 ) {
   const existing = await client.query(
     `SELECT id FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_month=$3 AND period_year=$4 AND status='APPROVED'`,
@@ -426,7 +494,6 @@ export async function approveMonthlyAttendanceReview(
   const summaries = await computeMonthlyAttendanceSummaries(input.companyId, input.periodMonth, input.periodYear, input.employeeId);
   const summary = summaries[0];
   if (!summary) fail('الموظف غير موجود أو غير نشط', 'NOT_FOUND');
-
   // خطوة المراجعة شرط قبل الاعتماد إن فعّلها المالك من إعدادات الموارد البشرية.
   if (await isReviewRequired(client, input.companyId)) {
     const rv = await client.query(
@@ -434,6 +501,11 @@ export async function approveMonthlyAttendanceReview(
       [input.companyId, input.employeeId, input.periodMonth, input.periodYear],
     );
     if (!rv.rows.length) fail('يجب مراجعة الكشف الشهري قبل اعتماده', 'VALIDATION');
+  }
+  // C-068: شهر فيه أيام غير مسجلة لا يُعتمد إلا بتأكيد صريح وسبب.
+  const missingDates = (await missingAttendanceDates(client, input.companyId, input.periodYear, input.periodMonth, input.employeeId)).get(input.employeeId) ?? [];
+  if (missingDates.length && (input.confirmMissing?.reason?.trim().length ?? 0) < 3) {
+    fail(`لا يُعتمد الشهر: أيام غير مسجلة عددها ${missingDates.length} (${missingDates.join('، ')})${summary.monthEnded ? '' : '، والشهر لم ينتهِ بعد'}. للمتابعة أكّد واكتب السبب (3 أحرف على الأقل)`, 'MISSING_DAYS');
   }
   // لقطة كاملة تُجمَّد مع الاعتماد: الأجر الساري، الحضور، الإضافي، الإجازات والرصيد، الغياب والجزاءات، والصافي.
   const detail = await computeMonthDetail(client, input.companyId, input.employeeId, input.periodYear, input.periodMonth);
@@ -462,7 +534,38 @@ export async function approveMonthlyAttendanceReview(
       detail ? JSON.stringify(detail) : null,
     ],
   );
-  return row.rows[0];
+  return { ...row.rows[0], missingDates };
+}
+
+/**
+ * C-068: إعادة فتح شهر معتمد ليُعدَّل ثم يُراجَع ويُعتمد من جديد.
+ * ممنوعة إن دخل الشهر في مسير مؤكد أو مدفوع لهذا الموظف. تعيد اللقطة القديمة لتُحفظ في سجل التدقيق قبل مسحها.
+ */
+export async function reopenMonthlyAttendanceReview(
+  client: PoolClient,
+  input: { companyId: string; employeeId: string; periodMonth: number; periodYear: number },
+): Promise<{ id: string; previous: Record<string, unknown> }> {
+  const cur = await client.query(
+    `SELECT id, snapshot, days_present, total_hours, total_late_minutes, total_permission_minutes, notes, approved_at, approved_by_user_id, reviewed_at, reviewed_by_user_id
+       FROM monthly_attendance_reviews
+      WHERE company_id=$1 AND employee_id=$2 AND period_month=$3 AND period_year=$4 AND status='APPROVED' FOR UPDATE`,
+    [input.companyId, input.employeeId, input.periodMonth, input.periodYear],
+  );
+  if (!cur.rows.length) fail('هذا الشهر غير معتمد لهذا الموظف', 'VALIDATION');
+  const run = await client.query<{ payroll_no: string }>(
+    `SELECT r.payroll_no FROM payroll_runs r JOIN payroll_run_lines l ON l.payroll_run_id = r.id AND l.company_id = r.company_id
+      WHERE r.company_id=$1 AND l.employee_id=$2 AND r.period_month=$3 AND r.period_year=$4 AND r.status IN ('CONFIRMED','PAID')
+      ORDER BY r.created_at LIMIT 1`,
+    [input.companyId, input.employeeId, input.periodMonth, input.periodYear],
+  );
+  if (run.rows.length) fail(`لا يُعاد فتح الشهر: راتبه في المسير ${run.rows[0].payroll_no} المؤكد أو المدفوع. اعكس المسير أولاً`, 'PAID_MONTH');
+  const { id, ...previous } = cur.rows[0];
+  await client.query(
+    `UPDATE monthly_attendance_reviews SET status='DRAFT', snapshot=NULL, approved_at=NULL, approved_by_user_id=NULL,
+            reviewed_at=NULL, reviewed_by_user_id=NULL, updated_at=now() WHERE id=$1 AND company_id=$2`,
+    [id, input.companyId],
+  );
+  return { id, previous };
 }
 
 /** مراجعة كشف شهر موظف (قبل الاعتماد). تُسجَّل باسم المراجع ووقتها، ولا تجمّد الكشف. */
@@ -568,6 +671,7 @@ export async function setAttendanceStatus(
       leaveNeedsApproval(input.statusCode) ? input.approvedOn?.slice(0, 10) || null : null,
       input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null],
   );
+  await clearAttendanceReview(client, input.companyId, input.employeeId, input.date);
   return { ...row.rows[0], earlyLeaveUsableFrom: early ? usableFrom : null };
 }
 

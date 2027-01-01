@@ -177,6 +177,10 @@
   "serverDraft.takeOverHere": "استلام التحرير هنا",
   "serverDraft.keepMineReplaceServer": "الاحتفاظ بنسختي واستبدال نسخة الخادم",
   "serverDraft.loadServerCopy": "تحميل نسخة الخادم",
+  "reasonDialog": {
+    "reason": "السبب (إلزامي، 3 أحرف على الأقل)",
+    "failed": "تعذّر التنفيذ"
+  },
   "unknownOutcome": {
     "closeBlocked": "لم تُعرف نتيجة الحفظ بعد. اضغط «تحقق» قبل إغلاق النافذة.",
     "message": "لم يصل رد الخادم، وقد تكون العملية حُفظت",

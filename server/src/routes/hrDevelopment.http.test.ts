@@ -124,7 +124,8 @@ test('hr development: wage structure, dated wage change, leave approval, month d
     assert.equal((await call('POST', '/api/attendance/monthly-review/approve', approveBody)).statusCode, 400, 'الاعتماد يتطلب مراجعة');
     assert.equal((await call('POST', '/api/attendance/monthly-review/review', approveBody, tok(['attendance.manage'], 'accountant'))).statusCode, 403, 'المراجعة بصلاحيتها فقط');
     assert.equal((await call('POST', '/api/attendance/monthly-review/review', approveBody, tok(['attendance.review'], 'accountant'))).statusCode, 201);
-    assert.equal((await call('POST', '/api/attendance/monthly-review/approve', approveBody)).statusCode, 201);
+    assert.equal((await call('POST', '/api/attendance/monthly-review/approve', approveBody)).statusCode, 409, 'C-068: أيام غير مسجلة بلا تأكيد');
+    assert.equal((await call('POST', '/api/attendance/monthly-review/approve', { ...approveBody, confirmMissing: true, missingReason: 'شهر تجريبي' })).statusCode, 201);
     const frozen = (await call('GET', `/api/attendance/monthly-detail?employeeId=${emp1.id}&year=2026&month=11`)).json().data;
     assert.equal(frozen.frozen, true);
     assert.ok(frozen.approvedAt && frozen.reviewedAt, 'من اعتمد ومتى + المراجعة');

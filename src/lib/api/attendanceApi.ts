@@ -86,6 +86,10 @@ export interface MonthlyAttendanceSummaryDto {
   approvedAt: string | null;
   approvedBy: string | null;
   notes: string | null;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  missingDates: string[];
+  monthEnded: boolean;
 }
 
 export async function listMonthlyAttendanceSummaries(periodMonth: number, periodYear: number, employeeId?: string) {
@@ -94,7 +98,7 @@ export async function listMonthlyAttendanceSummaries(periodMonth: number, period
   return apiFetch<{ ok: boolean; data: MonthlyAttendanceSummaryDto[] }>(`/api/attendance/monthly-review?${q}`);
 }
 
-export async function approveMonthlyAttendanceReview(payload: { employeeId: string; periodMonth: number; periodYear: number; notes?: string | null }) {
+export async function approveMonthlyAttendanceReview(payload: { employeeId: string; periodMonth: number; periodYear: number; notes?: string | null; confirmMissing?: boolean; missingReason?: string }) {
   return apiFetch<{ ok: boolean; data: unknown }>('/api/attendance/monthly-review/approve', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -232,6 +236,10 @@ export async function getMonthDetail(employeeId: string, year: number, month: nu
 
 export async function reviewMonthlyAttendance(payload: { employeeId: string; periodMonth: number; periodYear: number }) {
   return apiFetch<{ ok: boolean }>('/api/attendance/monthly-review/review', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function reopenMonthlyAttendance(payload: { employeeId: string; periodMonth: number; periodYear: number; reason: string }) {
+  return apiFetch<{ ok: boolean }>('/api/attendance/monthly-review/reopen', { method: 'POST', body: JSON.stringify(payload) });
 }
 
 export async function setAttendanceStatusRange(payload: {

@@ -54,6 +54,14 @@
     "paidLabel": "مدفوع"
   },
   "runs": {
+    "status": {
+      "DRAFT": "مسودة",
+      "REVIEWED": "تمت المراجعة، بانتظار الاعتماد",
+      "CONFIRMED": "مؤكد",
+      "PAID": "مدفوع",
+      "CANCELLED": "ملغى"
+    },
+    "reviewedBy": "المراجع: {{name}}",
     "title": "مسيرات الرواتب",
     "net": "صافي",
     "payFromCashbox": "صرف من الخزينة",

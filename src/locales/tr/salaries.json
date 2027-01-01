@@ -54,6 +54,14 @@
     "paidLabel": "Ödendi"
   },
   "runs": {
+    "status": {
+      "DRAFT": "Taslak",
+      "REVIEWED": "İncelendi, onay bekliyor",
+      "CONFIRMED": "Onaylandı",
+      "PAID": "Ödendi",
+      "CANCELLED": "İptal edildi"
+    },
+    "reviewedBy": "İnceleyen: {{name}}",
     "title": "Maaş Dönemleri",
     "net": "Net",
     "payFromCashbox": "Kasadan Öde",

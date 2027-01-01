@@ -188,6 +188,8 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يمكن تأكيد المناقلة في هذه الحالة': 'Bu durumdaki transfer onaylanamaz',
   'لا يمكن تأكيد مناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasındaki transfer onaylanamaz',
   'لا يُصرف راتب أو سلفة من خزينة الشيكات. اختر صندوقاً نقدياً أو حساباً بنكياً': 'Çek kasasından maaş veya avans ödenemez. Nakit kasa veya banka hesabı seçin',
+  'سبب إعادة فتح الشهر إلزامي (3 أحرف على الأقل)': 'Ayı yeniden açma nedeni zorunludur (en az 3 karakter)',
+  'هذا الشهر غير معتمد لهذا الموظف': 'Bu ay bu çalışan için onaylı değil',
   'لا يمكن تنفيذ العملية بدون سعر صرف': 'Döviz kuru olmadan işlem yapılamaz',
   'لا يمكن ربط الحساب بنفسه': 'Kasa kendisine bağlanamaz',
   'لا يمكن عكس المناقلة لأن رصيد الصندوق الوجهة غير كافٍ': 'Hedef kasanın bakiyesi yetersiz olduğu için transfer iptal edilemez',
@@ -235,6 +237,9 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يجوز تغيير طبيعة حساب عليه حركات محاسبية': 'Hareketi olan hesabın niteliği değiştirilemez',
 };
 const ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/^لا يُعتمد الشهر: أيام غير مسجلة عددها (\d+) \((.+)\)، والشهر لم ينتهِ بعد\. .*$/, 'Ay onaylanamaz: kayıtsız gün sayısı $1 ($2), ay da henüz bitmedi. Devam etmek için onaylayıp nedenini yazın (en az 3 karakter)'],
+  [/^لا يُعتمد الشهر: أيام غير مسجلة عددها (\d+) \((.+)\)\. .*$/, 'Ay onaylanamaz: kayıtsız gün sayısı $1 ($2). Devam etmek için onaylayıp nedenini yazın (en az 3 karakter)'],
+  [/^لا يُعاد فتح الشهر: راتبه في المسير (\S+) المؤكد أو المدفوع\. اعكس المسير أولاً$/, 'Ay yeniden açılamaz: maaşı onaylanmış veya ödenmiş $1 bordrosunda. Önce bordroyu geri alın'],
   [/^الإجازة السنوية لهذا الموظف متاحة من (\S+)، والتاريخ (\S+) قبلها\. للمتابعة اكتب سبب الاستثناء.*$/, 'Bu çalışanın yıllık izni $1 tarihinden itibaren kullanılabilir; $2 bundan önce. Devam etmek için istisna nedenini yazın (en az 3 karakter)'],
   [/^الإجازة السنوية لهذا الموظف متاحة من (\S+)، والتاريخ (\S+) قبلها$/, 'Bu çalışanın yıllık izni $1 tarihinden itibaren kullanılabilir; $2 bundan önce'],
   [/^لا يوجد سعر صرف صالح لعملة (\S+)\. حدّث أسعار الصرف من الإعدادات أو الصناديق\.$/, '$1 için geçerli döviz kuru yok. Kurları ayarlardan veya kasalardan güncelleyin.'],

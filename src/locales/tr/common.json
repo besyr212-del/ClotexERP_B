@@ -177,6 +177,10 @@
   "serverDraft.takeOverHere": "Düzenlemeyi buraya al",
   "serverDraft.keepMineReplaceServer": "Kendi sürümümü koru ve sunucudakini değiştir",
   "serverDraft.loadServerCopy": "Sunucu sürümünü yükle",
+  "reasonDialog": {
+    "reason": "Neden (zorunlu, en az 3 karakter)",
+    "failed": "İşlem yapılamadı"
+  },
   "unknownOutcome": {
     "closeBlocked": "Kayıt sonucu henüz bilinmiyor. Pencereyi kapatmadan önce «Kontrol Et» düğmesine basın.",
     "message": "Sunucudan yanıt alınamadı; işlem kaydedilmiş olabilir.",

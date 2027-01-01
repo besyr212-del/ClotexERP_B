@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCircle2, Eye, Loader2, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Eye, Loader2, LockOpen, ShieldCheck } from 'lucide-react';
 import {
   listMonthlyAttendanceSummaries,
   approveMonthlyAttendanceReview,
   reviewMonthlyAttendance,
+  reopenMonthlyAttendance,
   type MonthlyAttendanceSummaryDto,
 } from '../../lib/api/attendanceApi';
+import { ReasonDialog } from '../../components/hr/ReasonDialog';
 import { MonthDetailModal } from '../../components/hr/MonthDetailModal';
 import { usePermissions } from '../../hooks/usePermissions';
 
@@ -17,11 +19,17 @@ function currentYear(): number {
   return new Date().getFullYear();
 }
 
+/** التواريخ يوم/شهر، فالسنة معروفة من الكشف. */
+function MissingDates({ dates }: { dates: string[] }) {
+  return <div className="mt-1 flex flex-wrap gap-x-2 text-xs" dir="ltr">{dates.map((d) => <span key={d}>{d.slice(8)}/{d.slice(5, 7)}</span>)}</div>;
+}
+
 export function MonthlyAttendanceReview() {
   const { t } = useTranslation('hrAttendance');
   const { has: hasPermission } = usePermissions();
   const canApprove = hasPermission('attendance.approve');
   const canReview = hasPermission('attendance.review');
+  const [dialog, setDialog] = useState<{ kind: 'missing' | 'reopen'; row: MonthlyAttendanceSummaryDto } | null>(null);
   const [detailFor, setDetailFor] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [periodMonth, setPeriodMonth] = useState(currentMonth());
@@ -49,6 +57,10 @@ export function MonthlyAttendanceReview() {
   }, [periodMonth, periodYear]);
 
   async function handleApprove(row: MonthlyAttendanceSummaryDto) {
+    if (row.missingDates.length) {
+      setDialog({ kind: 'missing', row });
+      return;
+    }
     setApprovingId(row.employeeId);
     setError(null);
     try {
@@ -137,19 +149,27 @@ export function MonthlyAttendanceReview() {
                   <td className="p-3 text-end">{r.totalLateMinutes.toFixed(0)}</td>
                   <td className="p-3 text-end">{r.totalPermissionMinutes.toFixed(0)}</td>
                   <td className="p-3">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${r.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                      {t(`monthlyReview.status${r.status}`)}
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${r.status === 'APPROVED' ? 'bg-emerald-100 text-emerald-700' : r.reviewedAt ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'}`}>
+                      {t(`monthlyReview.status${r.status === 'DRAFT' && r.reviewedAt ? 'REVIEWED' : r.status}`)}
                     </span>
+                    {r.reviewedBy && <div className="mt-1 text-xs text-slate-500">{t('monthlyReview.reviewedBy', { name: r.reviewedBy })}</div>}
+                    {r.missingDates.length > 0 && (
+                      <details className="mt-1 max-w-xs text-xs text-amber-800">
+                        <summary className="cursor-pointer font-bold" title={t('monthlyReview.missingDatesHint')}>{t('monthlyReview.missing', { count: r.missingDates.length })}</summary>
+                        <MissingDates dates={r.missingDates} />
+                      </details>
+                    )}
+                    {!r.monthEnded && <div className="mt-1 text-xs font-bold text-slate-500">{t('monthlyReview.monthOpen')}</div>}
                   </td>
                   <td className="flex flex-wrap gap-1 p-3">
                     <button type="button" onClick={() => setDetailFor(r.employeeId)} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
-                      <Eye className="h-3.5 w-3.5" />تفصيل الكشف
+                      <Eye className="h-3.5 w-3.5" />{t('monthlyReview.detail')}
                     </button>
                     {r.status === 'DRAFT' && canReview && (
                       <button type="button" onClick={() => void handleReview(r)} disabled={reviewingId === r.employeeId}
                         className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60">
                         {reviewingId === r.employeeId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
-                        مراجعة
+                        {t('monthlyReview.review')}
                       </button>
                     )}
                     {r.status === 'DRAFT' && canApprove && (
@@ -163,6 +183,11 @@ export function MonthlyAttendanceReview() {
                         {t('monthlyReview.approve')}
                       </button>
                     )}
+                    {r.status === 'APPROVED' && canApprove && (
+                      <button type="button" onClick={() => setDialog({ kind: 'reopen', row: r })} className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100">
+                        <LockOpen className="h-3.5 w-3.5" />{t('monthlyReview.reopen')}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -170,6 +195,37 @@ export function MonthlyAttendanceReview() {
           </table>
         )}
       </div>
+      {dialog?.kind === 'missing' && (
+        <ReasonDialog
+          title={t('monthlyReview.approveMissingTitle')}
+          confirmLabel={t('monthlyReview.approve')}
+          acknowledge={t('monthlyReview.approveMissingAck')}
+          onClose={() => setDialog(null)}
+          onConfirm={async (missingReason) => {
+            await approveMonthlyAttendanceReview({ employeeId: dialog.row.employeeId, periodMonth, periodYear, confirmMissing: true, missingReason });
+            setDialog(null);
+            void load();
+          }}
+        >
+          <p className="text-slate-700">{t('monthlyReview.approveMissingBody', { name: dialog.row.fullName, month: periodMonth, year: periodYear, count: dialog.row.missingDates.length })}</p>
+          <div className="text-amber-800"><MissingDates dates={dialog.row.missingDates} /></div>
+          {!dialog.row.monthEnded && <p className="font-bold text-rose-700">{t('monthlyReview.monthOpen')}</p>}
+        </ReasonDialog>
+      )}
+      {dialog?.kind === 'reopen' && (
+        <ReasonDialog
+          title={t('monthlyReview.reopenTitle', { month: periodMonth, year: periodYear })}
+          confirmLabel={t('monthlyReview.reopen')}
+          onClose={() => setDialog(null)}
+          onConfirm={async (reason) => {
+            await reopenMonthlyAttendance({ employeeId: dialog.row.employeeId, periodMonth, periodYear, reason });
+            setDialog(null);
+            void load();
+          }}
+        >
+          <p className="text-slate-700">{t('monthlyReview.reopenBody', { name: dialog.row.fullName })}</p>
+        </ReasonDialog>
+      )}
       {detailFor && <MonthDetailModal employeeId={detailFor} year={periodYear} month={periodMonth} onClose={() => setDetailFor(null)} />}
     </div>
   );

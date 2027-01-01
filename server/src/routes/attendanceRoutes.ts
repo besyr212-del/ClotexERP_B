@@ -14,6 +14,7 @@ import {
   computeMonthlyAttendanceSummaries,
   approveMonthlyAttendanceReview,
   reviewMonthlyAttendance,
+  reopenMonthlyAttendanceReview,
   setAttendanceStatus,
   computeMonthlyStatusEffects,
   createEmployeesFromFingerprints,
@@ -63,6 +64,9 @@ const approveReviewBody = z.object({
   periodMonth: z.coerce.number().int().min(1).max(12),
   periodYear: z.coerce.number().int().min(2000).max(2100),
   notes: z.string().optional().nullable(),
+  // C-068: تأكيد صريح لاعتماد شهر فيه أيام غير مسجلة، ومعه سبب إلزامي
+  confirmMissing: z.boolean().optional(),
+  missingReason: z.string().trim().max(500).optional().nullable(),
 });
 
 const manualUpdateBody = z.object({
@@ -430,6 +434,35 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
     return reply.send({ ok: true, data: rows });
   });
 
+  // C-068: إعادة فتح شهر معتمد بسبب إلزامي. اللقطة القديمة تُحفظ في سجل التدقيق.
+  app.post('/monthly-review/reopen', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'attendance.approve')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const parsed = approveReviewBody.pick({ employeeId: true, periodMonth: true, periodYear: true }).extend({ reason: z.string().trim().max(500).optional().nullable() }).safeParse(req.body);
+    if (!parsed.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    const d = parsed.data;
+    if ((d.reason?.length ?? 0) < 3) return sendError(reply, 400, 'سبب إعادة فتح الشهر إلزامي (3 أحرف على الأقل)', 'VALIDATION');
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const r = await reopenMonthlyAttendanceReview(client, { companyId, employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear });
+      await insertAuditLog(client, {
+        companyId, userId, action: 'ATTENDANCE_MONTHLY_REVIEW_REOPENED', entityType: 'monthly_attendance_review', entityId: r.id,
+        details: { employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear, reason: d.reason, previous: r.previous },
+      });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id: r.id, status: 'DRAFT' } });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      const err = error as { code?: string; message?: string };
+      if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'PAID_MONTH') return sendError(reply, 409, err.message!, 'PAID_MONTH');
+      return sendError(reply, 500, ArabicErrors.server, 'SERVER');
+    } finally {
+      client.release();
+    }
+  });
+
   app.post('/monthly-review/approve', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!requirePermission(req.user, 'attendance.approve')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const { companyId, sub: userId } = req.user!;
@@ -447,6 +480,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         periodMonth: d.periodMonth,
         periodYear: d.periodYear,
         notes: d.notes,
+        confirmMissing: d.confirmMissing ? { reason: d.missingReason ?? null } : null,
       });
       await insertAuditLog(client, {
         companyId,
@@ -454,7 +488,8 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         action: 'ATTENDANCE_MONTHLY_REVIEW_APPROVED',
         entityType: 'monthly_attendance_review',
         entityId: (row as { id?: string }).id ?? null,
-        details: { employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear, notes: d.notes ?? null },
+        details: { employeeId: d.employeeId, periodMonth: d.periodMonth, periodYear: d.periodYear, notes: d.notes ?? null,
+          ...(row.missingDates.length ? { missingDays: row.missingDates.length, missingDates: row.missingDates, missingReason: d.missingReason } : {}) },
       });
       await client.query('COMMIT');
       return reply.status(201).send({ ok: true, data: row });
@@ -462,6 +497,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'MISSING_DAYS') return sendError(reply, 409, err.message!, 'MISSING_DAYS');
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
