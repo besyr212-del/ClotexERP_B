@@ -8,6 +8,11 @@ import { postCustomerDiscountToGl, reverseCustomerDiscountGl } from './glPosting
 import { insertPartyActivityLog } from './partyActivityLogService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
 import { getCustomerStatement } from './partyStatementService.js';
+import {
+  acquireClientRequestLock,
+  assertMatchingClientRequestHash,
+  computeClientRequestHash,
+} from '../utils/clientRequestIdempotency.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -19,6 +24,7 @@ function computeUsd(amountOriginal: number, exchangeRateToUsd: number): number {
 }
 
 const createBody = z.object({
+  clientRequestId: z.string().uuid('معرّف الطلب غير صالح').toLowerCase().optional().nullable(),
   discountDate: z.string().min(1, 'التاريخ مطلوب'),
   amount: z.coerce.number().positive('المبلغ يجب أن يكون أكبر من صفر'),
   currencyCode: z.string().min(1).default('USD'),
@@ -77,11 +83,48 @@ export async function createCustomerDiscount(
   const exchangeRateToUsd = currencyCode === 'USD' || !usdConverted ? 1 : d.exchangeRateToUsd;
   const amount = round2(d.amount);
   const amountUsd = !usdConverted ? 0 : currencyCode === 'USD' ? amount : computeUsd(amount, exchangeRateToUsd);
+  const discountDate = d.discountDate.slice(0, 10);
+  const notes = d.notes?.trim() || null;
+  const clientRequestId = d.clientRequestId?.trim().toLowerCase() || null;
+  const reqHash = clientRequestId
+    ? computeClientRequestHash('customer-discount', {
+        customerId,
+        discountDate,
+        amount,
+        currencyCode,
+        exchangeRateToUsd,
+        convertToUsd: d.convertToUsd ?? null,
+        description: d.description?.trim() || null,
+        notes,
+      })
+    : null;
 
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (clientRequestId && reqHash) {
+      await acquireClientRequestLock(client, 'customer_discounts', companyId, clientRequestId);
+      const existing = await client.query<CustomerDiscountRow & { request_hash: string | null }>(
+        `SELECT cd.id, cd.discount_no, cd.discount_date, cd.customer_id, cd.amount, cd.currency_code,
+                cd.exchange_rate_to_usd, cd.amount_usd, cd.description, cd.notes, cd.status,
+                cd.journal_entry_id, cd.created_at, c.name AS customer_name, cd.request_hash
+           FROM customer_discounts cd
+           LEFT JOIN customers c ON c.id = cd.customer_id AND c.company_id = cd.company_id
+          WHERE cd.company_id=$1 AND cd.client_request_id=$2 LIMIT 1`,
+        [companyId, clientRequestId],
+      );
+      if (existing.rows.length) {
+        const { request_hash: storedHash, ...existingDiscount } = existing.rows[0];
+        assertMatchingClientRequestHash(
+          storedHash,
+          reqHash,
+          'استُخدم معرّف الطلب مع بيانات مختلفة عن الحسم المحفوظ',
+        );
+        await client.query('COMMIT');
+        return existingDiscount;
+      }
+    }
     const customer = await loadCustomer(client, companyId, customerId);
 
     // بلا سعر صرف: يُقارَن بالحسم برصيد العميل بعملة الحسم نفسها فقط (لا خلط عملات).
@@ -103,7 +146,6 @@ export async function createCustomerDiscount(
     }
 
     const discountNo = await generateSequentialDocumentNo(client, companyId, 'CUSTOMER_DISCOUNT');
-    const discountDate = d.discountDate.slice(0, 10);
     const description =
       d.description?.trim() ||
       `حسم منحة للعميل ${customer.name}`;
@@ -112,8 +154,9 @@ export async function createCustomerDiscount(
       `INSERT INTO customer_discounts (
          company_id, discount_no, discount_date, customer_id,
          amount, currency_code, exchange_rate_to_usd, amount_usd,
-         description, notes, status, created_by_user_id
-       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,'CONFIRMED',$11)
+         description, notes, status, created_by_user_id,
+         client_request_id, request_hash
+       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,'CONFIRMED',$11,$12,$13)
        RETURNING id, discount_no, discount_date, customer_id, amount, currency_code,
                  exchange_rate_to_usd, amount_usd, description, notes, status, journal_entry_id, created_at`,
       [
@@ -126,8 +169,10 @@ export async function createCustomerDiscount(
         exchangeRateToUsd,
         amountUsd,
         description,
-        d.notes?.trim() || null,
+        notes,
         userId,
+        clientRequestId,
+        reqHash,
       ],
     );
     const discount = ins.rows[0];

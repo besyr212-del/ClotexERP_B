@@ -8,7 +8,7 @@ import { isNativeEgpRateIgnored } from '../lib/nativeLedgerUi';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
-import { createVoucher, updateVoucher, confirmVoucher, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
+import { createVoucher, updateVoucher, confirmVoucherForAttempt, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
 import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/api/cashboxesApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
 import { listSuppliers, type ApiSupplier } from '../lib/api/suppliersApi';
@@ -34,6 +34,8 @@ import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useInvoicePreset, us
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 import { findMatchingRegisteredParty, resolveVoucherParty, type VoucherPartyFocusTarget } from '../lib/vouchers/resolveVoucherParty';
+import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -298,6 +300,62 @@ export const CollectionBonds = () => {
     );
   }, [partyName, partyKind, partyId, customers, suppliers]);
 
+  const formSignature = useMemo(
+    () =>
+      JSON.stringify({
+        editingId,
+        partyKind,
+        partyId,
+        partyName: partyName.trim(),
+        glName,
+        glOp,
+        glWho,
+        customerOrderNo: customerOrderNo.trim(),
+        settleRef: settle.reference ?? null,
+        purpose,
+        description: description.trim(),
+        cashboxId,
+        singleMethod,
+        singleCheck: { ...singleCheck, imageData: Boolean(singleCheck.imageData) },
+        splitMode,
+        splitLines: splitLines.map(({ localId: _id, check, ...rest }) => ({
+          ...rest,
+          check: { ...check, imageData: Boolean(check.imageData) },
+        })),
+        amount,
+        currencyCode,
+        voucherDate,
+        effectiveManualRate,
+        exchangeRateToUsd,
+        conversion,
+      }),
+    [
+      editingId,
+      partyKind,
+      partyId,
+      partyName,
+      glName,
+      glOp,
+      glWho,
+      customerOrderNo,
+      settle.reference,
+      purpose,
+      description,
+      cashboxId,
+      singleMethod,
+      singleCheck,
+      splitMode,
+      splitLines,
+      amount,
+      currencyCode,
+      voucherDate,
+      effectiveManualRate,
+      exchangeRateToUsd,
+      conversion,
+    ],
+  );
+  const attempt = useIdempotentAttempt(formSignature);
+
   const saveAndConfirm = async () => {
     const partyCheck = resolveVoucherParty({
       voucherKind: 'RECEIPT',
@@ -353,29 +411,32 @@ export const CollectionBonds = () => {
         return;
       }
     }
-    setSaving(true);
-    try {
-      if (!splitMode && !singleIsCheck) {
-        const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
-        if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
-          showToast({ type: 'error', message: t('errors.currencyMismatch') });
-          return;
-        }
-      } else if (splitMode) {
-        const mismatchedLine = splitLines.find((l) => {
-          const box = cashboxes.find((c) => c.id === l.cashboxId);
-          return box && String(box.currency_code).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase();
-        });
-        if (mismatchedLine) {
-          showToast({ type: 'error', message: t('errors.currencyMismatch') });
-          return;
-        }
-      }
-      const rate = (currencyCode !== 'USD' && !effectiveManualRate ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
-      if (!rate) {
-        showToast({ type: 'error', message: t('errors.invalidExchangeRate') });
+    if (!splitMode && !singleIsCheck) {
+      const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
+      if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
+        showToast({ type: 'error', message: t('errors.currencyMismatch') });
         return;
       }
+    } else if (splitMode) {
+      const mismatchedLine = splitLines.find((l) => {
+        const box = cashboxes.find((c) => c.id === l.cashboxId);
+        return box && String(box.currency_code).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase();
+      });
+      if (mismatchedLine) {
+        showToast({ type: 'error', message: t('errors.currencyMismatch') });
+        return;
+      }
+    }
+    const rate = (currencyCode !== 'USD' && !effectiveManualRate ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate }));
+    if (!rate) {
+      showToast({ type: 'error', message: t('errors.invalidExchangeRate') });
+      return;
+    }
+
+    const snap = attempt.beginSubmit(formSignature);
+    if (!snap) return;
+    setSaving(true);
+    try {
       const amountOriginal = Number(amount) || 0;
       const amountUsd = currencyCode !== 'USD' && !effectiveManualRate ? 0 : round2(convertToUsd(amountOriginal, rate));
       const checkPayload = (d: CheckDraft) => ({
@@ -402,40 +463,56 @@ export const CollectionBonds = () => {
         : singleIsCheck
           ? [{ cashboxId: selectedCashbox?.account_kind === 'CHECKS' ? cashboxId : null, paymentMethod: 'CHECK' as VoucherLinePaymentMethod, amount: amountOriginal, checkDetails: checkPayload(singleCheck) }]
           : undefined;
-      const created = await persistVoucher({
-        voucherType: 'RECEIPT',
-        voucherDate,
-        cashboxId: splitMode || singleIsCheck ? null : cashboxId,
-        partyType: party.partyType,
-        partyId: party.partyId,
-        partyName: party.partyName,
-        amount: amountOriginal,
-        currencyCode,
-        exchangeRateToUsd: rate,
-        convertToUsd: !nativeEgpRateIgnored && (currencyCode === 'USD' || effectiveManualRate),
-        amountUsd,
-        ...conversionPayload(conversion),
-        purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
-        description: composeDescription() || null,
-        ...(settle.reference ?? { referenceDocumentType: customerOrderNo.trim() ? 'CUSTOMER_ORDER' : null, referenceDocumentNo: customerOrderNo.trim() || null }),
-        lines,
-      });
-      // رقم المسودة محفوظ قبل التثبيت: إعادة المحاولة بعد فشله تعدّل المسودة نفسها. سند الشيك لا يُعدَّل كمسودة
-      setVoucherNo(created.data.voucher_no);
-      if (!lines?.some((l) => l.paymentMethod === 'CHECK')) setEditingId(created.data.id);
-      await confirmVoucher(created.data.id);
-      const saved = await getVoucher(created.data.id);
+
+      let savedRow: VoucherRow;
+      if (snap.createdDocId) {
+        attempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(snap.createdDocId, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+        });
+      } else {
+        const created = await persistVoucher({
+          ...(editingId ? {} : { clientRequestId: snap.clientRequestId }),
+          voucherType: 'RECEIPT',
+          voucherDate,
+          cashboxId: splitMode || singleIsCheck ? null : cashboxId,
+          partyType: party.partyType,
+          partyId: party.partyId,
+          partyName: party.partyName,
+          amount: amountOriginal,
+          currencyCode,
+          exchangeRateToUsd: rate,
+          convertToUsd: !nativeEgpRateIgnored && (currencyCode === 'USD' || effectiveManualRate),
+          amountUsd,
+          ...conversionPayload(conversion),
+          purpose: partyKind === 'GL_ACCOUNT' ? 'OTHER' : purpose,
+          description: composeDescription() || null,
+          ...(settle.reference ?? { referenceDocumentType: customerOrderNo.trim() ? 'CUSTOMER_ORDER' : null, referenceDocumentNo: customerOrderNo.trim() || null }),
+          lines,
+        });
+        attempt.recordCreatedDoc(created.data.id, created.data.voucher_no);
+        // رقم المسودة محفوظ قبل التثبيت: إعادة المحاولة بعد فشله تعدّل المسودة نفسها. سند الشيك لا يُعدَّل كمسودة
+        setVoucherNo(created.data.voucher_no);
+        if (!lines?.some((l) => l.paymentMethod === 'CHECK')) setEditingId(created.data.id);
+        attempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(created.data.id, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+          knownStatus: created.data.status,
+        });
+      }
+
       const voucherSnapshot: VoucherRow = {
-        ...saved.data,
+        ...savedRow,
         cashbox_name:
-          saved.data.cashbox_name || selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name || null,
+          savedRow.cashbox_name || selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name || null,
       };
+      attempt.finishSuccess('');
       setCurrentVoucher(voucherSnapshot);
       setSavedVoucher(voucherSnapshot);
       setPrintModalOpen(true);
       setVoucherNo(null);
       settle.choose('');
-      showToast({ type: 'success', message: t('success.saved', { voucherNo: created.data.voucher_no }) });
+      showToast({ type: 'success', message: t('success.saved', { voucherNo: savedRow.voucher_no }) });
 
       setAmount('');
       setSingleCheck(emptyCheckDraft());
@@ -454,9 +531,14 @@ export const CollectionBonds = () => {
         console.warn('Telegram receipt voucher failed', error);
       }
     } catch (e) {
+      const { unknownOutcome } = attempt.finishError(e);
       showToast({
-        type: 'error',
-        message: e instanceof ApiRequestError ? e.message : t('errors.saveFailed'),
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome
+          ? i18n.t('unknownOutcome.message', { ns: 'common' })
+          : e instanceof ApiRequestError
+            ? e.message
+            : t('errors.saveFailed'),
       });
     } finally {
       setSaving(false);
@@ -493,13 +575,18 @@ export const CollectionBonds = () => {
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>
+          <UnknownOutcomeBanner
+            visible={attempt.unknownOutcome}
+            verifying={saving || attempt.submitting}
+            onVerify={() => void saveAndConfirm()}
+          />
           {loadingMeta ? (
             <div className="flex text-slate-500 items-center">
               <Loader2 className="w-5 h-5 animate-spin ml-2" />
               {t('loading')}
             </div>
           ) : (
-            <>
+            <fieldset disabled={saving || attempt.fieldsLocked} className="space-y-6 border-0 p-0 m-0 min-w-0">
               <div className="space-y-4">
                 <h4 className="text-sm font-bold text-slate-900 border-b pb-2">{t('partySectionTitle')}</h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -822,7 +909,7 @@ export const CollectionBonds = () => {
               <div className="flex justify-end pt-4 border-t">
                 <button
                   type="button"
-                  disabled={saving || !cashboxes.length || splitMismatch || settle.overpaid}
+                  disabled={saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-emerald-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-emerald-700 disabled:opacity-50"
                 >
@@ -830,7 +917,7 @@ export const CollectionBonds = () => {
                   {t('saveButton')}
                 </button>
               </div>
-            </>
+            </fieldset>
           )}
         </div>
       </div>

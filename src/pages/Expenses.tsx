@@ -23,6 +23,8 @@ import { convertToUsd, getCurrencyName, normalizeExchangeRate, round2, SUPPORTED
 import { useToast } from '../components/NonBlockingToast';
 import { ExchangeRateField, resolveExchangeRate } from '../components/ExchangeRateField';
 import { todayYmd } from '../lib/businessDate';
+import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
 
 export const Expenses = () => {
   const { t, i18n } = useTranslation('expenses');
@@ -118,7 +120,37 @@ export const Expenses = () => {
     });
   };
 
+  const expenseSig = useMemo(
+    () =>
+      JSON.stringify({
+        expenseDate,
+        categoryId,
+        cashboxId,
+        beneficiaryName: beneficiaryName.trim(),
+        amount,
+        currencyCode,
+        effectiveManualRate,
+        exchangeRateToUsd,
+        description: description.trim(),
+        notes: notes.trim(),
+      }),
+    [
+      expenseDate,
+      categoryId,
+      cashboxId,
+      beneficiaryName,
+      amount,
+      currencyCode,
+      effectiveManualRate,
+      exchangeRateToUsd,
+      description,
+      notes,
+    ],
+  );
+  const expenseAttempt = useIdempotentAttempt(expenseSig);
+
   const resetForm = () => {
+    expenseAttempt.resetAttempt('');
     setExpenseDate(todayYmd());
     setBeneficiaryName('');
     setNewCategoryName('');
@@ -149,28 +181,30 @@ export const Expenses = () => {
     }
   };
 
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runSaveExpense = async () => {
     if (!categoryId || categoryId === NEW_CATEGORY || !cashboxId) {
       setErr(t('chooseCategoryAndCashbox'));
       return;
     }
+    // سعر الصرف مطفأ (غير الدولار) أو فرع مصر بالجنيه (C-058): يُسجَّل المصروف بعملته بلا معادل دولار.
+    const noConversion = nativeEgpRateIgnored || (currencyCode !== 'USD' && !effectiveManualRate);
+    const rate = noConversion ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate });
+    if (!rate) {
+      setErr(t('invalidExchangeRate'));
+      return;
+    }
+    const amountOriginal = Number(amount) || 0;
+    if (amountOriginal <= 0) {
+      setErr(t('amountMustBePositive'));
+      return;
+    }
+    const snap = expenseAttempt.beginSubmit(expenseSig);
+    if (!snap) return;
     setSaving(true);
     setErr('');
     try {
-      // سعر الصرف مطفأ (غير الدولار) أو فرع مصر بالجنيه (C-058): يُسجَّل المصروف بعملته بلا معادل دولار.
-      const noConversion = nativeEgpRateIgnored || (currencyCode !== 'USD' && !effectiveManualRate);
-      const rate = noConversion ? 1 : resolveExchangeRate({ currencyCode, manual: effectiveManualRate, manualValue: exchangeRateToUsd, storedRate, normalize: normalizeExchangeRate });
-      if (!rate) {
-        setErr(t('invalidExchangeRate'));
-        return;
-      }
-      const amountOriginal = Number(amount) || 0;
-      if (amountOriginal <= 0) {
-        setErr(t('amountMustBePositive'));
-        return;
-      }
       const res = await createOperatingExpense({
+        clientRequestId: snap.clientRequestId,
         expenseDate,
         categoryId,
         cashboxId,
@@ -182,6 +216,7 @@ export const Expenses = () => {
         description: description.trim(),
         notes: notes.trim() || null,
       });
+      expenseAttempt.finishSuccess('');
       showToast({
         type: 'success',
         message: res.message ?? t('createSuccess', { expenseNo: res.data.expense_no }),
@@ -190,10 +225,21 @@ export const Expenses = () => {
       resetForm();
       await loadExpenses(searchTerm, filterFrom, filterTo);
     } catch (error) {
-      setErr(error instanceof ApiRequestError ? error.message : t('saveError'));
+      const { unknownOutcome } = expenseAttempt.finishError(error);
+      if (unknownOutcome) {
+        setErr('');
+        showToast({ type: 'warning', message: i18n.t('unknownOutcome.message', { ns: 'common' }) });
+      } else {
+        setErr(error instanceof ApiRequestError ? error.message : t('saveError'));
+      }
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runSaveExpense();
   };
 
   const handleCancel = async (row: OperatingExpenseDto) => {
@@ -360,11 +406,25 @@ export const Expenses = () => {
           <div className="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-slate-200 flex justify-between items-center">
               <h3 className="font-bold text-lg text-slate-900">{t('modalTitle')}</h3>
-              <button type="button" onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-600">&times;</button>
+              <button
+                type="button"
+                disabled={saving || expenseAttempt.submitting}
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 disabled:opacity-40"
+              >
+                &times;
+              </button>
             </div>
             <form onSubmit={(e) => void handleAdd(e)} className="p-6 space-y-4">
+              <UnknownOutcomeBanner
+                visible={expenseAttempt.unknownOutcome}
+                verifying={saving || expenseAttempt.submitting}
+                onVerify={() => void runSaveExpense()}
+                testId="expense-unknown-outcome"
+              />
               {err && <p className="text-sm text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">{err}</p>}
 
+              <fieldset disabled={saving || expenseAttempt.fieldsLocked} className="space-y-4 border-0 p-0 m-0 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">{t('dateLabel')}</label>
@@ -517,18 +577,20 @@ export const Expenses = () => {
               <p className="text-xs text-slate-500 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
                 {t('saveNotice')}
               </p>
+              </fieldset>
 
               <div className="pt-2 flex justify-end gap-3">
                 <button
                   type="button"
+                  disabled={saving || expenseAttempt.submitting}
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50"
+                  className="px-4 py-2 border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 disabled:opacity-50"
                 >
                   {t('cancel')}
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || expenseAttempt.fieldsLocked}
                   className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-60 flex items-center gap-2"
                 >
                   {saving && <Loader2 className="w-4 h-4 animate-spin" />}

@@ -9,7 +9,7 @@ import { isNativeEgpRateIgnored } from '../lib/nativeLedgerUi';
 import { CheckPicker } from '../components/checks/CheckPicker';
 import { useTranslation } from 'react-i18next';
 import { Printer, FileText, Search, CreditCard, Loader2, Plus, Trash2 } from 'lucide-react';
-import { createVoucher, updateVoucher, confirmVoucher, endorseCheckAtomic, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
+import { createVoucher, updateVoucher, confirmVoucherForAttempt, endorseCheckAtomic, getVoucher, type VoucherLineInput, type VoucherLinePaymentMethod, type VoucherRow } from '../lib/api/vouchersApi';
 import { listCashboxes, type CashboxAccountKind, type CashboxDto } from '../lib/api/cashboxesApi';
 import { listChecks, type CheckDto } from '../lib/api/checksApi';
 import { listCustomers, type ApiCustomer } from '../lib/api/customersApi';
@@ -37,6 +37,8 @@ import { VoucherExtras, VoucherSavedBar, VoucherSettlement, useInvoicePreset, us
 import { PartyStatementButton } from '../components/workspace/PartyStatementPanel';
 import { GlVoucherPanel } from '../components/accounts/GlVoucherPanel';
 import { findMatchingRegisteredParty, resolveVoucherParty, type ResolvedVoucherParty, type VoucherPartyFocusTarget } from '../lib/vouchers/resolveVoucherParty';
+import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
 
 type PartyKind = 'CUSTOMER' | 'SUPPLIER' | 'PARTNER' | 'GL_ACCOUNT' | 'OTHER';
 
@@ -357,8 +359,9 @@ export const PaymentBonds = () => {
   /** آخر ما حُفظ من هذه الشاشة: من ينشئ ويثبّت ولا يعدّل يثبّت مسودته كما حفظها بلا تعديل عليها. */
   const savedDraft = useRef<{ id: string; no: string; body: string } | null>(null);
   /** حفظ: تعديل المسودة إن كنا في وضع التعديل وإلا إنشاء جديد */
-  const persistVoucher = async (p: Parameters<typeof createVoucher>[0]): Promise<{ id: string; voucher_no: string }> => {
-    const body = JSON.stringify(p);
+  const persistVoucher = async (p: Parameters<typeof createVoucher>[0]): Promise<{ id: string; voucher_no: string; status?: string }> => {
+    const { clientRequestId: _cid, ...restForCompare } = p;
+    const body = JSON.stringify(restForCompare);
     if (editingId && !canMatrix(user, 'treasury.vouchers', 'edit')) {
       const saved = savedDraft.current;
       if (saved?.id === editingId && saved.body === body) return { id: saved.id, voucher_no: saved.no };
@@ -369,8 +372,57 @@ export const PaymentBonds = () => {
     return data;
   };
 
+  const lastActionRef = useRef<'draft' | 'confirm'>('confirm');
+  const formSignature = useMemo(
+    () =>
+      JSON.stringify({
+        editingId,
+        partyKind,
+        partyId,
+        partyName: partyName.trim(),
+        glName,
+        glOp,
+        glWho,
+        settleRef: settle.reference ?? null,
+        purpose,
+        description: description.trim(),
+        cashboxId,
+        splitMode,
+        splitLines: splitLines.map(({ localId: _id, ...rest }) => rest),
+        amount,
+        currencyCode,
+        voucherDate,
+        effectiveManualRate,
+        exchangeRateToUsd,
+        conversion,
+      }),
+    [
+      editingId,
+      partyKind,
+      partyId,
+      partyName,
+      glName,
+      glOp,
+      glWho,
+      settle.reference,
+      purpose,
+      description,
+      cashboxId,
+      splitMode,
+      splitLines,
+      amount,
+      currencyCode,
+      voucherDate,
+      effectiveManualRate,
+      exchangeRateToUsd,
+      conversion,
+    ],
+  );
+  const attempt = useIdempotentAttempt(formSignature);
+
   /** نموذج فارغ لسند آخر: المسودة المحفوظة تبقى كما هي في السجل. */
   const clearForm = () => {
+    attempt.resetAttempt('');
     setEditingId(null);
     editingSavedPartyRef.current = null;
     setVoucherNo(null);
@@ -465,22 +517,26 @@ export const PaymentBonds = () => {
       setErr(splitError);
       return;
     }
+    if (!splitMode) {
+      const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
+      if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
+        setErr(t('errors.currencyMismatch'));
+        return;
+      }
+    }
+    const { rate, amountOriginal, amountUsd } = buildAmountsPayload();
+    if (!rate) {
+      setErr(t('errors.invalidRate'));
+      return;
+    }
+    lastActionRef.current = 'draft';
+    const snap = attempt.beginSubmit(formSignature);
+    if (!snap) return;
     setSaving(true);
     setErr(null);
     try {
-      if (!splitMode) {
-        const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
-        if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
-          setErr(t('errors.currencyMismatch'));
-          return;
-        }
-      }
-      const { rate, amountOriginal, amountUsd } = buildAmountsPayload();
-      if (!rate) {
-        setErr(t('errors.invalidRate'));
-        return;
-      }
       const res = await persistVoucher({
+        ...(editingId ? {} : { clientRequestId: snap.clientRequestId }),
         voucherType: 'PAYMENT',
         voucherDate,
         cashboxId: splitMode ? null : cashboxId || null,
@@ -498,12 +554,19 @@ export const PaymentBonds = () => {
         ...settle.reference,
         lines: buildSplitLinesPayload(),
       });
+      attempt.finishSuccess('');
       // الحفظ أو التثبيت التالي من الشاشة نفسها يعدّل هذه المسودة ولا ينشئ سنداً ثانياً؛ «سند جديد» يبدأ غيره
       setEditingId(res.id);
       setVoucherNo(res.voucher_no);
       showToast({ type: 'success', message: t('toasts.draftSaved', { no: res.voucher_no }) });
     } catch (e) {
-      setErr(e instanceof ApiRequestError ? e.message : t('errors.saveFailed'));
+      const { unknownOutcome } = attempt.finishError(e);
+      if (unknownOutcome) {
+        setErr(null);
+        showToast({ type: 'warning', message: i18n.t('unknownOutcome.message', { ns: 'common' }) });
+      } else {
+        setErr(e instanceof ApiRequestError ? e.message : t('errors.saveFailed'));
+      }
     } finally {
       setSaving(false);
     }
@@ -525,36 +588,44 @@ export const PaymentBonds = () => {
       showToast({ type: 'warning', message: splitError });
       return;
     }
+    if (!splitMode) {
+      const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
+      if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
+        showToast({ type: 'error', message: t('errors.currencyMismatch') });
+        return;
+      }
+    } else {
+      const mismatchedLine = splitLines.find((l) => {
+        const box = cashboxes.find((c) => c.id === l.cashboxId);
+        return box && String(box.currency_code).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase();
+      });
+      if (mismatchedLine) {
+        showToast({ type: 'error', message: t('errors.currencyMismatch') });
+        return;
+      }
+    }
+    const { rate, amountOriginal, amountUsd } = buildAmountsPayload();
+    if (!rate) {
+      showToast({ type: 'error', message: t('errors.invalidRate') });
+      return;
+    }
+    lastActionRef.current = 'confirm';
+    const snap = attempt.beginSubmit(formSignature);
+    if (!snap) return;
     setSaving(true);
     setErr(null);
     try {
-      if (!splitMode) {
-        const boxCurrency = cashboxes.find((c) => c.id === (cashboxId || ''))?.currency_code;
-        if (boxCurrency && String(boxCurrency).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase()) {
-          showToast({ type: 'error', message: t('errors.currencyMismatch') });
-          return;
-        }
-      } else {
-        const mismatchedLine = splitLines.find((l) => {
-          const box = cashboxes.find((c) => c.id === l.cashboxId);
-          return box && String(box.currency_code).trim().toUpperCase() !== String(currencyCode).trim().toUpperCase();
-        });
-        if (mismatchedLine) {
-          showToast({ type: 'error', message: t('errors.currencyMismatch') });
-          return;
-        }
-      }
-      const { rate, amountOriginal, amountUsd } = buildAmountsPayload();
-      if (!rate) {
-        showToast({ type: 'error', message: t('errors.invalidRate') });
-        return;
-      }
       const linesPayload = buildSplitLinesPayload();
-      let finalVoucherId: string;
-      let finalVoucherNo: string;
+      let savedRow: VoucherRow;
       const singleCheckLine = splitMode && linesPayload && linesPayload.length === 1 && linesPayload[0].paymentMethod === 'CHECK' && linesPayload[0].checkId ? linesPayload[0] : null;
-      if (singleCheckLine && !editingId && (party.partyType === 'SUPPLIER' || party.partyType === 'CUSTOMER' || party.partyType === 'OTHER' || party.partyType === 'PARTNER')) {
+      if (snap.createdDocId) {
+        attempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(snap.createdDocId, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+        });
+      } else if (singleCheckLine && !editingId && (party.partyType === 'SUPPLIER' || party.partyType === 'CUSTOMER' || party.partyType === 'OTHER' || party.partyType === 'PARTNER')) {
         const endorsed = await endorseCheckAtomic({
+          clientRequestId: snap.clientRequestId,
           checkId: singleCheckLine.checkId!,
           partyType: party.partyType,
           partyId: party.partyId,
@@ -565,10 +636,10 @@ export const PaymentBonds = () => {
           exchangeRateToUsd: rate,
           convertToUsd: !nativeEgpRateIgnored && (currencyCode === 'USD' || effectiveManualRate),
         });
-        finalVoucherId = endorsed.data.id;
-        finalVoucherNo = endorsed.data.voucher_no;
+        savedRow = endorsed.data;
       } else {
         const created = await persistVoucher({
+          ...(editingId ? {} : { clientRequestId: snap.clientRequestId }),
           voucherType: 'PAYMENT',
           voucherDate,
           cashboxId: splitMode ? null : cashboxId || null,
@@ -586,19 +657,21 @@ export const PaymentBonds = () => {
           ...settle.reference,
           lines: linesPayload,
         });
-        finalVoucherId = created.id;
-        finalVoucherNo = created.voucher_no;
+        attempt.recordCreatedDoc(created.id, created.voucher_no);
         // QA13-09: ثبّت معرّف المسودة قبل التأكيد حتى لا تُولّد مسودة مكررة عند إعادة المحاولة بعد فشل
-        setEditingId(finalVoucherId);
-        setVoucherNo(finalVoucherNo);
-        await confirmVoucher(finalVoucherId);
+        setEditingId(created.id);
+        setVoucherNo(created.voucher_no);
+        attempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(created.id, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+          knownStatus: created.status,
+        });
       }
-      setVoucherNo(finalVoucherNo);
-      const saved = await getVoucher(finalVoucherId);
+      setVoucherNo(savedRow.voucher_no);
       const voucherSnapshot: VoucherRow = {
-        ...saved.data,
+        ...savedRow,
         cashbox_name:
-          saved.data.cashbox_name
+          savedRow.cashbox_name
           || (splitMode
             ? [...new Set(splitLines.map((l) => cashboxes.find((c) => c.id === l.cashboxId)?.name).filter(Boolean))].join(' + ')
             : selectedCashbox?.name || cashboxes.find((cashbox) => cashbox.id === cashboxId)?.name)
@@ -607,7 +680,7 @@ export const PaymentBonds = () => {
       setCurrentVoucher(voucherSnapshot);
       setSavedVoucher(voucherSnapshot);
       setPrintModalOpen(true);
-      showToast({ type: 'success', message: t('toasts.registered', { no: finalVoucherNo }) });
+      showToast({ type: 'success', message: t('toasts.registered', { no: savedRow.voucher_no }) });
       clearForm();
       try {
         const refreshed = await listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 });
@@ -622,9 +695,14 @@ export const PaymentBonds = () => {
         console.warn('Telegram payment voucher failed', error);
       }
     } catch (e) {
+      const { unknownOutcome } = attempt.finishError(e);
       showToast({
-        type: 'error',
-        message: e instanceof ApiRequestError ? e.message : t('errors.registerFailed'),
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome
+          ? i18n.t('unknownOutcome.message', { ns: 'common' })
+          : e instanceof ApiRequestError
+            ? e.message
+            : t('errors.registerFailed'),
       });
       setErr(null);
     } finally {
@@ -660,11 +738,16 @@ export const PaymentBonds = () => {
               {voucherNo || (loadingMeta ? '...' : t('page.generatedAfterSave'))}
             </span>
           </h3>
-          {editingId && <button type="button" data-testid="voucher-new" disabled={saving} onClick={startNew} className="ms-auto me-3 min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t('page.newVoucher')}</button>}
+          {editingId && <button type="button" data-testid="voucher-new" disabled={saving || attempt.fieldsLocked} onClick={startNew} className="ms-auto me-3 min-h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t('page.newVoucher')}</button>}
           <div className="text-sm text-slate-500">{t('page.dateLabel')} {fmtDate(new Date())}</div>
         </div>
 
         <div className="p-6 space-y-6" data-enter-scope>
+          <UnknownOutcomeBanner
+            visible={attempt.unknownOutcome}
+            verifying={saving || attempt.submitting}
+            onVerify={() => void (lastActionRef.current === 'draft' ? saveDraft() : saveAndConfirm())}
+          />
           {err ? (
             <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-sm">{err}</div>
           ) : null}
@@ -674,7 +757,7 @@ export const PaymentBonds = () => {
               {t('page.loadingCashboxes')}
             </div>
           ) : (
-            <>
+            <fieldset disabled={saving || attempt.fieldsLocked} className="space-y-6 border-0 p-0 m-0 min-w-0">
               <div className="space-y-4">
                 <h4 className="text-sm font-bold text-slate-900 border-b pb-2">{t('sections.beneficiaryAndPurpose')}</h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -998,7 +1081,7 @@ export const PaymentBonds = () => {
               <div className="flex flex-wrap gap-2 justify-end pt-4 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={saving || splitMismatch || settle.overpaid}
+                  disabled={saving || attempt.fieldsLocked || splitMismatch || settle.overpaid}
                   onClick={() => void saveDraft()}
                   className="bg-white border border-slate-200 px-4 py-2 rounded-lg disabled:opacity-50"
                 >
@@ -1006,7 +1089,7 @@ export const PaymentBonds = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={saving || !cashboxes.length || splitMismatch || settle.overpaid}
+                  disabled={saving || attempt.fieldsLocked || !cashboxes.length || splitMismatch || settle.overpaid}
                   onClick={() => void saveAndConfirm()}
                   className="bg-rose-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-rose-700 disabled:opacity-50"
                 >
@@ -1014,7 +1097,7 @@ export const PaymentBonds = () => {
                   {t('actions.saveAndRegister')}
                 </button>
               </div>
-            </>
+            </fieldset>
           )}
         </div>
       </div>

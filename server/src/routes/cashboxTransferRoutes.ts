@@ -12,6 +12,7 @@ import {
 import { ArabicErrors } from '../utils/arabicErrors.js';
 
 const createTransferBody = z.object({
+  clientRequestId: z.string().uuid('معرّف الطلب غير صالح').toLowerCase().optional().nullable(),
   transferDate: z.string().optional(),
   fromCashboxId: z.string().uuid(),
   toCashboxId: z.string().uuid(),
@@ -23,6 +24,7 @@ const createTransferBody = z.object({
 function handleTransferError(reply: FastifyReply, e: unknown) {
   const code = (e as { code?: string }).code;
   const message = e instanceof Error ? e.message : ArabicErrors.server;
+  if (code === 'REQUEST_CONFLICT') return sendError(reply, 409, message, 'REQUEST_CONFLICT');
   if (code === 'NOT_FOUND') return sendError(reply, 404, message, code);
   if (code === 'VALIDATION' || code === 'INVALID_STATE' || code === 'INSUFFICIENT_BALANCE') {
     return sendError(reply, 400, message, code);

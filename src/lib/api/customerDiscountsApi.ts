@@ -18,6 +18,7 @@ export interface CustomerDiscountDto {
 }
 
 export interface CreateCustomerDiscountPayload {
+  clientRequestId?: string | null;
   customerId: string;
   discountDate: string;
   amount: number;

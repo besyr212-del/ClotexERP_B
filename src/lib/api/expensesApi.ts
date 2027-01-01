@@ -75,6 +75,7 @@ export async function listOperatingExpenses(params: {
 }
 
 export async function createOperatingExpense(payload: {
+  clientRequestId?: string | null;
   expenseDate: string;
   categoryId: string;
   cashboxId: string;

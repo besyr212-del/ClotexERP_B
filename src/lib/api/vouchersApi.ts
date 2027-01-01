@@ -114,6 +114,7 @@ export async function getVoucher(id: string) {
 }
 
 export async function createVoucher(payload: {
+  clientRequestId?: string | null;
   voucherType: VoucherType;
   voucherDate?: string;
   cashboxId?: string | null;
@@ -138,9 +139,10 @@ export async function createVoucher(payload: {
    * مجموع مبالغها amount تماماً وإلا يرفض الخادم الحفظ. */
   lines?: VoucherLineInput[];
 }) {
-  return apiFetch<{ ok: boolean; data: VoucherRow }>('/api/vouchers', {
+  return apiFetch<{ ok: boolean; data: VoucherRow; idempotentReplay?: boolean }>('/api/vouchers', {
     method: 'POST',
     body: JSON.stringify({
+      ...(payload.clientRequestId ? { clientRequestId: payload.clientRequestId } : {}),
       voucherType: payload.voucherType,
       voucherDate: payload.voucherDate,
       cashboxId: payload.cashboxId ?? null,
@@ -172,7 +174,29 @@ export async function confirmVoucher(id: string) {
   });
 }
 
+/**
+ * C-060: إعادة تأكيد سند ضمن المحاولة نفسها بعد انقطاع رد التأكيد.
+ * لا يغيّر رفض الخادم لتأكيد ثانٍ؛ إذا كان السند مؤكداً بالفعل من نفس المحاولة يُقرأ وتُعرض النتيجة ناجحة.
+ */
+export async function confirmVoucherForAttempt(
+  id: string,
+  options: { confirmAlreadySentInThisAttempt: boolean; knownStatus?: string | null },
+): Promise<VoucherRow> {
+  if (options.knownStatus === 'CONFIRMED') {
+    return (await getVoucher(id)).data;
+  }
+  if (options.confirmAlreadySentInThisAttempt) {
+    const current = (await getVoucher(id)).data;
+    if (current.status === 'CONFIRMED') {
+      return current;
+    }
+  }
+  await confirmVoucher(id);
+  return (await getVoucher(id)).data;
+}
+
 export async function endorseCheckAtomic(payload: {
+  clientRequestId?: string | null;
   checkId: string;
   partyType: 'SUPPLIER' | 'CUSTOMER' | 'OTHER' | 'PARTNER';
   partyId?: string | null;
@@ -184,7 +208,7 @@ export async function endorseCheckAtomic(payload: {
   exchangeRateToUsd?: number;
   convertToUsd?: boolean;
 }) {
-  return apiFetch<{ ok: boolean; data: VoucherRow & { cashboxId?: string } }>('/api/vouchers/endorse-check', {
+  return apiFetch<{ ok: boolean; data: VoucherRow & { cashboxId?: string }; idempotentReplay?: boolean }>('/api/vouchers/endorse-check', {
     method: 'POST',
     body: JSON.stringify(payload),
   });

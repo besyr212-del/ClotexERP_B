@@ -20,6 +20,7 @@ function handle(reply: FastifyReply, e: unknown) {
   if (err.code === 'VALIDATION' || err.code === 'GL_UNBALANCED') return sendError(reply, 400, err.message ?? 'بيانات غير صالحة', 'VALIDATION');
   if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message ?? 'غير موجود', 'NOT_FOUND');
   if (err.code === 'DUPLICATE') return sendError(reply, 409, err.message ?? 'مكرر', 'DUPLICATE');
+  if (err.code === 'REQUEST_CONFLICT') return sendError(reply, 409, err.message ?? 'تعارض في معرّف الطلب', 'REQUEST_CONFLICT');
   if (err.code === 'INVALID_STATE') return sendError(reply, 409, err.message ?? 'حالة غير صالحة', 'INVALID_STATE');
   throw e;
 }

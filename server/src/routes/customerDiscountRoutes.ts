@@ -39,6 +39,9 @@ export const customerDiscountRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (e: unknown) {
       const code = (e as { code?: string }).code;
+      if (code === 'REQUEST_CONFLICT') {
+        return sendError(reply, 409, e instanceof Error ? e.message : 'تعارض في معرّف الطلب', 'REQUEST_CONFLICT');
+      }
       if (code === 'NOT_FOUND') {
         return sendError(reply, 404, e instanceof Error ? e.message : 'غير موجود', 'NOT_FOUND');
       }

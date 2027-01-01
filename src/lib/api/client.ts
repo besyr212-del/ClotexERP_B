@@ -25,20 +25,20 @@ function isElectronRuntime(): boolean {
 
 /** Packaged renderer build (production Vite bundle) inside Electron desktop shell */
 function electronPackagedRenderer(): boolean {
-  return isElectronRuntime() && import.meta.env.PROD;
+  return isElectronRuntime() && Boolean(import.meta.env?.PROD);
 }
 
 /** Vite dev server + Electron: not the production bundle */
 function electronViteDevShell(): boolean {
-  return isElectronRuntime() && !import.meta.env.PROD;
+  return isElectronRuntime() && !import.meta.env?.PROD;
 }
 
 function browserProductionMode(): boolean {
-  return !isElectronRuntime() && import.meta.env.PROD;
+  return !isElectronRuntime() && Boolean(import.meta.env?.PROD);
 }
 
 function browserDevelopmentMode(): boolean {
-  return !isElectronRuntime() && !import.meta.env.PROD;
+  return !isElectronRuntime() && !import.meta.env?.PROD;
 }
 
 function isLoopbackApiUrl(url: string): boolean {
@@ -77,7 +77,7 @@ function resolveElectronDesktopApiUrl(): string {
   const ordered = [
     readDesktopBootUrl(),
     readLocalStorageApiUrl(),
-    normalizeApiUrl(import.meta.env.VITE_API_BASE_URL as string | undefined),
+    normalizeApiUrl(import.meta.env?.VITE_API_BASE_URL as string | undefined),
   ];
 
   const pack = electronPackagedRenderer();
@@ -97,7 +97,7 @@ function resolveElectronDesktopApiUrl(): string {
 }
 
 function resolveBrowserApiUrl(): string {
-  const fromVite = normalizeApiUrl(import.meta.env.VITE_API_BASE_URL as string | undefined);
+  const fromVite = normalizeApiUrl(import.meta.env?.VITE_API_BASE_URL as string | undefined);
 
   // Production browser mode must route through the current origin + Nginx.
   // Ignore localStorage so old Electron/dev values such as localhost:4010
@@ -249,6 +249,13 @@ export class ApiRequestError extends Error {
   }
 }
 
+export function isUnknownOutcomeError(error: unknown): error is ApiRequestError {
+  return (
+    error instanceof ApiRequestError &&
+    (error.body?.code === 'TIMEOUT' || error.body?.code === 'NETWORK')
+  );
+}
+
 /** أذونات تعديل معتمدة بالذاكرة: entityId → requestId. تُرفَق تلقائياً بطلبات PUT/PATCH التي يحوي مسارها معرّف العنصر. */
 const editGrants = new Map<string, string>();
 export function setEditGrant(entityId: string, requestId: string | null): void {
@@ -325,8 +332,11 @@ export async function apiFetch<T>(
     });
   } catch (error) {
     if ((error as { name?: string })?.name === 'AbortError') {
+      const isFileUpload = options.body instanceof FormData || /\/(upload|import)\b/i.test(path);
       throw new ApiRequestError(
-        'استغرقت عملية الاتصال وقتاً طويلاً. يرجى مراجعة سجل العملية أو المحاولة بملف أصغر.',
+        isFileUpload
+          ? 'استغرقت عملية الاتصال وقتاً طويلاً. يرجى مراجعة سجل العملية أو المحاولة بملف أصغر.'
+          : 'استغرقت عملية الاتصال وقتاً طويلاً. يرجى التحقق من سجل العملية قبل إعادة الإرسال.',
         0,
         { ok: false, code: 'TIMEOUT' },
       );

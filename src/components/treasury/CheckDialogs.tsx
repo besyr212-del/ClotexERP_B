@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../../lib/api/client';
@@ -6,6 +6,8 @@ import { createCheck, depositCheck, markCheckCleared, returnCheck, type CheckDto
 import type { CashboxDto } from '../../lib/api/cashboxesApi';
 import { endorseCheckAtomic } from '../../lib/api/vouchersApi';
 import { savePreferredCurrency, useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { useIdempotentAttempt } from '../../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../common/UnknownOutcomeBanner';
 import { todayYmd } from '../../lib/businessDate';
 import { fmtDate } from '../../lib/dateFormat';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
@@ -142,34 +144,88 @@ export const CollectDialog = ({ check, boxes, ...props }: ActionProps) => {
 /** تظهير لمورد: سند دفع بالشيك يُنشأ ويُؤكَّد بمعاملة واحدة في الخادم. */
 export const EndorseDialog = ({ check, boxes, ...props }: ActionProps) => {
   const { t } = useTranslation('checksVault');
+  const { showToast } = useToast();
   const [supplier, setSupplier] = useState({ id: '', name: '' });
   const [date, setDate] = useState(todayYmd());
   const [receiver, setReceiver] = useState('');
   const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const before = usePartyBalance('SUPPLIER', supplier.id, check.currency_code);
-  const { busy, error, setError, run } = useAction(t('endorse.done'), t('endorse.failed'), props);
   const amount = amountOfCheck(check);
   const vault = checkVault(check, boxes);
-  const submit = () => {
-    if (!supplier.id) return setError(t('endorse.pick'));
-    void run(() => endorseCheckAtomic({
-      checkId: check.id, partyType: 'SUPPLIER', partyId: supplier.id, partyName: supplier.name, voucherDate: date || todayYmd(),
-      description: `تظهير شيك ${check.check_no}${receiver.trim() ? ` — المستلم: ${receiver.trim()}` : ''}`, notes: notes.trim() || null,
-    }));
+  const endorseSig = useMemo(
+    () => JSON.stringify({ checkId: check.id, supplierId: supplier.id, date: date || todayYmd(), receiver: receiver.trim(), notes: notes.trim() }),
+    [check.id, supplier.id, date, receiver, notes],
+  );
+  const endorseAttempt = useIdempotentAttempt(endorseSig);
+
+  const submit = async () => {
+    if (!supplier.id) {
+      setError(t('endorse.pick'));
+      return;
+    }
+    const snap = endorseAttempt.beginSubmit(endorseSig);
+    if (!snap) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await endorseCheckAtomic({
+        clientRequestId: snap.clientRequestId,
+        checkId: check.id,
+        partyType: 'SUPPLIER',
+        partyId: supplier.id,
+        partyName: supplier.name,
+        voucherDate: date || todayYmd(),
+        description: `تظهير شيك ${check.check_no}${receiver.trim() ? ` — المستلم: ${receiver.trim()}` : ''}`,
+        notes: notes.trim() || null,
+      });
+      endorseAttempt.finishSuccess('');
+      showToast({ type: 'success', message: `${t('endorse.done')} (${res.data.voucher_no})` });
+      props.onDone();
+    } catch (e) {
+      const { unknownOutcome } = endorseAttempt.finishError(e);
+      if (unknownOutcome) {
+        setError(null);
+      } else {
+        setError(e instanceof Error && e.message ? e.message : t('endorse.failed'));
+      }
+      props.onStale();
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <FormDialog title={t('endorse.title')} testId="endorse-modal" onClose={props.onClose} busy={busy} error={error} submitLabel={t('endorse.submit')} submitTestId="endorse-submit" onSubmit={submit}>
-      <CheckHead check={check} />
-      <div><span className={LABEL}>{t('supplier')}</span><PartyPicker kind="SUPPLIER" value={supplier.id} placeholder={t('endorse.search')} onChange={(id, name) => { setSupplier({ id, name }); setError(null); }} /></div>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={t('endorse.date')}><DateInput className={FIELD} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-        <Field label={t('endorse.receiver')}><input className={FIELD} value={receiver} onChange={(e) => setReceiver(e.target.value)} /></Field>
-      </div>
-      <Field label={t('notes')}><input className={FIELD} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-      {supplier.id && <Effects testId="endorse-balance" note={t('endorse.note')} rows={[
-        ...(before === null ? [] : [{ key: 'supplier', label: t('endorse.owed'), before, after: before - amount, currency: check.currency_code }]),
-        ...(vault ? [change(vault, -amount)] : []),
-      ]} />}
+    <FormDialog
+      title={t('endorse.title')}
+      testId="endorse-modal"
+      onClose={() => { if (!busy && !endorseAttempt.submitting) props.onClose(); }}
+      busy={busy || endorseAttempt.submitting}
+      disabled={endorseAttempt.fieldsLocked}
+      error={error}
+      submitLabel={t('endorse.submit')}
+      submitTestId="endorse-submit"
+      onSubmit={() => void submit()}
+    >
+      <UnknownOutcomeBanner
+        visible={endorseAttempt.unknownOutcome}
+        verifying={busy || endorseAttempt.submitting}
+        onVerify={() => void submit()}
+        testId="endorse-unknown-outcome"
+      />
+      <fieldset disabled={busy || endorseAttempt.fieldsLocked} className="space-y-3.5 border-0 p-0 m-0 min-w-0">
+        <CheckHead check={check} />
+        <div><span className={LABEL}>{t('supplier')}</span><PartyPicker kind="SUPPLIER" value={supplier.id} placeholder={t('endorse.search')} onChange={(id, name) => { setSupplier({ id, name }); setError(null); }} /></div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t('endorse.date')}><DateInput className={FIELD} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label={t('endorse.receiver')}><input className={FIELD} value={receiver} onChange={(e) => setReceiver(e.target.value)} /></Field>
+        </div>
+        <Field label={t('notes')}><input className={FIELD} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        {supplier.id && <Effects testId="endorse-balance" note={t('endorse.note')} rows={[
+          ...(before === null ? [] : [{ key: 'supplier', label: t('endorse.owed'), before, after: before - amount, currency: check.currency_code }]),
+          ...(vault ? [change(vault, -amount)] : []),
+        ]} />}
+      </fieldset>
     </FormDialog>
   );
 };

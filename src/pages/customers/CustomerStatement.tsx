@@ -33,7 +33,7 @@ import { CustomerLegacyImportModal } from '../../components/customers/CustomerLe
 import { A4PreviewModal } from '../../components/printing/A4PreviewModal';
 import { BRAND } from '../../branding';
 import { arAccountingCreditSide, arAccountingDebitSide } from '../../lib/i18n/arTerminology';
-import { listVouchers, createVoucher, confirmVoucher, type VoucherRow } from '../../lib/api/vouchersApi';
+import { listVouchers, createVoucher, confirmVoucherForAttempt, type VoucherRow } from '../../lib/api/vouchersApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import {
   getCustomerStatement,
@@ -71,6 +71,8 @@ import type { Customer, Invoice } from '../../types';
 import { useToast } from '../../components/NonBlockingToast';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { todayYmd } from '../../lib/businessDate';
+import { useIdempotentAttempt } from '../../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../../components/common/UnknownOutcomeBanner';
 
 function getPresetLabel(key: StatementPreset): string {
   return i18n.t(`customerStatement:presets.${key}`);
@@ -847,7 +849,23 @@ const CustomerStatementInner = () => {
     toDate,
   )}.pdf`;
 
+  const paySig = useMemo(
+    () =>
+      JSON.stringify({
+        selectedCustomerId,
+        paymentMode,
+        payAmount: String(payAmount).replace(/,/g, '').trim(),
+        payDate,
+        payCashboxId,
+        payNote: payNote.trim(),
+      }),
+    [selectedCustomerId, paymentMode, payAmount, payDate, payCashboxId, payNote],
+  );
+  const payAttempt = useIdempotentAttempt(paySig);
+
   const closePaymentModal = () => {
+    if (payAttempt.submitting) return;
+    payAttempt.resetAttempt('');
     setPaymentModalOpen(false);
     setPayAmount('');
     setPayNote('');
@@ -880,37 +898,79 @@ const CustomerStatementInner = () => {
       showToast({ type: 'error', message: t('toast.invalidCashboxId') });
       return;
     }
+    const snap = payAttempt.beginSubmit(paySig);
+    if (!snap) return;
     const cur = cashboxes.find((x) => x.id === payCashboxId)?.currency_code ?? 'USD';
     const descParts = [payNote.trim(), t('voucherDescription.statementSuffix')].filter(Boolean);
     try {
-      const created = await createVoucher({
-        voucherType: paymentMode === 'payment' ? 'PAYMENT' : 'RECEIPT',
-        voucherDate: payDate,
-        cashboxId: payCashboxId,
-        partyType: 'CUSTOMER',
-        partyId: selectedCustomerId,
-        partyName: selectedCustomer?.name ?? t('voucherDescription.customerFallback'),
-        amount,
-        currencyCode: cur,
-        description: descParts.length ? descParts.join(' — ') : null,
-      });
-      await confirmVoucher(created.data.id);
+      let savedRow: VoucherRow;
+      if (snap.createdDocId) {
+        payAttempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(snap.createdDocId, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+        });
+      } else {
+        const created = await createVoucher({
+          clientRequestId: snap.clientRequestId,
+          voucherType: paymentMode === 'payment' ? 'PAYMENT' : 'RECEIPT',
+          voucherDate: payDate,
+          cashboxId: payCashboxId,
+          partyType: 'CUSTOMER',
+          partyId: selectedCustomerId,
+          partyName: selectedCustomer?.name ?? t('voucherDescription.customerFallback'),
+          amount,
+          currencyCode: cur,
+          description: descParts.length ? descParts.join(' — ') : null,
+        });
+        payAttempt.recordCreatedDoc(created.data.id, created.data.voucher_no);
+        payAttempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(created.data.id, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+          knownStatus: created.data.status,
+        });
+      }
+      payAttempt.finishSuccess('');
+      const baseMsg =
+        paymentMode === 'payment'
+          ? t('toast.paymentVoucherRecorded')
+          : t('toast.receiptVoucherRecorded');
       showToast({
         type: 'success',
-        message:
-          paymentMode === 'payment'
-            ? t('toast.paymentVoucherRecorded')
-            : t('toast.receiptVoucherRecorded'),
+        message: `${baseMsg} (${savedRow.voucher_no})`,
       });
       setVoucherRefreshTick((n) => n + 1);
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.voucherCreateFailed') });
+      const { unknownOutcome } = payAttempt.finishError(e);
+      showToast({
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome
+          ? i18n.t('unknownOutcome.message', { ns: 'common' })
+          : e instanceof Error
+            ? e.message
+            : t('toast.voucherCreateFailed'),
+      });
       return;
     }
     closePaymentModal();
   };
 
+  const discountSig = useMemo(
+    () =>
+      JSON.stringify({
+        selectedCustomerId,
+        discountAmount: String(discountAmount).replace(/,/g, '').trim(),
+        discountDate,
+        discountCurrency: discountCurrency.trim().toUpperCase() || 'USD',
+        discountDescription: discountDescription.trim(),
+        discountNotes: discountNotes.trim(),
+      }),
+    [selectedCustomerId, discountAmount, discountDate, discountCurrency, discountDescription, discountNotes],
+  );
+  const discountAttempt = useIdempotentAttempt(discountSig);
+
   const closeDiscountModal = () => {
+    if (discountBusy || discountAttempt.submitting) return;
+    discountAttempt.resetAttempt('');
     setDiscountModalOpen(false);
     setDiscountAmount('');
     setDiscountDescription('');
@@ -936,6 +996,8 @@ const CustomerStatementInner = () => {
       showToast({ type: 'warning', message: t('toast.invalidDiscountAmount') });
       return;
     }
+    const snap = discountAttempt.beginSubmit(discountSig);
+    if (!snap) return;
     const currencyCode = discountCurrency.trim().toUpperCase() || 'USD';
     // الحسم بعملة غير الدولار يبقى بعملته بلا تحويل ولا معادل دولار.
     const rate = 1;
@@ -943,6 +1005,7 @@ const CustomerStatementInner = () => {
     setDiscountBusy(true);
     try {
       const created = await createCustomerDiscount({
+        clientRequestId: snap.clientRequestId,
         customerId: selectedCustomerId,
         discountDate,
         amount,
@@ -952,16 +1015,28 @@ const CustomerStatementInner = () => {
         description,
         notes: discountNotes.trim() || null,
       });
+      discountAttempt.finishSuccess('');
       showToast({
         type: 'success',
         message: t('toast.discountRecorded', { discountNo: created.discount_no }),
       });
       setVoucherRefreshTick((n) => n + 1);
-      closeDiscountModal();
+      setDiscountModalOpen(false);
+      setDiscountAmount('');
+      setDiscountDescription('');
+      setDiscountNotes('');
+      setDiscountDate(format(new Date(), 'yyyy-MM-dd'));
+      setDiscountCurrency('USD');
+      setDiscountExchangeRate('1');
     } catch (e) {
+      const { unknownOutcome } = discountAttempt.finishError(e);
       showToast({
-        type: 'error',
-        message: e instanceof ApiRequestError ? e.message : t('toast.discountRecordFailed'),
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome
+          ? i18n.t('unknownOutcome.message', { ns: 'common' })
+          : e instanceof ApiRequestError
+            ? e.message
+            : t('toast.discountRecordFailed'),
       });
     } finally {
       setDiscountBusy(false);
@@ -1395,7 +1470,8 @@ const CustomerStatementInner = () => {
             <button
               type="button"
               onClick={closePaymentModal}
-              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition"
+              disabled={payAttempt.submitting}
+              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition disabled:opacity-40"
               aria-label={t('common.close')}
             >
               <X className="w-5 h-5" />
@@ -1412,6 +1488,13 @@ const CustomerStatementInner = () => {
             </div>
 
             <div className="space-y-5 p-6">
+              <UnknownOutcomeBanner
+                visible={payAttempt.unknownOutcome}
+                verifying={payAttempt.submitting}
+                onVerify={() => void submitReceivePayment()}
+                testId="customer-pay-unknown-outcome"
+              />
+              <fieldset disabled={payAttempt.fieldsLocked} className="space-y-5 border-0 p-0 m-0 min-w-0">
               <div className="rounded-xl bg-white/70 p-4 border border-emerald-200/60 shadow-inner">
                 <p className="text-xs font-semibold text-slate-500 mb-1">{t('paymentModal.customerLabel')}</p>
                 <p className="text-lg font-bold text-slate-900">{selectedCustomer?.name ?? '—'}</p>
@@ -1488,12 +1571,14 @@ const CustomerStatementInner = () => {
                   }`}
                 />
               </div>
+              </fieldset>
 
               <div className="flex flex-wrap gap-3 pt-2">
                 <button
                   type="button"
+                  disabled={payAttempt.fieldsLocked}
                   onClick={() => void submitReceivePayment()}
-                  className={`flex-1 min-w-[140px] rounded-xl px-4 py-3 font-semibold text-white shadow-lg transition ${
+                  className={`flex-1 min-w-[140px] rounded-xl px-4 py-3 font-semibold text-white shadow-lg transition disabled:opacity-60 ${
                     isPaymentMode
                       ? 'bg-rose-600 shadow-rose-700/25 hover:bg-rose-700'
                       : 'bg-emerald-600 shadow-emerald-700/25 hover:bg-emerald-700'
@@ -1503,8 +1588,9 @@ const CustomerStatementInner = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={payAttempt.submitting}
                   onClick={closePaymentModal}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   {t('common.cancel')}
                 </button>
@@ -1531,8 +1617,8 @@ const CustomerStatementInner = () => {
             <button
               type="button"
               onClick={closeDiscountModal}
-              disabled={discountBusy}
-              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition"
+              disabled={discountBusy || discountAttempt.submitting}
+              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition disabled:opacity-40"
               aria-label={t('common.close')}
             >
               <X className="w-5 h-5" />
@@ -1549,6 +1635,13 @@ const CustomerStatementInner = () => {
             </div>
 
             <div className="space-y-5 p-6">
+              <UnknownOutcomeBanner
+                visible={discountAttempt.unknownOutcome}
+                verifying={discountBusy || discountAttempt.submitting}
+                onVerify={() => void submitCustomerDiscount()}
+                testId="customer-discount-unknown-outcome"
+              />
+              <fieldset disabled={discountBusy || discountAttempt.fieldsLocked} className="space-y-5 border-0 p-0 m-0 min-w-0">
               <div className="rounded-xl bg-white/70 p-4 border border-violet-200/60 shadow-inner">
                 <p className="text-xs font-semibold text-slate-500 mb-1">{t('discountModal.customerLabel')}</p>
                 <p className="text-lg font-bold text-slate-900">{selectedCustomer?.name ?? '—'}</p>
@@ -1635,11 +1728,12 @@ const CustomerStatementInner = () => {
                   className="w-full rounded-lg border border-violet-200 bg-white/90 px-3 py-2.5 shadow-sm focus:outline-none focus:ring-2 focus:border-violet-400 focus:ring-violet-400/40"
                 />
               </div>
+              </fieldset>
 
               <div className="flex flex-wrap gap-3 pt-2">
                 <button
                   type="button"
-                  disabled={discountBusy}
+                  disabled={discountBusy || discountAttempt.fieldsLocked}
                   onClick={() => void submitCustomerDiscount()}
                   className="flex-1 min-w-[140px] rounded-xl px-4 py-3 font-semibold text-white shadow-lg transition bg-violet-600 shadow-violet-700/25 hover:bg-violet-700 disabled:opacity-60"
                 >
@@ -1648,8 +1742,8 @@ const CustomerStatementInner = () => {
                 <button
                   type="button"
                   onClick={closeDiscountModal}
-                  disabled={discountBusy}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50"
+                  disabled={discountBusy || discountAttempt.submitting}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   {t('common.cancel')}
                 </button>

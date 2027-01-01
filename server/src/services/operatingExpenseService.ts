@@ -10,6 +10,11 @@ import {
   applyOperatingExpenseCashOut,
   reverseOperatingExpenseCashOut,
 } from './operatingExpenseCashboxService.js';
+import {
+  acquireClientRequestLock,
+  assertMatchingClientRequestHash,
+  computeClientRequestHash,
+} from '../utils/clientRequestIdempotency.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -21,6 +26,7 @@ function computeUsd(amountOriginal: number, exchangeRateToUsd: number): number {
 }
 
 const createBody = z.object({
+  clientRequestId: z.string().uuid('معرّف الطلب غير صالح').toLowerCase().optional().nullable(),
   expenseDate: z.string().min(1, 'التاريخ مطلوب'),
   categoryId: z.string().uuid('تصنيف المصروف غير صالح'),
   cashboxId: z.string().uuid('الصندوق غير صالح'),
@@ -235,11 +241,57 @@ export async function createOperatingExpense(
   const expenseDate = d.expenseDate.slice(0, 10);
   const description = d.description.trim();
   const beneficiary = d.beneficiaryName?.trim() || null;
+  const customLabel = d.customLabel?.trim() || null;
+  const notes = d.notes?.trim() || null;
+  const clientRequestId = d.clientRequestId?.trim().toLowerCase() || null;
+  const reqHash = clientRequestId
+    ? computeClientRequestHash('operating-expense', {
+        expenseDate,
+        categoryId: d.categoryId,
+        cashboxId: d.cashboxId,
+        beneficiary,
+        amount,
+        currencyCode,
+        exchangeRateToUsd,
+        convertToUsd: d.convertToUsd ?? null,
+        description,
+        customLabel,
+        notes,
+      })
+    : null;
 
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (clientRequestId && reqHash) {
+      await acquireClientRequestLock(client, 'operating_expenses', companyId, clientRequestId);
+      const existing = await client.query<{ id: string; request_hash: string | null }>(
+        `SELECT id, request_hash FROM operating_expenses WHERE company_id=$1 AND client_request_id=$2 LIMIT 1`,
+        [companyId, clientRequestId],
+      );
+      if (existing.rows.length) {
+        assertMatchingClientRequestHash(
+          existing.rows[0].request_hash,
+          reqHash,
+          'استُخدم معرّف الطلب مع بيانات مختلفة عن المصروف المحفوظ',
+        );
+        const fullExisting = await client.query<OperatingExpenseRow>(
+          `SELECT oe.id, oe.expense_no, oe.custom_label, oe.expense_date, oe.category_id, oe.cashbox_id,
+                  oe.beneficiary_name, oe.amount, oe.currency_code, oe.exchange_rate_to_usd, oe.amount_usd,
+                  oe.description, oe.notes, oe.status, oe.journal_entry_id, oe.cashbox_movement_id, oe.created_at,
+                  ec.name AS category_name, ec.code AS category_code,
+                  cb.name AS cashbox_name, cb.code AS cashbox_code
+             FROM operating_expenses oe
+             JOIN expense_categories ec ON ec.id = oe.category_id
+             JOIN cashboxes cb ON cb.id = oe.cashbox_id
+            WHERE oe.id=$1 AND oe.company_id=$2`,
+          [existing.rows[0].id, companyId],
+        );
+        await client.query('COMMIT');
+        return fullExisting.rows[0];
+      }
+    }
     await ensureCompanyOperatingExpenseCoa(client, companyId);
     const category = await loadCategory(client, companyId, d.categoryId);
     const cashbox = await loadCashbox(client, companyId, d.cashboxId);
@@ -254,8 +306,9 @@ export async function createOperatingExpense(
       `INSERT INTO operating_expenses (
          company_id, expense_no, expense_date, category_id, cashbox_id,
          beneficiary_name, amount, currency_code, exchange_rate_to_usd, amount_usd,
-         description, notes, status, created_by_user_id, custom_label
-       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,'CONFIRMED',$13,$14)
+         description, notes, status, created_by_user_id, custom_label,
+         client_request_id, request_hash
+       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,'CONFIRMED',$13,$14,$15,$16)
        RETURNING id, expense_no, custom_label, expense_date, category_id, cashbox_id, beneficiary_name,
                  amount, currency_code, exchange_rate_to_usd, amount_usd,
                  description, notes, status, journal_entry_id, cashbox_movement_id, created_at`,
@@ -271,9 +324,11 @@ export async function createOperatingExpense(
         exchangeRateToUsd,
         amountUsd,
         description,
-        d.notes?.trim() || null,
+        notes,
         userId,
-        d.customLabel?.trim() || null,
+        customLabel,
+        clientRequestId,
+        reqHash,
       ],
     );
     const expense = ins.rows[0];

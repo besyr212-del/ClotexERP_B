@@ -39,6 +39,7 @@ export interface PartnerTxn {
 }
 
 export interface PartnerTxnPayload {
+  clientRequestId?: string | null;
   txnType: PartnerTxnType; partnerId: string; counterPartnerId?: string | null; counterGlAccountId?: string | null;
   direction?: 'CREDIT' | 'DEBIT'; amount: number; currencyCode: string; txnDate?: string;
   description?: string | null; referenceNo?: string | null; decisionRef?: string | null;

@@ -33,7 +33,12 @@ export async function listCashboxTransfers(params: { status?: string; page?: num
   );
 }
 
+export async function getCashboxTransfer(id: string) {
+  return apiFetch<{ ok: boolean; data: CashboxTransferDto }>(`/api/cashbox-transfers/${id}`);
+}
+
 export async function createCashboxTransfer(payload: {
+  clientRequestId?: string | null;
   transferDate?: string;
   fromCashboxId: string;
   toCashboxId: string;

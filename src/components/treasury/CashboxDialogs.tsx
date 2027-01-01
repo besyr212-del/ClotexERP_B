@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DateInput } from '../common/DateInput';
+import { UnknownOutcomeBanner } from '../common/UnknownOutcomeBanner';
 import { useToast } from '../NonBlockingToast';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
+import { useIdempotentAttempt } from '../../hooks/useIdempotentAttempt';
 import { createCashbox, updateCashbox, type CashboxAccountKind, type CashboxDto } from '../../lib/api/cashboxesApi';
-import { confirmCashboxTransfer, createCashboxTransfer, voidCashboxTransfer, type CashboxTransferDto } from '../../lib/api/cashboxTransfersApi';
+import { confirmCashboxTransfer, createCashboxTransfer, getCashboxTransfer, voidCashboxTransfer, type CashboxTransferDto } from '../../lib/api/cashboxTransfersApi';
 import { SUPPORTED_CURRENCIES, getCurrencyName } from '../../lib/currency';
 import { todayYmd } from '../../lib/businessDate';
 import { fmtDate } from '../../lib/dateFormat';
@@ -31,42 +33,112 @@ export const TransferDialog = ({ boxes, fromId, onClose, onDone, onStale }: {
   const [busy, setBusy] = useState(false);
   /** أُنشئت المسودة وفشل تأكيدها: لا تُنشأ ثانية. */
   const [draftId, setDraftId] = useState<string | null>(null);
+  const lastConfirmRef = useRef(true);
 
   const source = usable.find((b) => b.id === from);
   const targets = usable.filter((b) => b.id !== from && b.currency_code === source?.currency_code);
   const target = targets.find((b) => b.id === to) ?? targets[0];
   const amount = amountOf(amountText);
   const short = !!source && amount > balanceOf(source);
+  const transferSig = useMemo(
+    () => JSON.stringify({ from: source?.id ?? '', to: target?.id ?? '', amount, date: date || todayYmd(), notes: notes.trim() }),
+    [source?.id, target?.id, amount, date, notes],
+  );
+  const transferAttempt = useIdempotentAttempt(transferSig);
 
   const save = async (confirm: boolean) => {
     if (!source || !target) return setError(t('transfer.noTarget'));
     if (!amount) return setError(t('transfer.amountMissing'));
+    lastConfirmRef.current = confirm;
+    const snap = transferAttempt.beginSubmit(transferSig);
+    if (!snap) return;
     setBusy(true);
     setError(null);
     try {
-      const id = draftId ?? (await createCashboxTransfer({ transferDate: date || todayYmd(), fromCashboxId: source.id, toCashboxId: target.id, amount, currencyCode: source.currency_code, notes: notes.trim() || null })).data.id;
-      if (confirm) {
-        setDraftId(id);
-        await confirmCashboxTransfer(id);
+      let transferRow: CashboxTransferDto;
+      const existingId = snap.createdDocId ?? draftId;
+      if (existingId) {
+        if (confirm) {
+          if (snap.confirmDispatched) {
+            const current = (await getCashboxTransfer(existingId)).data;
+            if (current.status === 'CONFIRMED') {
+              transferRow = current;
+            } else {
+              transferAttempt.recordConfirmDispatched();
+              transferRow = (await confirmCashboxTransfer(existingId)).data;
+            }
+          } else {
+            transferAttempt.recordConfirmDispatched();
+            transferRow = (await confirmCashboxTransfer(existingId)).data;
+          }
+        } else {
+          transferRow = (await getCashboxTransfer(existingId)).data;
+        }
+      } else {
+        const created = (await createCashboxTransfer({
+          clientRequestId: snap.clientRequestId,
+          transferDate: date || todayYmd(),
+          fromCashboxId: source.id,
+          toCashboxId: target.id,
+          amount,
+          currencyCode: source.currency_code,
+          notes: notes.trim() || null,
+        })).data;
+        transferAttempt.recordCreatedDoc(created.id, created.transfer_no);
+        if (confirm) {
+          setDraftId(created.id);
+          if (created.status === 'CONFIRMED') {
+            transferRow = created;
+          } else {
+            transferAttempt.recordConfirmDispatched();
+            transferRow = (await confirmCashboxTransfer(created.id)).data;
+          }
+        } else {
+          transferRow = created;
+        }
       }
-      showToast({ type: 'success', message: confirm ? t('transfer.confirmSuccess') : t('transfer.saveSuccess') });
+      transferAttempt.finishSuccess('');
+      showToast({
+        type: 'success',
+        message: `${confirm ? t('transfer.confirmSuccess') : t('transfer.saveSuccess')} (${transferRow.transfer_no})`,
+      });
       onDone();
     } catch (e) {
-      setError(errorText(e, t('transfer.saveError')));
+      const { unknownOutcome } = transferAttempt.finishError(e);
+      if (unknownOutcome) {
+        setError(null);
+      } else {
+        setError(errorText(e, t('transfer.saveError')));
+      }
       onStale();
     } finally {
       setBusy(false);
     }
   };
-  const locked = draftId !== null;
+  const locked = draftId !== null || busy || transferAttempt.fieldsLocked;
 
   return (
     <FormDialog
-      title={t('transferModal.title')} testId="transfer-dialog" onClose={onClose} busy={busy} error={error ?? (short ? t('transfer.insufficient') : null)} disabled={short}
-      submitLabel={t('transferModal.saveAndConfirm')} submitTestId="transfer-submit" onSubmit={() => void save(true)}
+      title={t('transferModal.title')}
+      testId="transfer-dialog"
+      onClose={() => { if (!busy && !transferAttempt.submitting) onClose(); }}
+      busy={busy || transferAttempt.submitting}
+      error={error ?? (!transferAttempt.unknownOutcome && short ? t('transfer.insufficient') : null)}
+      disabled={short || transferAttempt.fieldsLocked}
+      submitLabel={t('transferModal.saveAndConfirm')}
+      submitTestId="transfer-submit"
+      onSubmit={() => void save(true)}
       secondary={locked ? undefined : { label: t('transfer.draftButton'), onClick: () => void save(false), testId: 'transfer-draft' }}
     >
-      {locked && <p className="rounded-[10px] bg-[#FEF3C7] px-3.5 py-2.5 text-sm font-bold text-[#8A3D0C]">{t('transfer.keptAsDraft')}</p>}
+      <UnknownOutcomeBanner
+        visible={transferAttempt.unknownOutcome}
+        verifying={busy || transferAttempt.submitting}
+        onVerify={() => void save(lastConfirmRef.current)}
+        testId="transfer-unknown-outcome"
+      />
+      {draftId !== null && !transferAttempt.unknownOutcome && (
+        <p className="rounded-[10px] bg-[#FEF3C7] px-3.5 py-2.5 text-sm font-bold text-[#8A3D0C]">{t('transfer.keptAsDraft')}</p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('transferModal.fromBoxLabel')}>
           <select className={FIELD} value={from} disabled={locked} data-testid="transfer-from" onChange={(e) => { setFrom(e.target.value); setTo(''); setError(null); }}>

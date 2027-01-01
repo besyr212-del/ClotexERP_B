@@ -5,6 +5,11 @@ import { postPartnerTxnToGl, reversePartnerTxnGl } from './glPostingService.js';
 import { insertAuditLog } from './auditLogService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { todayYmd } from '../utils/businessDate.js';
+import {
+  acquireClientRequestLock,
+  assertMatchingClientRequestHash,
+  computeClientRequestHash,
+} from '../utils/clientRequestIdempotency.js';
 
 /**
  * الشركاء والتمويل: حسابات جارية (شريك / إدارة / جهة تمويل) على دفتر اليومية الحالي.
@@ -40,6 +45,7 @@ export const partnerUpdateSchema = z.object({
   isActive: z.boolean().optional(),
 });
 export const partnerTxnSchema = z.object({
+  clientRequestId: z.string().uuid('معرّف الطلب غير صالح').toLowerCase().optional().nullable(),
   txnType: z.enum(PARTNER_TXN_TYPES),
   partnerId: z.string().uuid(),
   counterPartnerId: z.string().uuid().optional().nullable(),
@@ -331,12 +337,44 @@ async function validateTxn(db: Db, companyId: string, d: PartnerTxnInput): Promi
 }
 
 export async function createPartnerTxn(db: PoolClient, companyId: string, userId: string | null, d: PartnerTxnInput): Promise<PartnerTxnRow> {
+  const txnDate = d.txnDate ?? todayYmd();
+  const clientRequestId = d.clientRequestId?.trim().toLowerCase() || null;
+  const reqHash = clientRequestId
+    ? computeClientRequestHash('partner-txn', {
+        txnType: d.txnType,
+        partnerId: d.partnerId,
+        counterPartnerId: d.counterPartnerId ?? null,
+        counterGlAccountId: d.counterGlAccountId ?? null,
+        direction: d.direction ?? null,
+        amount: r2(d.amount),
+        currencyCode: d.currencyCode.toUpperCase(),
+        txnDate,
+        description: d.description?.trim() || null,
+        referenceNo: d.referenceNo?.trim() || null,
+        decisionRef: d.decisionRef?.trim() || null,
+      })
+    : null;
+  if (clientRequestId && reqHash) {
+    await acquireClientRequestLock(db, 'partner_transactions', companyId, clientRequestId);
+    const existing = await db.query<{ id: string; request_hash: string | null }>(
+      `SELECT id, request_hash FROM partner_transactions WHERE company_id=$1 AND client_request_id=$2 LIMIT 1`,
+      [companyId, clientRequestId],
+    );
+    if (existing.rows.length) {
+      assertMatchingClientRequestHash(
+        existing.rows[0].request_hash,
+        reqHash,
+        'استُخدم معرّف الطلب مع بيانات مختلفة عن حركة الشريك المحفوظة',
+      );
+      return (await loadTxn(db, companyId, existing.rows[0].id))!;
+    }
+  }
   const v = await validateTxn(db, companyId, d);
   const txnNo = await generateSequentialDocumentNo(db, companyId, 'PARTNER_TXN');
   const ins = await db.query<{ id: string }>(
-    `INSERT INTO partner_transactions (company_id, txn_no, txn_type, partner_id, counter_partner_id, counter_gl_account_id, direction, amount, currency_code, txn_date, description, reference_no, decision_ref, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14) RETURNING id`,
-    [companyId, txnNo, d.txnType, d.partnerId, v.counterPartnerId, v.counterGlAccountId, v.direction, r2(d.amount), d.currencyCode.toUpperCase(), d.txnDate ?? todayYmd(), d.description || null, d.referenceNo || null, d.decisionRef || null, userId],
+    `INSERT INTO partner_transactions (company_id, txn_no, txn_type, partner_id, counter_partner_id, counter_gl_account_id, direction, amount, currency_code, txn_date, description, reference_no, decision_ref, created_by, client_request_id, request_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13,$14,$15,$16) RETURNING id`,
+    [companyId, txnNo, d.txnType, d.partnerId, v.counterPartnerId, v.counterGlAccountId, v.direction, r2(d.amount), d.currencyCode.toUpperCase(), txnDate, d.description || null, d.referenceNo || null, d.decisionRef || null, userId, clientRequestId, reqHash],
   );
   await insertAuditLog(db as never, { companyId, userId, action: 'PARTNER_TXN_CREATED', entityType: 'partner_transaction', entityId: ins.rows[0].id, details: { txnNo, ...d } });
   return (await loadTxn(db, companyId, ins.rows[0].id))!;

@@ -43,7 +43,7 @@ import { listSuppliers, type ApiSupplier } from '../../lib/api/suppliersApi';
 import type { Invoice, Supplier } from '../../types';
 import { useToast } from '../../components/NonBlockingToast';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
-import { createVoucher, confirmVoucher } from '../../lib/api/vouchersApi';
+import { createVoucher, confirmVoucherForAttempt } from '../../lib/api/vouchersApi';
 import {
   getSupplierStatement,
   getSupplierStatementByCurrency,
@@ -62,6 +62,8 @@ import { buildCurrencyStripsHtmlForStatement } from '../../lib/printing/currency
 import { useSearchParams } from 'react-router-dom';
 import { SmartPartySearch } from '../../components/SmartPartySearch';
 import { todayYmd } from '../../lib/businessDate';
+import { useIdempotentAttempt } from '../../hooks/useIdempotentAttempt';
+import { UnknownOutcomeBanner } from '../../components/common/UnknownOutcomeBanner';
 
 interface SupplierFabricItem {
   id: string;
@@ -780,7 +782,22 @@ const SupplierStatementInner = () => {
     }
   };
 
+  const payOutSig = useMemo(
+    () =>
+      JSON.stringify({
+        selectedSupplierId,
+        payOutAmount: String(payOutAmount).replace(/,/g, '').trim(),
+        payOutDate,
+        payCashboxId,
+        payOutNote: payOutNote.trim(),
+      }),
+    [selectedSupplierId, payOutAmount, payOutDate, payCashboxId, payOutNote],
+  );
+  const payOutAttempt = useIdempotentAttempt(payOutSig);
+
   const resetPaymentOutModal = () => {
+    if (payOutAttempt.submitting) return;
+    payOutAttempt.resetAttempt('');
     setPaymentOutOpen(false);
     setPayOutAmount('');
     setPayOutNote('');
@@ -807,26 +824,51 @@ const SupplierStatementInner = () => {
       showToast({ type: 'warning', message: t('toast.chooseCashboxForVoucher') });
       return;
     }
+    const snap = payOutAttempt.beginSubmit(payOutSig);
+    if (!snap) return;
     const cur = cashboxes.find((x) => x.id === payCashboxId)?.currency_code ?? 'USD';
     const descParts = [payOutNote.trim(), t('voucherDescription.statementSuffix')].filter(Boolean);
     try {
-      const created = await createVoucher({
-        voucherType: 'PAYMENT',
-        voucherDate: payOutDate,
-        cashboxId: payCashboxId,
-        partyType: 'SUPPLIER',
-        partyId: selectedSupplierId,
-        partyName: selectedSupplier?.company || selectedSupplier?.name || t('labels.supplierFallback'),
-        amount,
-        currencyCode: cur,
-        description: descParts.length ? descParts.join(' — ') : null,
-      });
-      await confirmVoucher(created.data.id);
-      showToast({ type: 'success', message: t('toast.paymentVoucherRecorded') });
+      let savedRow;
+      if (snap.createdDocId) {
+        payOutAttempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(snap.createdDocId, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+        });
+      } else {
+        const created = await createVoucher({
+          clientRequestId: snap.clientRequestId,
+          voucherType: 'PAYMENT',
+          voucherDate: payOutDate,
+          cashboxId: payCashboxId,
+          partyType: 'SUPPLIER',
+          partyId: selectedSupplierId,
+          partyName: selectedSupplier?.company || selectedSupplier?.name || t('labels.supplierFallback'),
+          amount,
+          currencyCode: cur,
+          description: descParts.length ? descParts.join(' — ') : null,
+        });
+        payOutAttempt.recordCreatedDoc(created.data.id, created.data.voucher_no);
+        payOutAttempt.recordConfirmDispatched();
+        savedRow = await confirmVoucherForAttempt(created.data.id, {
+          confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+          knownStatus: created.data.status,
+        });
+      }
+      payOutAttempt.finishSuccess('');
+      showToast({ type: 'success', message: `${t('toast.paymentVoucherRecorded')} (${savedRow.voucher_no})` });
       setStatementRefreshTick((n) => n + 1);
       resetPaymentOutModal();
     } catch (e) {
-      showToast({ type: 'error', message: e instanceof Error ? e.message : t('toast.voucherCreateFailed') });
+      const { unknownOutcome } = payOutAttempt.finishError(e);
+      showToast({
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome
+          ? i18n.t('unknownOutcome.message', { ns: 'common' })
+          : e instanceof Error
+            ? e.message
+            : t('toast.voucherCreateFailed'),
+      });
     }
   };
 
@@ -1071,7 +1113,8 @@ const SupplierStatementInner = () => {
             <button
               type="button"
               onClick={resetPaymentOutModal}
-              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition"
+              disabled={payOutAttempt.submitting}
+              className="absolute left-4 top-4 rounded-lg p-1.5 text-slate-500 hover:bg-white/80 hover:text-slate-800 transition disabled:opacity-40"
               aria-label={t('common.close')}
             >
               <X className="w-5 h-5" />
@@ -1084,6 +1127,13 @@ const SupplierStatementInner = () => {
               <p className="text-sm text-rose-800/80 mt-1">{t('paymentModal.description')}</p>
             </div>
             <div className="space-y-5 p-6">
+              <UnknownOutcomeBanner
+                visible={payOutAttempt.unknownOutcome}
+                verifying={payOutAttempt.submitting}
+                onVerify={() => void submitSupplierPaymentOut()}
+                testId="supplier-pay-unknown-outcome"
+              />
+              <fieldset disabled={payOutAttempt.fieldsLocked} className="space-y-5 border-0 p-0 m-0 min-w-0">
               <div className="rounded-xl bg-white/70 p-4 border border-rose-200/60 shadow-inner">
                 <p className="text-xs font-semibold text-slate-500 mb-1">{t('paymentModal.supplierLabel')}</p>
                 <p className="text-lg font-bold text-slate-900">{selectedSupplier?.company ?? '—'}</p>
@@ -1142,18 +1192,21 @@ const SupplierStatementInner = () => {
                   className="w-full rounded-lg border border-rose-200 bg-white/90 px-3 py-2.5 shadow-sm focus:border-rose-400 focus:outline-none focus:ring-2 focus:ring-rose-400/40"
                 />
               </div>
+              </fieldset>
               <div className="flex flex-wrap gap-3 pt-2">
                 <button
                   type="button"
+                  disabled={payOutAttempt.fieldsLocked}
                   onClick={() => void submitSupplierPaymentOut()}
-                  className="flex-1 min-w-[140px] rounded-xl bg-rose-600 px-4 py-3 font-semibold text-white shadow-lg shadow-rose-700/25 transition hover:bg-rose-700"
+                  className="flex-1 min-w-[140px] rounded-xl bg-rose-600 px-4 py-3 font-semibold text-white shadow-lg shadow-rose-700/25 transition hover:bg-rose-700 disabled:opacity-60"
                 >
                   {t('paymentModal.saveAndRecord')}
                 </button>
                 <button
                   type="button"
+                  disabled={payOutAttempt.submitting}
                   onClick={resetPaymentOutModal}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50"
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-3 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 >
                   {t('common.cancel')}
                 </button>

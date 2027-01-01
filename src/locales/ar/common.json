@@ -176,5 +176,10 @@
   "serverDraft.staleConflict": "توجد نسخة أحدث من هذه المسودة على الخادم (عُدّلت من نافذة/جهاز آخر). لم تُستبدل بنسختك الأقدم.",
   "serverDraft.takeOverHere": "استلام التحرير هنا",
   "serverDraft.keepMineReplaceServer": "الاحتفاظ بنسختي واستبدال نسخة الخادم",
-  "serverDraft.loadServerCopy": "تحميل نسخة الخادم"
+  "serverDraft.loadServerCopy": "تحميل نسخة الخادم",
+  "unknownOutcome": {
+    "message": "لم يصل رد الخادم، وقد تكون العملية حُفظت",
+    "verifyButton": "تحقق",
+    "verifying": "جارٍ التحقق…"
+  }
 }

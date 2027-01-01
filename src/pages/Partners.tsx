@@ -3,13 +3,16 @@ import { GlAccountPicker } from '../components/accounts/GlAccountPicker';
 import { useLiveRefresh } from '../lib/liveSync';
 import { exportRowsToXlsx } from '../lib/accountsExport';
 import { ExportExcelButton } from '../components/common/ExportExcelButton';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Handshake, Plus, Search, Printer, FileDown, Check, Ban, Wallet } from 'lucide-react';
 import { useToast } from '../components/NonBlockingToast';
 import { DateInput } from '../components/common/DateInput';
+import { UnknownOutcomeBanner } from '../components/common/UnknownOutcomeBanner';
+import { useIdempotentAttempt } from '../hooks/useIdempotentAttempt';
+import i18n from '../i18n/config';
 import { ApiRequestError } from '../lib/api/client';
 import { listCashboxes, type CashboxDto } from '../lib/api/cashboxesApi';
-import { confirmVoucher, createVoucher } from '../lib/api/vouchersApi';
+import { confirmVoucherForAttempt, createVoucher } from '../lib/api/vouchersApi';
 import {
   approvePartnerTxn, cancelPartnerTxn, createPartnerAccount, createPartnerTxn, getPartnerStatement, getPartnersSummary,
   listPartnerAccounts, listPartnerTxns, updatePartnerAccount,
@@ -89,8 +92,10 @@ export const Partners = () => {
   const [nf, setNf] = useState({ name: '', kind: 'PARTNER' as PartnerKind, loan: false, phone: '', pct: '', notes: '' });
   const [open, setOpen] = useState({ amount: '', currency: 'USD', direction: 'CREDIT' as 'CREDIT' | 'DEBIT', date: today() });
   const [saving, setSaving] = useState(false);
+  const openingTxnRequestIdRef = useRef<string | null>(null);
 
   const saveAccount = async () => {
+    if (saving) return;
     setSaving(true);
     try {
       const r = await createPartnerAccount({
@@ -99,9 +104,20 @@ export const Partners = () => {
       });
       const amt = Number(open.amount) || 0;
       if (amt > 0) {
-        const t = await createPartnerTxn({ txnType: 'OPENING', partnerId: r.data.id, direction: open.direction, amount: amt, currencyCode: open.currency, txnDate: open.date, description: 'رصيد افتتاحي' });
+        openingTxnRequestIdRef.current ??= typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : undefined as unknown as string;
+        const t = await createPartnerTxn({
+          clientRequestId: openingTxnRequestIdRef.current || null,
+          txnType: 'OPENING',
+          partnerId: r.data.id,
+          direction: open.direction,
+          amount: amt,
+          currencyCode: open.currency,
+          txnDate: open.date,
+          description: 'رصيد افتتاحي',
+        });
         await approvePartnerTxn(t.data.id);
       }
+      openingTxnRequestIdRef.current = null;
       showToast({ type: 'success', message: `تم إنشاء الحساب ${r.data.code}` });
       setShowNew(false);
       setNf({ name: '', kind: 'PARTNER', loan: false, phone: '', pct: '', notes: '' });
@@ -135,44 +151,111 @@ export const Partners = () => {
   const activeAccounts = useMemo(() => accounts.filter((a) => a.isActive), [accounts]);
   const cashOp = CASH_OPS.find((c) => c.key === opKind);
   const box = cashboxes.find((c) => c.id === of.cashboxId);
+  const opSig = useMemo(
+    () =>
+      JSON.stringify({
+        opKind,
+        partnerId: of.partnerId,
+        counterId: of.counterId,
+        counterGlAccountId: of.counterGlAccountId,
+        cashboxId: of.cashboxId,
+        amount: of.amount,
+        currency: of.currency,
+        date: of.date,
+        description: of.description.trim(),
+        ref: of.ref.trim(),
+        decision: of.decision.trim(),
+        direction: of.direction,
+      }),
+    [opKind, of],
+  );
+  const opAttempt = useIdempotentAttempt(opSig);
 
   const submitOp = async () => {
+    const amount = Number(of.amount);
+    if (!of.partnerId) {
+      showToast({ type: 'error', message: 'اختر الحساب' });
+      return;
+    }
+    if (!(amount > 0)) {
+      showToast({ type: 'error', message: 'المبلغ يجب أن يكون أكبر من صفر' });
+      return;
+    }
+    if (cashOp && !box) {
+      showToast({ type: 'error', message: 'اختر الخزينة' });
+      return;
+    }
+    if (!cashOp && (opKind as PartnerTxnType) === 'COMPANY_EXPENSE_BY_PARTNER' && !of.counterGlAccountId) {
+      showToast({ type: 'error', message: 'اختر حساب المصروف المقابل' });
+      return;
+    }
+
+    const snap = opAttempt.beginSubmit(opSig);
+    if (!snap) return;
     setSaving(true);
     try {
-      const amount = Number(of.amount);
-      if (!of.partnerId) throw new Error('اختر الحساب');
-      if (!(amount > 0)) throw new Error('المبلغ يجب أن يكون أكبر من صفر');
       if (cashOp) {
-        if (!box) throw new Error('اختر الخزينة');
-        const ccy = String(box.currency_code).toUpperCase();
+        const ccy = String(box!.currency_code).toUpperCase();
         const acct = accounts.find((a) => a.id === of.partnerId);
-        const res = await createVoucher({
-          voucherType: cashOp.type, voucherDate: of.date, cashboxId: box.id, partyType: 'PARTNER', partyId: of.partnerId, partyName: acct?.name ?? '',
-          amount, currencyCode: ccy, exchangeRateToUsd: 1, convertToUsd: ccy === 'USD', amountUsd: ccy === 'USD' ? amount : 0,
-          purpose: 'OTHER', description: of.description || cashOp.label,
-        });
-        await confirmVoucher(res.data.id);
-        showToast({ type: 'success', message: `تم اعتماد السند ${res.data.voucher_no}` });
+        let savedRow;
+        if (snap.createdDocId) {
+          opAttempt.recordConfirmDispatched();
+          savedRow = await confirmVoucherForAttempt(snap.createdDocId, {
+            confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+          });
+        } else {
+          const res = await createVoucher({
+            clientRequestId: snap.clientRequestId,
+            voucherType: cashOp.type,
+            voucherDate: of.date,
+            cashboxId: box!.id,
+            partyType: 'PARTNER',
+            partyId: of.partnerId,
+            partyName: acct?.name ?? '',
+            amount,
+            currencyCode: ccy,
+            exchangeRateToUsd: 1,
+            convertToUsd: ccy === 'USD',
+            amountUsd: ccy === 'USD' ? amount : 0,
+            purpose: 'OTHER',
+            description: of.description || cashOp.label,
+          });
+          opAttempt.recordCreatedDoc(res.data.id, res.data.voucher_no);
+          opAttempt.recordConfirmDispatched();
+          savedRow = await confirmVoucherForAttempt(res.data.id, {
+            confirmAlreadySentInThisAttempt: snap.confirmDispatched,
+            knownStatus: res.data.status,
+          });
+        }
+        opAttempt.finishSuccess('');
+        showToast({ type: 'success', message: `تم اعتماد السند ${savedRow.voucher_no}` });
       } else {
         const type = opKind as PartnerTxnType;
-        if (type === 'COMPANY_EXPENSE_BY_PARTNER' && !of.counterGlAccountId) {
-          throw new Error('اختر حساب المصروف المقابل');
-        }
         const t = await createPartnerTxn({
+          clientRequestId: snap.clientRequestId,
           txnType: type,
           partnerId: of.partnerId,
           counterPartnerId: type === 'TRANSFER' || (type === 'ADJUSTMENT' && !of.counterGlAccountId) ? of.counterId || null : null,
           counterGlAccountId: type === 'COMPANY_EXPENSE_BY_PARTNER' || (type === 'ADJUSTMENT' && of.counterGlAccountId) ? of.counterGlAccountId || null : null,
           direction: type === 'ADJUSTMENT' || type === 'OPENING' ? of.direction : undefined,
-          amount, currencyCode: of.currency, txnDate: of.date, description: of.description || null, referenceNo: of.ref || null,
+          amount,
+          currencyCode: of.currency,
+          txnDate: of.date,
+          description: of.description || null,
+          referenceNo: of.ref || null,
           decisionRef: type === 'PROFIT_ALLOCATION' ? of.decision || null : null,
         });
+        opAttempt.finishSuccess('');
         showToast({ type: 'success', message: `تم حفظ الحركة ${t.data.txnNo} كمسودة — اعتمدها من القائمة` });
       }
       setOf((f) => ({ ...f, amount: '', description: '', ref: '', decision: '', counterGlAccountId: '' }));
       await Promise.all([load(), loadTxns()]);
     } catch (e) {
-      showToast({ type: 'error', message: errMsg(e) });
+      const { unknownOutcome } = opAttempt.finishError(e);
+      showToast({
+        type: unknownOutcome ? 'warning' : 'error',
+        message: unknownOutcome ? i18n.t('unknownOutcome.message', { ns: 'common' }) : errMsg(e),
+      });
     } finally {
       setSaving(false);
     }
@@ -315,6 +398,13 @@ export const Partners = () => {
         <div className="space-y-6">
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-4">
             <h3 className="font-bold">عملية جديدة</h3>
+            <UnknownOutcomeBanner
+              visible={opAttempt.unknownOutcome}
+              verifying={saving || opAttempt.submitting}
+              onVerify={() => void submitOp()}
+              testId="partner-op-unknown-outcome"
+            />
+            <fieldset disabled={saving || opAttempt.fieldsLocked} className="space-y-4 border-0 p-0 m-0 min-w-0">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div><label className="text-sm">نوع العملية</label>
                 <select value={opKind} onChange={(e) => setOpKind(e.target.value)} className={inputCls}>
@@ -368,7 +458,8 @@ export const Partners = () => {
               <div className="md:col-span-2"><label className="text-sm">البيان</label><input value={of.description} onChange={(e) => setOf({ ...of, description: e.target.value })} className={inputCls} /></div>
             </div>
             <p className="text-xs text-slate-500">{cashOp ? 'تُسجَّل كسند قبض/دفع معتمد عبر الخزائن والسندات الحالية (يظهر أيضاً في سجل السندات).' : 'تُحفظ كمسودة ثم تُعتمد لتُرحَّل إلى دفتر الأستاذ.'}</p>
-            <button disabled={saving} onClick={() => void submitOp()} className="bg-rose-600 text-white px-5 py-2 rounded-lg disabled:opacity-50">{cashOp ? 'حفظ واعتماد السند' : 'حفظ كمسودة'}</button>
+            <button disabled={saving || opAttempt.fieldsLocked} onClick={() => void submitOp()} className="bg-rose-600 text-white px-5 py-2 rounded-lg disabled:opacity-50">{cashOp ? 'حفظ واعتماد السند' : 'حفظ كمسودة'}</button>
+            </fieldset>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">

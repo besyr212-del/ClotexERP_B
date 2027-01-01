@@ -3,8 +3,13 @@ import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import {
+  acquireClientRequestLock,
+  assertMatchingClientRequestHash,
+  computeClientRequestHash,
+} from '../utils/clientRequestIdempotency.js';
 
-type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'INSUFFICIENT_BALANCE';
+type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'INVALID_STATE' | 'INSUFFICIENT_BALANCE' | 'REQUEST_CONFLICT';
 
 type CashboxTransferRow = {
   id: string;
@@ -39,6 +44,7 @@ type CashboxRow = {
 };
 
 export type CashboxTransferPayload = {
+  clientRequestId?: string | null;
   transferDate?: string;
   fromCashboxId: string;
   toCashboxId: string;
@@ -77,6 +83,7 @@ function normalizePayload(payload: CashboxTransferPayload) {
   if (payload.fromCashboxId === payload.toCashboxId) fail('لا يمكن المناقلة إلى نفس الصندوق', 'VALIDATION');
   if (!Number.isFinite(amount) || amount <= 0) fail('قيمة المناقلة يجب أن تكون أكبر من صفر', 'VALIDATION');
   return {
+    clientRequestId: payload.clientRequestId?.trim().toLowerCase() || null,
     transferDate: payload.transferDate ? payload.transferDate.slice(0, 10) : todayYmd(),
     fromCashboxId: payload.fromCashboxId,
     toCashboxId: payload.toCashboxId,
@@ -212,10 +219,37 @@ export async function getCashboxTransferById(companyId: string, id: string) {
 
 export async function createCashboxTransfer(companyId: string, userId: string | null, payload: CashboxTransferPayload) {
   const d = normalizePayload(payload);
+  const reqHash = d.clientRequestId
+    ? computeClientRequestHash('cashbox-transfer', {
+        transferDate: d.transferDate,
+        fromCashboxId: d.fromCashboxId,
+        toCashboxId: d.toCashboxId,
+        amount: round2(d.amount),
+        currencyCode: d.currencyCode.toUpperCase(),
+        notes: d.notes,
+      })
+    : null;
   const pool = getPool();
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    if (d.clientRequestId && reqHash) {
+      await acquireClientRequestLock(client, 'cashbox_transfers', companyId, d.clientRequestId);
+      const existing = await client.query<{ id: string; request_hash: string | null }>(
+        `SELECT id, request_hash FROM cashbox_transfers WHERE company_id=$1 AND client_request_id=$2 LIMIT 1`,
+        [companyId, d.clientRequestId],
+      );
+      if (existing.rows.length) {
+        assertMatchingClientRequestHash(
+          existing.rows[0].request_hash,
+          reqHash,
+          'استُخدم معرّف الطلب مع بيانات مختلفة عن المناقلة المحفوظة',
+        );
+        const existingRow = await fetchTransfer(client, companyId, existing.rows[0].id);
+        await client.query('COMMIT');
+        return existingRow!;
+      }
+    }
     const { from, to } = await lockCashboxes(client, companyId, d.fromCashboxId, d.toCashboxId);
     if (!from.is_active || !to.is_active) fail('لا يمكن المناقلة بين صناديق غير نشطة', 'VALIDATION');
     if (from.currency_code !== to.currency_code) fail('يجب أن تكون عملة الصندوقين متطابقة', 'VALIDATION');
@@ -234,8 +268,9 @@ export async function createCashboxTransfer(companyId: string, userId: string | 
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO cashbox_transfers (
          company_id, transfer_no, transfer_date, from_cashbox_id, to_cashbox_id,
-         amount, currency_code, exchange_rate_to_usd, amount_usd, notes, status, created_by_user_id
-       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,'DRAFT',$11)
+         amount, currency_code, exchange_rate_to_usd, amount_usd, notes, status, created_by_user_id,
+         client_request_id, request_hash
+       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,'DRAFT',$11,$12,$13)
        RETURNING id`,
       [
         companyId,
@@ -249,6 +284,8 @@ export async function createCashboxTransfer(companyId: string, userId: string | 
         amountUsd,
         d.notes,
         userId,
+        d.clientRequestId,
+        reqHash,
       ],
     );
     const row = await fetchTransfer(client, companyId, inserted.rows[0].id);
