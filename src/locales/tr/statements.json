@@ -294,7 +294,7 @@
     "confirm": "Düzenlemeyi onayla"
   },
   "rates": {
-    "button": "Kur",
+    "button": "Döviz kurları",
     "title": "Dolara göre kurlar",
     "hint": "1 dolar karşılığı birim sayısı — örnek: 15000 SYP = 1$"
   },

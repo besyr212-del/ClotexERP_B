@@ -17,7 +17,6 @@ import {
   BanknoteArrowDown,
   Download,
   FileSpreadsheet,
-  Filter,
   History,
   Loader2,
   Plus,
@@ -912,10 +911,6 @@ export const Salaries = () => {
               className="w-full pr-10 pl-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
-          <button type="button" className="flex items-center gap-2 bg-white border border-slate-200 px-4 py-2 rounded-lg opacity-60" disabled>
-            <Filter className="w-4 h-4" />
-            {t('filter')}
-          </button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-right text-sm">

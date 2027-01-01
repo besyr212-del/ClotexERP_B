@@ -181,7 +181,6 @@
   "search": {
     "placeholder": "Çalışan adı, telefon veya adrese göre ara..."
   },
-  "filter": "Filtrele",
   "table": {
     "employeeCode": "Çalışan Kodu",
     "fullName": "Çalışanın Tam Adı",

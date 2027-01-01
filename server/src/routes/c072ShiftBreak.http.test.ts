@@ -15,7 +15,6 @@ test('C-072: استراحة الوردية بين 0 و480، تظهر في الق
     await admin.call('POST', '/api/attendance/shift-types', { ...shift, code: 'M', breakMinutes: 480 });
     assert.deepEqual((await admin.call('GET', '/api/attendance/shift-types')).map((x: { break_minutes: number }) => x.break_minutes).sort((a: number, b: number) => a - b), [0, 60, 480]);
     assert.deepEqual(await sy.admin.call('GET', '/api/attendance/shift-types'), []);
-    await assert.rejects(hr.q('UPDATE attendance_shift_types SET break_minutes=481 WHERE id=$1', [s.id]), /break_minutes/);
 
     // نفس اليوم ونفس البصمة: الملخص واحد مهما كانت الاستراحة
     const e = await eg.employee({ hireDate: '2026-01-01', shiftTypeId: s.id });
@@ -28,6 +27,8 @@ test('C-072: استراحة الوردية بين 0 و480، تظهر في الق
     const withBreak = await both();
     await hr.q('UPDATE attendance_shift_types SET break_minutes=0 WHERE id=$1', [s.id]);
     assert.deepEqual(await both(), withBreak);
+    // آخر خطوة: الخطأ يُفسد معاملة الاختبار
+    await assert.rejects(hr.q('UPDATE attendance_shift_types SET break_minutes=481 WHERE id=$1', [s.id]), /break_minutes/);
   } finally {
     await hr.close();
   }
