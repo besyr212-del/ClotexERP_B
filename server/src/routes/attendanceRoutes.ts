@@ -29,6 +29,11 @@ function requirePermission(user: { role: string; permissions: string[] } | undef
   return user.role === 'admin' || user.permissions.includes(code);
 }
 
+/** C-067: الاستثناء لمن يملك الاعتماد فقط؛ غيره يُرفض ولو أرسل سبباً. */
+function earlyLeaveOf(user: { role: string; permissions: string[] } | undefined, reason: string | null | undefined): { reason: string | null } | null {
+  return requirePermission(user, 'attendance.approve') ? { reason: reason ?? null } : null;
+}
+
 const timeRegex = /^\d{2}:\d{2}(:\d{2})?$/;
 
 const importRowSchema = z.object({
@@ -83,6 +88,8 @@ const setStatusBody = z.object({
   // موافقة المدير المباشر على الإجازة (تُشترط للسنوية وبإذن والزواج، قبل موعدها بيوم على الأقل)
   approvedBy: z.string().trim().max(120).optional().nullable(),
   approvedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  // C-067: سبب الاستثناء لسنوية قبل تاريخ إتاحتها (يُقبل فقط ممن يملك attendance.approve)
+  earlyLeaveReason: z.string().trim().max(500).optional().nullable(),
 });
 
 const createEmployeesBody = z.object({
@@ -135,7 +142,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('BEGIN');
       const row = await setAttendanceStatus(client, {
         companyId, userId, employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason ?? null,
-        approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null,
+        approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null, earlyLeave: earlyLeaveOf(req.user, d.earlyLeaveReason),
       });
       await insertAuditLog(client, {
         companyId,
@@ -143,7 +150,8 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         action: 'ATTENDANCE_STATUS_SET',
         entityType: 'attendance_daily_record',
         entityId: row.id,
-        details: { employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null },
+        details: { employeeId: d.employeeId, date: d.date, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null,
+          ...(row.earlyLeaveUsableFrom ? { earlyLeave: { usableFrom: row.earlyLeaveUsableFrom, reason: d.earlyLeaveReason, allowedBy: req.user!.username } } : {}) },
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: row });
@@ -151,6 +159,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'EARLY_LEAVE_REASON_REQUIRED') return sendError(reply, 400, err.message!, err.code);
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {
@@ -175,19 +184,22 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       const restRows = await client.query<{ r: boolean }>(
         `SELECT ${sqlIsWeeklyRest('x.d::date')} AS r FROM unnest($3::text[]) WITH ORDINALITY AS x(d, n) CROSS JOIN payroll_employees e WHERE e.id=$1 AND e.company_id=$2 ORDER BY x.n`, [d.employeeId, companyId, days]);
       if (!restRows.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND'); }
-      const skippedRest: string[] = []; const applied: string[] = [];
+      const skippedRest: string[] = []; const applied: string[] = []; let earlyFrom: string | null = null;
       for (let i = 0; i < days.length; i++) {
         if (d.statusCode && restRows.rows[i]?.r && ['ANNUAL', 'CASUAL', 'PERMITTED_ABSENCE', 'UNAUTH_ABSENCE'].includes(d.statusCode)) { skippedRest.push(days[i]!); continue; }
-        await setAttendanceStatus(client, { companyId, userId, employeeId: d.employeeId, date: days[i]!, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null });
+        const saved = await setAttendanceStatus(client, { companyId, userId, employeeId: d.employeeId, date: days[i]!, statusCode: d.statusCode, reason: d.reason ?? null, approvedBy: d.approvedBy ?? null, approvedOn: d.approvedOn ?? null, earlyLeave: earlyLeaveOf(req.user, d.earlyLeaveReason) });
+        earlyFrom ??= saved.earlyLeaveUsableFrom;
         applied.push(days[i]!);
       }
-      await insertAuditLog(client, { companyId, userId, action: 'ATTENDANCE_STATUS_RANGE_SET', entityType: 'payroll_employee', entityId: d.employeeId, details: { from: d.from, to: d.to, statusCode: d.statusCode, applied: applied.length, skippedRest } });
+      await insertAuditLog(client, { companyId, userId, action: 'ATTENDANCE_STATUS_RANGE_SET', entityType: 'payroll_employee', entityId: d.employeeId, details: { from: d.from, to: d.to, statusCode: d.statusCode, applied: applied.length, skippedRest, reason: d.reason ?? null,
+        ...(earlyFrom ? { earlyLeave: { usableFrom: earlyFrom, reason: d.earlyLeaveReason, allowedBy: req.user!.username } } : {}) } });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: { applied: applied.length, skippedRest } });
     } catch (error) {
       await client.query('ROLLBACK');
       const err = error as { code?: string; message?: string };
       if (err?.code === 'VALIDATION') return sendError(reply, 400, err.message || ArabicErrors.validation, 'VALIDATION');
+      if (err?.code === 'EARLY_LEAVE_REASON_REQUIRED') return sendError(reply, 400, err.message!, err.code);
       if (err?.code === 'NOT_FOUND') return sendError(reply, 404, err.message || 'غير موجود', 'NOT_FOUND');
       return sendError(reply, 500, ArabicErrors.server, 'SERVER');
     } finally {

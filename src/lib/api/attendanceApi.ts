@@ -168,6 +168,7 @@ export async function setAttendanceStatus(payload: {
   reason?: string | null;
   approvedBy?: string | null;
   approvedOn?: string | null;
+  earlyLeaveReason?: string | null;
 }) {
   return apiFetch<{ ok: boolean; data: AttendanceRecordDto }>('/api/attendance/status', {
     method: 'PUT',
@@ -235,7 +236,7 @@ export async function reviewMonthlyAttendance(payload: { employeeId: string; per
 
 export async function setAttendanceStatusRange(payload: {
   employeeId: string; from: string; to: string; statusCode: string | null;
-  reason?: string | null; approvedBy?: string | null; approvedOn?: string | null;
+  reason?: string | null; approvedBy?: string | null; approvedOn?: string | null; earlyLeaveReason?: string | null;
 }) {
   return apiFetch<{ ok: boolean; data: { applied: number; skippedRest: string[] } }>('/api/attendance/status-range', { method: 'PUT', body: JSON.stringify(payload) });
 }

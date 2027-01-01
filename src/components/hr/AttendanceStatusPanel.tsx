@@ -11,6 +11,8 @@ import {
 } from '../../lib/api/attendanceApi';
 import { listPayrollEmployees, type PayrollEmployeeDto } from '../../lib/api/payrollApi';
 import { ATTENDANCE_STATUS_OPTIONS } from '../../lib/hr/attendanceStatusLabels';
+import { ApiRequestError } from '../../lib/api/client';
+import { usePromptDialog } from '../common/PromptDialog';
 import { useToast } from '../NonBlockingToast';
 import { todayYmd } from '../../lib/businessDate';
 
@@ -30,6 +32,7 @@ type Props = {
 export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
   const { t } = useTranslation('hrAttendance');
   const { showToast } = useToast();
+  const { ask, dialog } = usePromptDialog();
 
   const [employees, setEmployees] = useState<PayrollEmployeeDto[]>([]);
   const [employeeId, setEmployeeId] = useState('');
@@ -82,7 +85,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
     [rows],
   );
 
-  const save = async () => {
+  const save = async (earlyLeaveReason: string | null = null) => {
     if (!employeeId || !date) {
       showToast({ type: 'warning', message: 'اختر الموظف والتاريخ' });
       return;
@@ -93,7 +96,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
     }
     setSaving(true);
     try {
-      const common = { employeeId, statusCode: statusCode || null, reason: reason.trim() || null, approvedBy: needsApproval ? approvedBy.trim() : null, approvedOn: needsApproval ? approvedOn : null };
+      const common = { employeeId, statusCode: statusCode || null, reason: reason.trim() || null, approvedBy: needsApproval ? approvedBy.trim() : null, approvedOn: needsApproval ? approvedOn : null, earlyLeaveReason };
       if (toDate && toDate > date) {
         const r = await setAttendanceStatusRange({ ...common, from: date, to: toDate });
         const skipped = r.data.skippedRest.length;
@@ -109,6 +112,12 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
       setTick((n) => n + 1);
       onChanged?.();
     } catch (e) {
+      // C-067: من يملك الاعتماد يكتب سبب الاستثناء ويُعاد الحفظ نفسه؛ غيره يرى الرفض بتاريخ الإتاحة.
+      if (e instanceof ApiRequestError && e.body?.code === 'EARLY_LEAVE_REASON_REQUIRED') {
+        const why = await ask(e.message);
+        if (why != null) await save(why.trim());
+        return;
+      }
       showToast({ type: 'error', message: e instanceof Error ? e.message : t('status.saveFailed') });
     } finally {
       setSaving(false);
@@ -121,6 +130,7 @@ export const AttendanceStatusPanel: React.FC<Props> = ({ onChanged }) => {
 
   return (
     <section className="space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      {dialog}
       <div>
         <h3 className="font-bold text-slate-900">{t('status.title')}</h3>
         <p className="mt-1 text-xs text-slate-500">{t('status.hint')}</p>

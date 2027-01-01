@@ -4,12 +4,13 @@ import { summarizeMonthlyStatuses, type MonthlyStatusSummary } from './hr/attend
 import { computeMonthlyOvertime, type OvertimeMonthResult } from './hr/overtime.js';
 import { getPool } from '../db/pool.js';
 import { isWithinService } from './hr/servicePeriod.js';
+import { computeAnnualLeaveBalance } from './hr/leaveBalance.js';
 import { leaveNeedsApproval, validateLeaveApproval } from './hr/leaveApproval.js';
 import { effectiveWageOn, loadWageHistories, applyDueWageChanges } from './hr/employeeWageService.js';
 import { computeMonthDetail } from './hr/hrReportService.js';
 import { isReviewRequired } from './hr/hrSettings.js';
 
-type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND';
+type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'EARLY_LEAVE_REASON_REQUIRED';
 
 function fail(message: string, code: ServiceErrorCode): never {
   throw Object.assign(new Error(message), { code });
@@ -506,8 +507,10 @@ export async function setAttendanceStatus(
     /** موافقة المدير المباشر على الإجازة (تُشترط للسنوية وبإذن والزواج: قبل موعدها بيوم على الأقل). */
     approvedBy?: string | null;
     approvedOn?: string | null;
+    /** C-067: لمن يملك attendance.approve فقط: السماح بسنوية قبل تاريخ إتاحتها، بسبب إلزامي. null = لا صلاحية. */
+    earlyLeave?: { reason: string | null } | null;
   },
-) {
+): Promise<Record<string, unknown> & { id: string; earlyLeaveUsableFrom: string | null }> {
   const emp = await client.query<{ hire_date: string | null; termination_date: string | null }>(
     `SELECT hire_date::text AS hire_date, termination_date::text AS termination_date FROM payroll_employees WHERE id=$1 AND company_id=$2`,
     [input.employeeId, input.companyId],
@@ -518,6 +521,16 @@ export async function setAttendanceStatus(
   }
   const approvalError = validateLeaveApproval({ statusCode: input.statusCode, date: input.date, approvedBy: input.approvedBy, approvedOn: input.approvedOn });
   if (approvalError) fail(approvalError, 'VALIDATION');
+  const hire = emp.rows[0].hire_date?.slice(0, 10);
+  const usableFrom = input.statusCode === 'ANNUAL' && hire && hire >= '1990-01-01'
+    ? computeAnnualLeaveBalance({ hireDate: hire, year: Number(input.date.slice(0, 4)) }).usableFrom
+    : null;
+  const early = usableFrom != null && input.date < usableFrom;
+  if (early && (input.earlyLeave?.reason?.trim().length ?? 0) < 3) {
+    const why = `الإجازة السنوية لهذا الموظف متاحة من ${usableFrom}، والتاريخ ${input.date} قبلها`;
+    if (input.earlyLeave) fail(`${why}. للمتابعة اكتب سبب الاستثناء (3 أحرف على الأقل)`, 'EARLY_LEAVE_REASON_REQUIRED');
+    fail(why, 'VALIDATION');
+  }
 
   // الراحة الأسبوعية لا تُحتسب إجازة ولا غياباً ولا تُخصم من الرصيد
   if (input.statusCode && ['ANNUAL', 'CASUAL', 'PERMITTED_ABSENCE', 'UNAUTH_ABSENCE'].includes(input.statusCode)) {
@@ -555,7 +568,7 @@ export async function setAttendanceStatus(
       leaveNeedsApproval(input.statusCode) ? input.approvedOn?.slice(0, 10) || null : null,
       input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null],
   );
-  return row.rows[0];
+  return { ...row.rows[0], earlyLeaveUsableFrom: early ? usableFrom : null };
 }
 
 export type MonthlyEffectsRow = {
