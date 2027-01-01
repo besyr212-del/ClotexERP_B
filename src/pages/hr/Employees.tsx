@@ -20,6 +20,7 @@ import {
 } from '../../lib/api/payrollApi';
 import { ApiRequestError } from '../../lib/api/client';
 import { listShiftTypes, type ShiftTypeDto } from '../../lib/api/attendanceApi';
+import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
 import { EmployeeFinanceFields, emptyFinance, type FinanceFormState } from '../../components/hr/EmployeeFinanceFields';
 import { EmployeeLeaveLedgerPanel } from '../../components/hr/EmployeeLeaveLedgerModal';
@@ -46,6 +47,7 @@ type EmployeeFormState = {
   terminationDate: string;
   status: 'ACTIVE' | 'TERMINATED' | 'SUSPENDED';
   baseSalary: string;
+  /** فارغة = عملة الفرع، إلى أن يختار المستخدم غيرها. */
   currencyCode: string;
   salaryPeriod: 'weekly' | 'monthly';
   notes: string;
@@ -78,7 +80,7 @@ function emptyForm(): EmployeeFormState {
     terminationDate: '',
     status: 'ACTIVE',
     baseSalary: '',
-    currencyCode: 'USD',
+    currencyCode: '',
     salaryPeriod: 'monthly',
     notes: '',
     wageChangeNotes: '',
@@ -130,6 +132,7 @@ export function Employees() {
   const { t } = useTranslation('hrEmployees');
   const { has: hasPermission } = usePermissions();
   const canManage = hasPermission('payroll.manage');
+  const branchCurrency = useDefaultCurrency();
   const [employees, setEmployees] = useState<PayrollEmployeeDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -139,6 +142,7 @@ export function Employees() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [profileTab, setProfileTab] = useState<'data' | 'leave'>('data');
   const [form, setForm] = useState<EmployeeFormState>(() => emptyForm());
+  const formCurrency = form.currencyCode || (branchCurrency.loaded ? branchCurrency.defaultCurrency : '');
   const splitPreview = previewWageSplit(Number(form.baseSalary), Number(form.baseSharePercent));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,7 +248,7 @@ export function Employees() {
       terminationDate: form.terminationDate || null,
       status: form.status,
       baseSalary: Number(form.baseSalary) || 0,
-      currencyCode: form.currencyCode,
+      currencyCode: formCurrency || undefined,
       salaryPeriod: form.salaryPeriod,
       notes: form.notes.trim() || null,
       wageChangeNotes: form.wageChangeNotes.trim() || null,
@@ -554,7 +558,8 @@ export function Employees() {
                   </select>
                 </Field>
                 <Field label={t('modal.fields.currencyCode')}>
-                  <select value={form.currencyCode} onChange={(e) => setForm({ ...form, currencyCode: e.target.value })} className={`${inputCls} bg-white`}>
+                  <select value={formCurrency} onChange={(e) => setForm({ ...form, currencyCode: e.target.value })} className={`${inputCls} bg-white`}>
+                    {!formCurrency && <option value="">…</option>}
                     <option value="USD">USD</option>
                     <option value="SYP">SYP</option>
                     <option value="TRY">TRY</option>
@@ -584,7 +589,7 @@ export function Employees() {
                     baseSharePercent={form.baseSharePercent}
                     birthDate={form.birthDate}
                     editing={Boolean(editingId)}
-                    currency={form.currencyCode}
+                    currency={formCurrency}
                   />
                   {editingId && (
                     <button

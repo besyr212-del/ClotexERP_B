@@ -60,6 +60,8 @@ import { listExchangeRates } from '../lib/api/exchangeRatesApi';
 import { ExchangeRatePopupButton } from '../components/treasury/ExchangeRatePopupButton';
 import { convertToUsd, formatUsd, normalizeExchangeRate, round2 } from '../lib/currency';
 import { usePermissions } from '../hooks/usePermissions';
+import { useDefaultCurrency } from '../hooks/useDefaultCurrency';
+import { payrollRateNeeded } from '../lib/hr/payrollBoxes';
 
 type EmployeeForm = {
   employeeCode: string;
@@ -67,7 +69,8 @@ type EmployeeForm = {
   address: string;
   phone: string;
   baseSalary: string;
-  currencyCode: 'SYP' | 'TRY' | 'USD';
+  /** فارغة = عملة الفرع، إلى أن يختار المستخدم غيرها. */
+  currencyCode: '' | 'SYP' | 'TRY' | 'USD' | 'EGP';
   salaryPeriod: 'weekly' | 'monthly';
 };
 
@@ -90,7 +93,7 @@ const emptyForm = (): EmployeeForm => ({
   address: '',
   phone: '',
   baseSalary: '',
-  currencyCode: 'SYP',
+  currencyCode: '',
   salaryPeriod: 'monthly',
 });
 
@@ -100,6 +103,7 @@ export const Salaries = () => {
     value === 'weekly' ? t('salaryPeriod.weekly') : t('salaryPeriod.monthly');
   const statusLabel = (isActive: boolean): string => (isActive ? t('status.active') : t('status.suspended'));
   const { has: hasPermission } = usePermissions();
+  const branchCurrency = useDefaultCurrency();
   const [employees, setEmployees] = useState<PayrollEmployeeDto[]>([]);
   const [runs, setRuns] = useState<PayrollRunDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -317,6 +321,7 @@ export const Salaries = () => {
     }, {});
   }, [employees]);
 
+  const formCurrency = form.currencyCode || (branchCurrency.loaded ? branchCurrency.defaultCurrency : '');
   const patchForm = (patch: Partial<EmployeeForm>) => setForm((prev) => ({ ...prev, ...patch }));
 
   const resetForm = () => {
@@ -352,7 +357,7 @@ export const Salaries = () => {
         address: form.address.trim() || null,
         phone: form.phone.trim(),
         baseSalary: salary,
-        currencyCode: form.currencyCode,
+        currencyCode: formCurrency || undefined,
         salaryPeriod: form.salaryPeriod,
       });
       setEmployees((rows) => [created.data, ...rows]);
@@ -381,7 +386,8 @@ export const Salaries = () => {
     setPayCashboxId(preferred?.id ?? '');
     const code = String(paymentCurrency || 'USD').trim().toUpperCase();
     const rateRow = rates.find((r) => r.currency_code === code);
-    setPayExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? '15000'));
+    // C-065: بلا سعر محفوظ يبقى الحقل فارغاً ويُرفض الحفظ، ولا يُستعمل رقم بديل.
+    setPayExchangeRateToUsd(code === 'USD' ? '1' : String(rateRow?.exchange_rate_to_usd ?? ''));
   };
 
   const [payPeriod, setPayPeriod] = useState<string>(() => todayIso().slice(0, 7));
@@ -522,7 +528,7 @@ export const Salaries = () => {
     }
     const payRate =
       payTargetCurrency === 'USD' ? 1 : normalizeExchangeRate(payExchangeRateToUsd);
-    if (!advanceRequestOnly && payTargetCurrency !== 'USD' && !payRate) {
+    if (!advanceRequestOnly && payRateNeeded && !payRate) {
       setPayErr(t('errors.exchangeRateInvalid'));
       return;
     }
@@ -530,7 +536,7 @@ export const Salaries = () => {
     setPayModalLoading(true);
     try {
       const exchangePayload =
-        payTargetCurrency === 'USD' ? undefined : { exchangeRateToUsd: payRate };
+        payRateNeeded && payRate ? { exchangeRateToUsd: payRate } : undefined;
       if (advanceEmployee) {
         const amount = Number(payAmount);
         if (!Number.isFinite(amount) || amount <= 0) {
@@ -618,6 +624,7 @@ export const Salaries = () => {
   const payTargetName = advanceEmployee?.full_name || payEmployee?.full_name || payRun?.payroll_no;
 
   const selectedPayCashbox = payCashboxes.find((b) => b.id === payCashboxId);
+  const payRateNeeded = payrollRateNeeded(payTargetCurrency, [selectedPayCashbox]);
   const payAmountNum = Number(payAmount) || payTargetAmount;
   const payRateNum = payTargetCurrency === 'USD' ? 1 : normalizeExchangeRate(payExchangeRateToUsd);
   const payAmountUsd =
@@ -641,13 +648,13 @@ export const Salaries = () => {
   const formSalaryUsd = useMemo(() => {
     const salary = Number(form.baseSalary);
     if (!Number.isFinite(salary) || salary <= 0) return null;
-    if (form.currencyCode === 'USD') return salary;
+    if (formCurrency === 'USD') return salary;
     const rate = normalizeExchangeRate(
-      exchangeRates.find((r) => r.currency_code === form.currencyCode)?.exchange_rate_to_usd,
+      exchangeRates.find((r) => r.currency_code === formCurrency)?.exchange_rate_to_usd,
     );
     if (!rate) return null;
     return round2(convertToUsd(salary, rate));
-  }, [form.baseSalary, form.currencyCode, exchangeRates]);
+  }, [form.baseSalary, formCurrency, exchangeRates]);
 
   return (
     <div className="max-w-7xl mx-auto space-y-6" dir="rtl">
@@ -1019,12 +1026,14 @@ export const Salaries = () => {
               </Field>
               <Field label={t('modal.fields.salary')}>
                 <input type="number" min="0" value={form.baseSalary} onChange={(e) => patchForm({ baseSalary: e.target.value })} className="w-full border border-slate-200 rounded-lg px-3 py-2" dir="ltr" />
-                {formSalaryUsd != null && form.currencyCode !== 'USD' ? (
+                {formSalaryUsd != null && formCurrency !== 'USD' && formCurrency !== branchCurrency.defaultCurrency ? (
                   <p className="text-xs text-indigo-700 mt-1 font-semibold">{t('modal.equivalentApprox', { amount: formatUsd(formSalaryUsd) })}</p>
                 ) : null}
               </Field>
               <Field label={t('modal.fields.salaryCurrency')}>
-                <select value={form.currencyCode} onChange={(e) => patchForm({ currencyCode: e.target.value as EmployeeForm['currencyCode'] })} className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+                <select value={formCurrency} onChange={(e) => patchForm({ currencyCode: e.target.value as EmployeeForm['currencyCode'] })} className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white">
+                  {!formCurrency && <option value="">…</option>}
+                  <option value="EGP">{t('modal.currency.egp')}</option>
                   <option value="SYP">{t('modal.currency.syp')}</option>
                   <option value="TRY">{t('modal.currency.try')}</option>
                   <option value="USD">{t('modal.currency.usd')}</option>
@@ -1094,7 +1103,7 @@ export const Salaries = () => {
                 <input type="number" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono" dir="ltr" />
                 <p className="text-xs text-slate-500 mt-1">
                   {t('payModal.amountInCurrency', { currency: payTargetCurrency })}
-                  {payTargetCurrency !== 'USD' && payAmountUsd > 0 ? (
+                  {payRateNeeded && payAmountUsd > 0 ? (
                     <span className="text-indigo-700 font-semibold"> {t('payModal.equivalent', { amount: formatUsd(payAmountUsd) })}</span>
                   ) : null}
                 </p>
@@ -1114,7 +1123,7 @@ export const Salaries = () => {
                   <p className="text-xs text-slate-500 mt-1">{t('payModal.installmentCountHint')}</p>
                 </div>
               )}
-              {payTargetCurrency !== 'USD' && !advanceRequestOnly ? (
+              {payRateNeeded && !advanceRequestOnly ? (
                 <Field label={t('payModal.exchangeRateLabel', { currency: payTargetCurrency })}>
                   <input
                     type="number"

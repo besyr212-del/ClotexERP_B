@@ -367,7 +367,7 @@ export async function importPayrollExcel(payload: {
   periodMonth: number;
   periodYear: number;
   currencyCode: string;
-  exchangeRateToUsd: number;
+  exchangeRateToUsd?: number;
   fileName: string;
   rows: unknown[];
   workdayHours?: number | null;

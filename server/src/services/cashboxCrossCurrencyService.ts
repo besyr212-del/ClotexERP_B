@@ -23,6 +23,9 @@ async function resolveRate(
   return rate;
 }
 
+/** سعر عملة الدفع مقابل الدولار: المُرسَل إن وُجد، وإلا سعر الفرع، وإلا رفض برسالة. */
+export const resolvePaymentRateToUsd = resolveRate;
+
 /** يحوّل مبلغاً بعملة الدفع إلى مبلغ الخصم من الصندوق (قد تختلف العملة). */
 export async function resolveCashboxOutAmount(
   client: Pick<PoolClient, 'query'>,

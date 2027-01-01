@@ -155,6 +155,7 @@
     },
     "equivalentApprox": "Yaklaşık karşılığı: {{amount}}",
     "currency": {
+      "egp": "Mısır Lirası",
       "syp": "Suriye Lirası",
       "try": "Türk Lirası",
       "usd": "Dolar"

@@ -234,6 +234,8 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يجوز تغيير طبيعة حساب عليه حركات محاسبية': 'Hareketi olan hesabın niteliği değiştirilemez',
 };
 const ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/^لا يوجد سعر صرف صالح لعملة (\S+)\. حدّث أسعار الصرف من الإعدادات أو الصناديق\.$/, '$1 için geçerli döviz kuru yok. Kurları ayarlardan veya kasalardan güncelleyin.'],
+  [/^عملات الموظفين مختلفة في المسير نفسه: (.+)\. أنشئ مسيراً لكل عملة\.$/, 'Aynı bordroda çalışanların para birimleri farklı: $1. Her para birimi için ayrı bordro oluşturun.'],
   [/^لا يمكن (?:إلغاء|تعديل) الفاتورة — خامات مرتبطة ببيع أو حركة \((\S+): دفعة خيط صُرف منها أو بيعت أو نُقلت أو عُدّل وزنها\)$/, 'Faturada değişiklik yapılamaz — $1 iplik partisi kullanılmış, satılmış, transfer edilmiş veya ağırlığı değişmiş'],
   [/^بند الخيط «(.+)» يبقى بالكيلو$/, '«$1» iplik kalemi kilogram olarak kalmalı'],
   [/^كمية البند «(.+)» يجب أن تكون أكبر من صفر$/, '«$1» kaleminin miktarı sıfırdan büyük olmalı'],

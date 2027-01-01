@@ -4,6 +4,7 @@ import {
   advanceAction, disburseAdvance, listAdvances, type AdvanceRequestDto,
 } from '../../lib/api/payrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
+import { payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useToast } from '../NonBlockingToast';
 
@@ -27,6 +28,8 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
   const [boxes, setBoxes] = useState<CashboxDto[]>([]);
   const [cashboxId, setCashboxId] = useState('');
   const [rate, setRate] = useState('');
+
+  const rateNeeded = Boolean(disbFor) && payrollRateNeeded(disbFor!.currency_code, [boxes.find((b) => b.id === cashboxId)]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -52,7 +55,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
     if (!disbFor) return;
     setBusyId(disbFor.id);
     try {
-      await disburseAdvance(disbFor.id, { cashboxId, ...(disbFor.currency_code !== 'USD' && Number(rate) > 0 ? { exchangeRateToUsd: Number(rate) } : {}) });
+      await disburseAdvance(disbFor.id, { cashboxId, ...(rateNeeded && Number(rate) > 0 ? { exchangeRateToUsd: Number(rate) } : {}) });
       showToast({ type: 'success', message: 'تم صرف السلفة' });
       setDisbFor(null);
       await load();
@@ -115,7 +118,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
               <option value="">— الصندوق —</option>
               {boxes.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.currency_code}) — {Number(b.current_balance).toLocaleString()}</option>)}
             </select>
-            {disbFor.currency_code !== 'USD' && (
+            {rateNeeded && (
               <input type="number" min="0" value={rate} onChange={(e) => setRate(e.target.value)} placeholder={`سعر صرف ${disbFor.currency_code} مقابل الدولار`} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" dir="ltr" />
             )}
             <div className="flex justify-end gap-2">

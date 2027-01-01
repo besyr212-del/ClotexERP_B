@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, Upload, X } from 'lucide-react';
 import { parsePayrollWorkbook, type ParsedPayrollExcel } from '../../lib/hrPayrollExcelParser';
 import { importPayrollExcel, type ImportPayrollExcelResult } from '../../lib/api/payrollApi';
+import { useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 
 interface Props {
@@ -26,7 +27,7 @@ export function PayrollExcelImportModal({ open, onClose, onImported }: Props) {
   const [departmentLabel, setDepartmentLabel] = useState('');
   const [periodMonth, setPeriodMonth] = useState(currentMonth());
   const [periodYear, setPeriodYear] = useState(currentYear());
-  const [currencyCode, setCurrencyCode] = useState('USD');
+  const [currencyCode, setCurrencyCode] = useCurrencyWithBranchDefault();
   const [exchangeRateToUsd, setExchangeRateToUsd] = useState('');
   // TASK 019: ساعات يوم العمل لموظفي الملف (الإدارة 9، الصالة 8) + استيراد الموظفين فقط.
   const [workdayHours, setWorkdayHours] = useState('8');
@@ -41,6 +42,11 @@ export function PayrollExcelImportModal({ open, onClose, onImported }: Props) {
     if (!open) return;
     listExchangeRates().then((res) => setCurrencies(res.data)).catch(() => setCurrencies([]));
   }, [open]);
+
+  // السعر المقترح من أسعار الفرع؛ بلا سعر محفوظ يبقى فارغاً ويُرفض الاستيراد.
+  useEffect(() => {
+    setExchangeRateToUsd(String(currencies.find((c) => c.currency_code === currencyCode)?.exchange_rate_to_usd ?? ''));
+  }, [currencies, currencyCode]);
 
   if (!open) return null;
 
@@ -83,7 +89,7 @@ export function PayrollExcelImportModal({ open, onClose, onImported }: Props) {
         periodMonth,
         periodYear,
         currencyCode,
-        exchangeRateToUsd: rate > 0 ? rate : 1,
+        exchangeRateToUsd: rate > 0 ? rate : undefined,
         fileName,
         rows: parsed.rows,
         workdayHours: Number(workdayHours) > 0 ? Number(workdayHours) : null,
@@ -195,6 +201,7 @@ export function PayrollExcelImportModal({ open, onClose, onImported }: Props) {
                   <label className="block text-xs font-bold text-slate-600">{t('payrollImport.currency')}</label>
                   <select value={currencyCode} onChange={(e) => setCurrencyCode(e.target.value)} className={`mt-1 ${inputCls} bg-white`}>
                     <option value="USD">USD</option>
+                    {currencyCode !== 'USD' && !currencies.some((c) => c.currency_code === currencyCode) && <option value={currencyCode}>{currencyCode}</option>}
                     {currencies.filter((c) => c.currency_code !== 'USD').map((c) => (
                       <option key={c.currency_code} value={c.currency_code}>{c.currency_code} — {c.currency_name_ar}</option>
                     ))}

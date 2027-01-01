@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Printer, X } from 'lucide-react';
 import { getRunDisbursement, markPayrollRunPaid, type DisbursementDto, type PayrollRunDto } from '../../lib/api/payrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
+import { payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { useToast } from '../NonBlockingToast';
 
@@ -58,13 +59,14 @@ export const RunDisbursementModal: React.FC<{ run: PayrollRunDto; canDisburse: b
   const bankBoxes = useMemo(() => boxes.filter((b) => b.account_kind === 'BANK'), [boxes]);
   const needCash = (d?.totals.cash ?? 0) > 0;
   const needBank = (d?.totals.bank ?? 0) > 0;
+  const rateNeeded = payrollRateNeeded(run.currency_code, [needCash ? boxes.find((b) => b.id === cashboxId) : null, needBank ? boxes.find((b) => b.id === bankCashboxId) : null]);
   const pay = async () => {
     setBusy(true);
     setErr(null);
     try {
       await markPayrollRunPaid(run.id, {
         cashboxId: needCash ? cashboxId : null, bankCashboxId: needBank ? bankCashboxId : null,
-        ...(run.currency_code !== 'USD' && Number(rate) > 0 ? { exchangeRateToUsd: Number(rate) } : {}),
+        ...(rateNeeded && Number(rate) > 0 ? { exchangeRateToUsd: Number(rate) } : {}),
       });
       showToast({ type: 'success', message: 'تم صرف المسير' });
       onPaid();
@@ -145,7 +147,7 @@ export const RunDisbursementModal: React.FC<{ run: PayrollRunDto; canDisburse: b
                         </select>
                       </label>
                     )}
-                    {run.currency_code !== 'USD' && (
+                    {rateNeeded && (
                       <label className="block text-xs font-bold text-slate-600">سعر صرف {run.currency_code} مقابل الدولار (للقيد)
                         <input type="number" min="0" value={rate} onChange={(e) => setRate(e.target.value)} className={`${inputCls} mt-1`} dir="ltr" />
                       </label>

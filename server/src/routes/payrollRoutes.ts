@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
@@ -8,7 +9,7 @@ import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { postPayrollAccrualToGl, postPayrollPaymentToGl, reversePayrollAccrualGl, reversePayrollPaymentGl } from '../services/glPostingService.js';
 import { applyPayrollCashOut, reversePayrollCashOut } from '../services/payrollCashboxService.js';
 import { computeMonthDetail } from '../services/hr/hrReportService.js';
-import { resolveCashboxOutAmount } from '../services/cashboxCrossCurrencyService.js';
+import { resolveCashboxOutAmount, resolvePaymentRateToUsd } from '../services/cashboxCrossCurrencyService.js';
 import { importDepartmentPayrollExcel } from '../services/hrPayrollImportService.js';
 import { importAdvancesFromExcel } from '../services/hr/advanceImportService.js';
 import { applyVoucherConfirmation, insertDraftVoucher } from '../services/voucherCashboxService.js';
@@ -21,6 +22,7 @@ import {
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
 import { computeEmployeeLeaveSummary } from '../services/hr/leaveBalanceImport.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { computeWageStructure, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
 import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
 import { splitPayment, type PayMode } from '../services/hr/paymentSplit.js';
@@ -34,7 +36,8 @@ const employeeBody = z.object({
   department: z.string().optional().nullable(),
   phone: z.string().optional().nullable(),
   baseSalary: z.coerce.number().nonnegative(),
-  currencyCode: z.string().min(1).default('USD'),
+  // C-065: بلا عملة = عملة الفرع للموظف الجديد، والعملة المحفوظة عند التعديل.
+  currencyCode: z.string().min(1).optional(),
   salaryPeriod: z.enum(['weekly', 'monthly']).optional().default('monthly'),
   hireDate: z.string().optional().nullable(),
   // TASK 015: تُحفظ فقط إن أُرسلت (undefined = لا تغيير عند التحديث).
@@ -158,7 +161,7 @@ const importExcelBody = z.object({
   periodMonth: z.coerce.number().int().min(1).max(12),
   periodYear: z.coerce.number().int().min(2000).max(2100),
   currencyCode: z.string().min(1),
-  exchangeRateToUsd: z.coerce.number().positive().optional().default(1),
+  exchangeRateToUsd: z.coerce.number().positive().optional(),
   fileName: z.string().min(1),
   workdayHours: z.coerce.number().min(1).max(24).optional().nullable(),
   employeesOnly: z.boolean().optional().default(false),
@@ -223,6 +226,23 @@ function hasAdvancePermission(user: { role: string; permissions: string[]; custo
   return false;
 }
 
+/**
+ * C-065: عملة المسير من عملة موظفيه، وسعره من أسعار الفرع (القيد بالدولار).
+ * عملات مختلفة في مسير واحد تُرفض: المجموع يصير بلا معنى.
+ */
+async function resolveRunCurrency(client: PoolClient, companyId: string, employeeIds: string[]): Promise<{ currency: string; rate: number }> {
+  const res = await client.query<{ currency_code: string }>(
+    `SELECT DISTINCT upper(trim(currency_code)) AS currency_code FROM payroll_employees WHERE company_id=$1 AND id = ANY($2::uuid[]) ORDER BY 1`,
+    [companyId, employeeIds],
+  );
+  const codes = res.rows.map((x) => x.currency_code);
+  if (!codes.length) throw Object.assign(new Error('موظف غير موجود أو لا يتبع الشركة'), { code: 'VALIDATION' });
+  if (codes.length > 1) {
+    throw Object.assign(new Error(`عملات الموظفين مختلفة في المسير نفسه: ${codes.join('، ')}. أنشئ مسيراً لكل عملة.`), { code: 'VALIDATION' });
+  }
+  return { currency: codes[0], rate: await resolvePaymentRateToUsd(client, companyId, codes[0]) };
+}
+
 type EmployeeBody = z.infer<typeof employeeBody>;
 
 /** يتحقق من إعداد القبض: التحويل/التقسيم يتطلبان حساباً بنكياً معرَّفاً بالخزينة ورقم حساب، والتقسيم مبلغ تحويل صالح. */
@@ -284,7 +304,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     );
     const adjByEmp = new Map(adjRes.rows.map((r) => [r.employee_id, Number(r.d)]));
     // رصيد مستورد معتمد لهذه السنة (أساس افتتاحي) يحلّ محلّ الحسبة النظامية للموظف؛ الباقون كما كانوا.
-    const impIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, year]);
+    const impIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='APPROVED'`, [companyId, year]);
+
     const pendIds = await getPool().query<{ employee_id: string }>(`SELECT employee_id FROM employee_leave_balances WHERE company_id=$1 AND year=$2 AND status='PENDING'`, [companyId, year]);
     const pendSet = new Set(pendIds.rows.map((r) => r.employee_id));
     const impMap = new Map<string, Awaited<ReturnType<typeof computeEmployeeLeaveSummary>>>();
@@ -409,7 +430,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.department ?? null,
           d.phone ?? null,
           structure.comprehensive,
-          d.currencyCode,
+          d.currencyCode ?? (await resolveCompanyDefaultCurrency(client, companyId)),
           d.salaryPeriod,
           d.hireDate ?? null,
           d.notes ?? null,
@@ -462,7 +483,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     try {
       await client.query('BEGIN');
       const prior = await client.query<Record<string, string | null>>(
-        `SELECT base_salary, base_share_percent, wage_mode, basic_wage, transport_allowance, other_allowances,
+        `SELECT base_salary, currency_code, base_share_percent, wage_mode, basic_wage, transport_allowance, other_allowances,
                 regularity_incentive, quality_incentive, national_id, insurance_no, nationality, pay_mode,
                 bank_cashbox_id, bank_account_no, split_bank_amount
            FROM payroll_employees WHERE id=$1 AND company_id=$2 FOR UPDATE`,
@@ -519,7 +540,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           d.department ?? null,
           d.phone ?? null,
           structure.comprehensive,
-          d.currencyCode,
+          d.currencyCode ?? pr.currency_code,
           d.salaryPeriod,
           d.hireDate ?? null,
           d.notes ?? null,
@@ -864,11 +885,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
       const cashOnlyAmount = round2(totalRequested - bankAmount);
       const accrualTotal = round2(totalRequested + settledAdvanceTotal);
-      const employeeRate = employee.currency_code.toUpperCase() === 'USD' ? 1 : d.exchangeRateToUsd;
-      if (!employeeRate || employeeRate <= 0) {
-        await client.query('ROLLBACK');
-        return sendError(reply, 400, 'سعر الصرف مطلوب لعملة هذا الموظف', 'VALIDATION');
-      }
+      // C-065: السعر المُرسَل، وإلا سعر الفرع. بلا سعر: رفض برسالة (لا رقم بديل).
+      const employeeRate = await resolvePaymentRateToUsd(client, companyId, employee.currency_code, d.exchangeRateToUsd);
 
       const payrollNo = generateDocumentNo(`PR-EMP-${periodYear}-${periodMonth}`);
       const ins = await client.query<{ id: string; payroll_no: string }>(
@@ -923,7 +941,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           currencyCode: employee.currency_code,
           cashboxId: d.cashboxId,
           userId,
-          exchangeRateToUsd: d.exchangeRateToUsd,
+          exchangeRateToUsd: employeeRate,
         });
       }
       if (bankAmount > 0 && d.bankCashboxId) {
@@ -935,7 +953,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           currencyCode: employee.currency_code,
           cashboxId: d.bankCashboxId,
           userId,
-          exchangeRateToUsd: d.exchangeRateToUsd,
+          exchangeRateToUsd: employeeRate,
         });
       }
 
@@ -1742,7 +1760,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         periodMonth: d.periodMonth,
         periodYear: d.periodYear,
         currencyCode: d.currencyCode,
-        exchangeRateToUsd: d.exchangeRateToUsd,
+        // C-065: موظفون فقط = بلا قيد فلا يلزم سعر؛ وإلا المُرسَل أو سعر الفرع أو رفض.
+        exchangeRateToUsd: d.employeesOnly ? d.exchangeRateToUsd ?? 1 : await resolvePaymentRateToUsd(client, companyId, d.currencyCode, d.exchangeRateToUsd),
         fileName: d.fileName,
         rows: d.rows,
         workdayHours: d.workdayHours ?? null,
@@ -1837,13 +1856,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const runCurrency = await resolveRunCurrency(client, companyId, computedLines.map((l) => l.employeeId));
 
       const ins = await client.query(
         `INSERT INTO payroll_runs (
            company_id, payroll_no, period_month, period_year, status,
            total_base, total_allowances, total_deductions, total_net,
-           currency_code, notes, created_by_user_id
-         ) VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,'USD',$9,$10)
+           currency_code, notes, created_by_user_id, exchange_rate_to_usd
+         ) VALUES ($1,$2,$3,$4,'DRAFT',$5,$6,$7,$8,$11,$9,$10,$12)
          RETURNING id, payroll_no, status, created_at`,
         [
           companyId,
@@ -1856,6 +1876,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           totals.totalNet,
           d.notes ?? null,
           userId,
+          runCurrency.currency,
+          runCurrency.rate,
         ],
       );
 
@@ -1927,6 +1949,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const runCurrency = await resolveRunCurrency(client, companyId, computedLines.map((l) => l.employeeId));
 
       for (const ln of computedLines) {
         const ex = await client.query(`SELECT 1 FROM payroll_employees WHERE id=$1 AND company_id=$2`, [
@@ -1942,7 +1965,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         `UPDATE payroll_runs SET
            period_month=$3, period_year=$4,
            total_base=$5, total_allowances=$6, total_deductions=$7, total_net=$8,
-           notes=$9, updated_at=now(), created_by_user_id=$10
+           notes=$9, updated_at=now(), created_by_user_id=$10,
+           currency_code=$11, exchange_rate_to_usd=$12
          WHERE id=$1 AND company_id=$2`,
         [
           id,
@@ -1955,6 +1979,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           totals.totalNet,
           d.notes ?? null,
           userId,
+          runCurrency.currency,
+          runCurrency.rate,
         ],
       );
       await client.query(`DELETE FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2`, [id, companyId]);
@@ -2085,6 +2111,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       }
       const r = head.rows[0];
       const totalNet = Number(r.total_net);
+      // C-065: سعر واحد لحركة الصندوق والقيد: المُرسَل، وإلا سعر الفرع.
+      const payRate = await resolvePaymentRateToUsd(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
 
       // تقسيم الصرف بين النقد والتحويل البنكي من إعداد كل موظف (أو من مبالغ السطر الصريحة).
       const lineRows = await client.query<{ id: string; net_salary: string; cash_amount: string | null; bank_amount: string | null; pay_mode: string | null; split_bank_amount: string | null }>(
@@ -2124,13 +2152,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       if (cashTotal > 0) {
         await applyPayrollCashOut(client, {
           companyId, payrollRunId: id, payrollNo: r.payroll_no, amount: cashTotal, currencyCode: r.currency_code,
-          cashboxId: cashboxId!, userId, exchangeRateToUsd: parsed.data.exchangeRateToUsd,
+          cashboxId: cashboxId!, userId, exchangeRateToUsd: payRate,
         });
       }
       if (bankTotal > 0) {
         await applyPayrollCashOut(client, {
           companyId, payrollRunId: id, payrollNo: r.payroll_no, amount: bankTotal, currencyCode: r.currency_code,
-          cashboxId: bankCashboxId!, userId, exchangeRateToUsd: parsed.data.exchangeRateToUsd,
+          cashboxId: bankCashboxId!, userId, exchangeRateToUsd: payRate,
         });
       }
 
@@ -2164,7 +2192,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         currencyCode: r.currency_code,
         cashboxId: (cashboxId ?? bankCashboxId)!,
         userId,
-        exchangeRateToUsd: parsed.data.exchangeRateToUsd,
+        exchangeRateToUsd: payRate,
         bank: bankTotal > 0 ? { amount: bankTotal, cashboxId: bankCashboxId! } : null,
         advanceSettlementAmount: runAdvAmt,
       });
