@@ -114,9 +114,43 @@ async function matchingOrderLines(db: PoolClient, company: string, orderId: stri
 }
 
 /** يُسند أتواب الحجز غير المسندة لأسطر الأوردر المطابقة المؤكدة فقط (لا إسناد ولا تخمين سعر عند عدم التطابق أو التباس السعر). */
-async function autoAssignRollsToOrderLines(db: PoolClient, company: string, res: Record<string, any>) {
+async function autoAssignRollsToOrderLines(
+  db: PoolClient,
+  company: string,
+  res: Record<string, any>,
+  opts: { skipManuallyUnlinked?: boolean } = {},
+) {
   if (!res.customer_order_id) return 0;
-  const rolls = (await db.query('SELECT roll_id FROM stock_reservation_rolls WHERE reservation_id=$1 AND removed_at IS NULL AND sold_at IS NULL AND order_line_id IS NULL ORDER BY seq', [res.id])).rows;
+  const rolls = (
+    await db.query(
+      `SELECT rr.roll_id
+         FROM stock_reservation_rolls rr
+        WHERE rr.company_id=$1
+          AND rr.reservation_id=$2
+          AND rr.removed_at IS NULL
+          AND rr.sold_at IS NULL
+          AND rr.order_line_id IS NULL
+          AND (
+            NOT $3::boolean
+            OR COALESCE((
+              SELECT e.event_type = 'ROLL_LINE_ASSIGNED' AND (e.details->>'after') IS NULL
+                FROM stock_reservation_events e
+               WHERE e.company_id=$1
+                 AND e.reservation_id=$2
+                 AND e.created_at >= rr.added_at
+                 AND (
+                   (e.event_type = 'ROLL_LINE_ASSIGNED' AND e.details->>'rollId' = rr.roll_id::text)
+                   OR (e.event_type IN ('ROLLS_ADDED', 'ROLLS_REMOVED') AND (e.details->'rollIds') @> to_jsonb(rr.roll_id::text))
+                   OR e.event_type IN ('ORDER_LINKED', 'ORDER_RELINKED', 'ORDER_UNLINKED')
+                 )
+               ORDER BY e.created_at DESC, e.id DESC
+               LIMIT 1
+            ), false) = false
+          )
+        ORDER BY rr.seq`,
+      [company, res.id, Boolean(opts.skipManuallyUnlinked)],
+    )
+  ).rows;
   let n = 0;
   for (const r of rolls) {
     const m = await matchingOrderLines(db, company, res.customer_order_id, r.roll_id);
@@ -132,7 +166,7 @@ async function autoAssignRollsToOrderLines(db: PoolClient, company: string, res:
       if (new Set(pool.map((x) => x.price)).size > 1) continue;
       pick = pool[0].id;
     }
-    await db.query('UPDATE stock_reservation_rolls SET order_line_id=$3 WHERE reservation_id=$1 AND roll_id=$2 AND removed_at IS NULL', [res.id, r.roll_id, pick]);
+    await db.query('UPDATE stock_reservation_rolls SET order_line_id=$3 WHERE company_id=$1 AND reservation_id=$2 AND roll_id=$4 AND removed_at IS NULL', [company, res.id, pick, r.roll_id]);
     n++;
   }
   return n;
@@ -687,8 +721,12 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
   const res = await loadForUpdate(db, company, id);
   if (res.status === 'DRAFT') fail('أكّد الحجز أولاً ثم أرسله للمحاسبة', 'INVALID_STATE');
   if (!['RESERVED', 'RETURNED', 'PARTIALLY_SOLD'].includes(res.status)) fail('لا يمكن الإرسال للمحاسبة في هذه الحالة', 'INVALID_STATE');
+  let overOrder: boolean | undefined;
   if (res.customer_order_id) {
-    await autoAssignRollsToOrderLines(db, company, res);
+    const linked = await autoAssignRollsToOrderLines(db, company, res, { skipManuallyUnlinked: true });
+    if (linked > 0) {
+      overOrder = (await checkOverOrder(db, company, res.customer_order_id, true)).over;
+    }
   }
   const rolls = (await db.query(
     `SELECT rr.roll_id, rr.order_line_id, fr.barcode
@@ -724,7 +762,14 @@ export async function sendToAccounting(db: PoolClient, company: string, user: st
   }
   const changes = res.status === 'RETURNED' ? await warehouseChangesSince(db, id) : null;
   await touch(db, company, user, id, `status='PENDING_PRICING',sales_invoice_id=$3,sent_to_accounting_at=clock_timestamp(),sent_to_accounting_by=$4`, [invoiceId, user]);
-  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', { invoiceId, invoiceNo, rolls: rolls.length, warehouseChanges: changes, ...(unlinkedRollBarcodes.length ? { unlinkedRollBarcodes } : {}) });
+  await logEvent(db, company, user, id, 'SENT_TO_ACCOUNTING', {
+    invoiceId,
+    invoiceNo,
+    rolls: rolls.length,
+    warehouseChanges: changes,
+    ...(overOrder !== undefined ? { overOrder } : {}),
+    ...(unlinkedRollBarcodes.length ? { unlinkedRollBarcodes } : {}),
+  });
   const changeText = changes ? `تعديلات المخزن: أُزيل ${changes.removed.length} · أُضيف ${changes.added.length} (يحتاج تسعيراً)${changes.removed.length ? ` · المُزال: ${changes.removed.join('، ')}` : ''}${changes.added.length ? ` · المُضاف: ${changes.added.join('، ')}` : ''}` : null;
   const noteParts = [changeText, warning].filter(Boolean);
   if (noteParts.length) await db.query('INSERT INTO stock_reservation_notes(company_id,reservation_id,body,user_id) VALUES($1,$2,$3,$4)', [company, id, noteParts.join(' · '), user]);

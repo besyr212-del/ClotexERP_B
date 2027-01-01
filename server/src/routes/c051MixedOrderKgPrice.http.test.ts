@@ -288,6 +288,80 @@ test('C-051: mixed meter + kg order transfers both meter and kg prices to reserv
     assert.equal(Number(commDraft.lines[0].unit_price), 9.5);
     assert.equal(Number(commDraft.header.total_amount), 114);
 
+    // 5) توب كيلو فُكّ ربطه يدوياً (ROLL_LINE_ASSIGNED بقيمة after=null) ثم أُرسل للمحاسبة: يبقى بلا سطر وبسعر 0 مع تنبيه
+    const rollManualUnlink = (
+      await q(
+        `INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,actual_weight_kg,unit_cost,currency_code,status,entry_basis)
+         VALUES ($1,'BC-MANUAL-UNLINK-KG',$2,$3,$4,5,5,3,'USD','AVAILABLE','WEIGHT') RETURNING id`,
+        [co, itemKgCommercial, colorBlack, wh],
+      )
+    )[0].id as string;
+    const resManualUnlink = (
+      await call('POST', '/api/stock-reservations', {
+        customerId: cu,
+        customerOrderId: orderComm.id,
+        warehouseId: wh,
+        rollIds: [rollManualUnlink],
+        confirm: true,
+        allowOverOrder: true,
+      })
+    ).data;
+    await call('PATCH', `/api/stock-reservations/order-link/${resManualUnlink.id}/roll`, {
+      rollId: rollManualUnlink,
+      orderLineId: null,
+    });
+    const sentManualUnlink = (await call('POST', `/api/stock-reservations/send/${resManualUnlink.id}`, {})).data;
+    assert.deepEqual(sentManualUnlink.unlinkedRollBarcodes, ['BC-MANUAL-UNLINK-KG']);
+    assert.ok(
+      typeof sentManualUnlink.warning === 'string' && sentManualUnlink.warning.includes('BC-MANUAL-UNLINK-KG'),
+      `expected warning containing BC-MANUAL-UNLINK-KG, got: ${String(sentManualUnlink.warning)}`,
+    );
+    const [manualUnlinkRow] = await q(
+      'SELECT order_line_id FROM stock_reservation_rolls WHERE company_id=$1 AND reservation_id=$2 AND roll_id=$3 AND removed_at IS NULL',
+      [co, resManualUnlink.id, rollManualUnlink],
+    );
+    assert.equal(manualUnlinkRow.order_line_id, null, 'Manually unlinked roll must stay unlinked on sendToAccounting');
+    const manualUnlinkDraft = (await call('GET', `/api/sales-invoices/${sentManualUnlink.invoiceId}`)).data;
+    assert.equal(manualUnlinkDraft.lines[0].customer_order_line_id, null);
+    assert.equal(Number(manualUnlinkDraft.lines[0].unit_price), 0, 'Manually unlinked roll must keep price 0');
+
+    // 6) توب كيلو لم يُربط سابقاً بسبب الخلل القديم (order_line_id=NULL بلا إجراء فك يدوي): يُربط عند الإرسال ويأخذ سعره ويُسجَّل overOrder في SENT_TO_ACCOUNTING
+    const rollLegacyUnlinked = (
+      await q(
+        `INSERT INTO fabric_rolls(company_id,barcode,item_id,color_id,warehouse_id,length_m,actual_weight_kg,unit_cost,currency_code,status,entry_basis)
+         VALUES ($1,'BC-LEGACY-BUG-KG',$2,$3,$4,6,6,3,'USD','AVAILABLE','WEIGHT') RETURNING id`,
+        [co, itemKgCommercial, colorBlack, wh],
+      )
+    )[0].id as string;
+    const resLegacyBug = (
+      await call('POST', '/api/stock-reservations', {
+        customerId: cu,
+        customerOrderId: orderComm.id,
+        warehouseId: wh,
+        rollIds: [rollLegacyUnlinked],
+        confirm: true,
+        allowOverOrder: true,
+      })
+    ).data;
+    // محاكاة حجز أُنشئ قبل تصليح C-051 حيث بقي order_line_id فارغاً دون فك يدوي
+    await q(
+      'UPDATE stock_reservation_rolls SET order_line_id=NULL WHERE company_id=$1 AND reservation_id=$2 AND roll_id=$3',
+      [co, resLegacyBug.id, rollLegacyUnlinked],
+    );
+    const sentLegacyBug = (await call('POST', `/api/stock-reservations/send/${resLegacyBug.id}`, {})).data;
+    assert.equal(sentLegacyBug.warning, null, 'Legacy unlinked roll must auto-link without warning');
+    assert.deepEqual(sentLegacyBug.unlinkedRollBarcodes, []);
+    const legacyDraft = (await call('GET', `/api/sales-invoices/${sentLegacyBug.invoiceId}`)).data;
+    assert.equal(Number(legacyDraft.lines[0].unit_price), 9.5, 'Legacy unlinked roll must receive order price 9.5');
+    assert.ok(legacyDraft.lines[0].customer_order_line_id, 'Legacy unlinked roll must link to order line');
+    const [sentEv] = await q(
+      `SELECT details FROM stock_reservation_events
+        WHERE company_id=$1 AND reservation_id=$2 AND event_type='SENT_TO_ACCOUNTING'
+        ORDER BY created_at DESC LIMIT 1`,
+      [co, resLegacyBug.id],
+    );
+    assert.equal(sentEv.details.overOrder, true, 'SENT_TO_ACCOUNTING must record overOrder when sendToAccounting links rolls');
+
     setPoolOverrideForTests(null);
   } finally {
     await db.query('ROLLBACK').catch(() => undefined);
