@@ -35,6 +35,7 @@
   "party.resolveSupplierFailed": "تعذر ربط هذا المورّد كعميل — حاولي مرة أخرى",
   "party.loadingBalance": "جاري تحميل الرصيد...",
   "party.previousBalance": "الرصيد السابق: {{amount}} ({{status}})",
+  "party.balanceUnavailable": "تعذّر عرض الرصيد",
   "party.debtor": "مدين",
   "party.creditor": "دائن",
   "party.zeroBalance": "رصيد صفري",

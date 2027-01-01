@@ -35,6 +35,7 @@
   "party.resolveSupplierFailed": "Bu tedarikçi müşteri olarak bağlanamadı — tekrar deneyin",
   "party.loadingBalance": "Bakiye yükleniyor...",
   "party.previousBalance": "Önceki bakiye: {{amount}} ({{status}})",
+  "party.balanceUnavailable": "Bakiye görüntülenemedi",
   "party.debtor": "Borçlu",
   "party.creditor": "Alacaklı",
   "party.zeroBalance": "Sıfır bakiye",

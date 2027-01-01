@@ -68,7 +68,15 @@ import {
   confirmPurchaseInvoice,
 } from '../../lib/api/purchaseInvoicesApi';
 import type { PurchaseInvoiceCreatePayload } from '../../lib/api/purchaseInvoicesApi';
-import { getCustomerStatement } from '../../lib/api/partyStatementsApi';
+import {
+  getCustomerStatementByCurrency,
+  getSupplierStatementByCurrency,
+} from '../../lib/api/partyStatementsApi';
+import {
+  buildPartyPreviousBalanceView,
+  extractBalancesByCurrency,
+  partyBalanceToneColorClass,
+} from '../../lib/invoices/partyPreviousBalance';
 import { focusNextFormControl } from '../../lib/forms/enterNavigation';
 import { useToast } from '../../components/NonBlockingToast';
 import { InvoiceSaveActionsModal } from '../../components/invoices/InvoiceSaveActionsModal';
@@ -605,8 +613,11 @@ export const InvoiceForm = () => {
   const [salesEditBlockReason, setSalesEditBlockReason] = useState<string | null>(null);
   const [purchaseEditBlockReason, setPurchaseEditBlockReason] = useState<string | null>(null);
   const [savedInvoiceActions, setSavedInvoiceActions] = useState<{ invoice: Invoice; partyName: string } | null>(null);
-  const [partyStatementBalance, setPartyStatementBalance] = useState<number | null>(null);
-  const [partyStatementBalanceLoading, setPartyStatementBalanceLoading] = useState(false);
+  const [partyBalanceState, setPartyBalanceState] = useState<{
+    key: string;
+    balances: Record<string, number> | null;
+    failed: boolean;
+  }>({ key: '', balances: null, failed: false });
 
   // ── حفظ تلقائي للمسودة (محلي + خادم) للفاتورة الجديدة فقط؛ لا يُنشئ مستنداً ولا يمسّ المخزون/المحاسبة ──
   const invoiceDraftSnapshot = {
@@ -928,29 +939,6 @@ export const InvoiceForm = () => {
   ]);
 
   useEffect(() => {
-    if (!isSales || !partyId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(partyId)) {
-      setPartyStatementBalance(null);
-      setPartyStatementBalanceLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setPartyStatementBalanceLoading(true);
-    void (async () => {
-      try {
-        const res = await getCustomerStatement(partyId, { toDate: date });
-        if (!cancelled) setPartyStatementBalance(Number(res.data.totals.closingBalance || 0));
-      } catch {
-        if (!cancelled) setPartyStatementBalance(null);
-      } finally {
-        if (!cancelled) setPartyStatementBalanceLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isSales, partyId, date]);
-
-  useEffect(() => {
     const code = String(currency || 'USD').trim().toUpperCase();
     if (code === 'USD') {
       setExchangeRateToUsd('1');
@@ -1178,13 +1166,10 @@ export const InvoiceForm = () => {
     [isSales, mergedSalesPartyOptions, supplierSource],
   );
 
-  const partyBalance = isSales && partyStatementBalance != null
-    ? partyStatementBalance
-    : selectedParty && 'balance' in selectedParty
-      ? Number(selectedParty.balance)
-      : 0;
-  const balanceText = partyBalance > 0 ? t('party.debtor') : partyBalance < 0 ? t('party.creditor') : t('party.zeroBalance');
-  const balanceColor = partyBalance > 0 ? 'text-rose-500' : partyBalance < 0 ? 'text-emerald-500' : 'text-slate-500';
+  const resolvedPartySide: 'customer' | 'supplier' =
+    !isSales || (selectedParty as { partyKind?: string } | undefined)?.partyKind === 'supplier'
+      ? 'supplier'
+      : 'customer';
 
   const summary = useMemo(
     () =>
@@ -2452,6 +2437,48 @@ export const InvoiceForm = () => {
   useEffect(() => { void fetchMe().then(setPermUser).catch(() => setPermUser(null)); }, []);
   // بيع وشراء: من لا يملك التسعير (محاسب/مدير أو «تسعير» بالمصفوفة) يحفظ مسودة بلا أسعار تظهر للمحاسب بإشعار.
   const canPostInvoice = canPriceUser(permUser, isSales ? 'sales.invoices' : 'purchases.invoices');
+  const balanceTargetKey = `${resolvedPartySide}:${partyId}:${date}`;
+  useEffect(() => {
+    if (!canPostInvoice || !partyId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(partyId)) {
+      setPartyBalanceState({ key: balanceTargetKey, balances: null, failed: true });
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const fetchStmt =
+          resolvedPartySide === 'customer'
+            ? getCustomerStatementByCurrency
+            : getSupplierStatementByCurrency;
+        const res = await fetchStmt(partyId, { period: 'full', toDate: date });
+        if (!cancelled) {
+          setPartyBalanceState({
+            key: balanceTargetKey,
+            balances: extractBalancesByCurrency(res.data.byCurrency),
+            failed: false,
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setPartyBalanceState({ key: balanceTargetKey, balances: null, failed: true });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canPostInvoice, resolvedPartySide, partyId, date, balanceTargetKey]);
+
+  const isPartyBalanceReady = partyBalanceState.key === balanceTargetKey;
+  const partyBalanceView = isPartyBalanceReady
+    ? buildPartyPreviousBalanceView({
+        side: resolvedPartySide,
+        invoiceCurrency: currency,
+        balancesByCurrency: partyBalanceState.balances,
+        zeroBalanceLabel: t('party.zeroBalance'),
+      })
+    : null;
   // تعديل فاتورة محفوظة: مباشر لمن يملكه، وإلا بإذن المسؤول (طلب عبر الدردشة، يُستهلك مرة واحدة).
   const editDirect = canEditDirectUser(permUser, isSales ? 'sales.invoices' : 'purchases.invoices');
   const [editGrantOk, setEditGrantOk] = useState(false);
@@ -3638,13 +3665,36 @@ export const InvoiceForm = () => {
   ) : null;
 
   const partyBalanceLine = partyId && selectedParty && (canPostInvoice || isSales) ? (
-    <div className="flex flex-wrap items-center gap-x-3">
-      {canPostInvoice && <p className={`text-xs font-bold font-mono px-0.5 ${balanceColor}`}>
-        {partyStatementBalanceLoading
-          ? t('party.loadingBalance')
-          : t('party.previousBalance', { amount: Math.abs(partyBalance).toFixed(2), status: balanceText })}
-      </p>}
-      {isSales && <PartyStatementButton side="customer" partyId={partyId} name={selectedParty.name} />}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {canPostInvoice && (
+        !isPartyBalanceReady ? (
+          <p className="text-xs font-bold font-mono px-0.5 text-slate-500">
+            {t('party.loadingBalance')}
+          </p>
+        ) : partyBalanceState.failed || !partyBalanceView ? (
+          <p className="text-xs font-bold font-mono px-0.5 text-amber-600" role="status">
+            {t('party.balanceUnavailable')}
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-bold font-mono px-0.5">
+            <span className={partyBalanceToneColorClass(partyBalanceView.primary.tone)}>
+              {t('party.previousBalance', {
+                amount: partyBalanceView.primary.formattedAmount,
+                status: partyBalanceView.primary.statusText,
+              })}
+            </span>
+            {partyBalanceView.otherNonZero.map((other) => (
+              <span
+                key={other.currency}
+                className={partyBalanceToneColorClass(other.tone)}
+              >
+                · <bdi dir="ltr">{other.formattedAmount}</bdi> ({other.statusText})
+              </span>
+            ))}
+          </div>
+        )
+      )}
+      {isSales && <PartyStatementButton side={resolvedPartySide} partyId={partyId} name={selectedParty.name} />}
     </div>
   ) : null;
 
