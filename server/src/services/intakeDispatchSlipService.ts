@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { createPurchaseInvoice, confirmPurchaseInvoice } from './purchaseInvoiceService.js';
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
 import { todayYmd, assertMovementDateNotFuture } from '../utils/businessDate.js';
-import { commercialItemCodeSql } from '../utils/commercialItemCode.js';
+import { commercialItemCode, commercialItemCodeSql } from '../utils/commercialItemCode.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { generateBarcode, calcWeight } from '../utils/rollHelpers.js';
 import { resolveEntryStage, StageMismatchError } from '../utils/fabricStageResolve.js';
@@ -437,6 +437,8 @@ type SlipInvoiceSourceLine = {
   weight_kg: string | null;
   item_id: string;
   item_name: string;
+  internal_code?: string | null;
+  supplier_code?: string | null;
   warehouse_id: string;
 };
 
@@ -458,6 +460,8 @@ export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
     }
     const asPriced = cents(quantity * price) === net;
     const isKgRoll = l.entry_basis === 'WEIGHT';
+    const designCode = commercialItemCode(l.internal_code ?? null, l.supplier_code ?? null);
+    const noteMeta = asPriced && byKg === isKgRoll ? {} : { note: `${billed} ${byKg ? 'كغ' : 'م'} × ${price}` };
     return {
       fabricRollId: l.fabric_roll_id,
       fabricItemId: l.item_id,
@@ -469,7 +473,7 @@ export function slipInvoiceAmounts(rows: SlipInvoiceSourceLine[]) {
       unitPrice: asPriced ? price : quantity > 0 ? Math.ceil((net / quantity) * 10000 - 1e-6) / 10000 : 0,
       lineTotal: net,
       // الوصف اسم الخامة فقط (تعديل الفاتورة يقرأ الخامة منه)، وتفصيل التسعير ملاحظة على السطر
-      metadata: asPriced && byKg === isKgRoll ? {} : { note: `${billed} ${byKg ? 'كغ' : 'م'} × ${price}` },
+      metadata: { ...(designCode ? { designCode } : {}), ...noteMeta },
     };
   });
   const totalAmount = cents(lines.reduce((sum, l) => sum + l.lineTotal, 0));
@@ -527,7 +531,8 @@ export async function createPurchaseInvoiceFromDispatchSlip(
 
   const linesRes = await client.query<SlipInvoiceSourceLine>(
     `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
-            fr.entry_basis, fr.length_m, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS weight_kg, fr.item_id, fi.name AS item_name, fr.warehouse_id
+            fr.entry_basis, fr.length_m, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS weight_kg,
+            fr.item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fr.warehouse_id
        FROM intake_dispatch_slip_lines l
        JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
        JOIN fabric_items fi ON fi.id = fr.item_id

@@ -189,11 +189,23 @@ export function buildInvoiceFormLineDraftsFromDbLines(lines: Record<string, unkn
     const priceNum = numFromDb(l.unit_cost ?? l.unit_price);
     const colorCode = stringFromMeta(meta, ['colorCode']) || String(l.roll_color_code ?? '').trim();
     const colorName = stringFromMeta(meta, ['colorName']) || String(l.roll_color_name ?? '').trim();
+    const rawQrPayload = stringFromMeta(meta, ['rawQrPayload']) || '';
+    const storedDesignCode = stringFromMeta(meta, ['designCode', 'dsamNumber']);
+    const supplierMaterialCode =
+      stringFromMeta(meta, ['supplierMaterialCode', 'supplierCode', 'supplier_code_item']) ||
+      String(l.item_supplier_code ?? '').trim();
+    const itemInternalCode = displayItemCode(String(l.item_internal_code ?? '').trim());
     return {
       unit: isKgLine ? 'kg' : 'meter',
       orderReferencePrice:optionalNumFromDb(meta.orderReferencePrice)??undefined,
       materialName,
-      dsamNumber: stringFromMeta(meta, ['designCode', 'dsamNumber'], cutBarcode ? displayItemCode(String(l.item_internal_code ?? '').trim()) : ''),
+      dsamNumber:
+        storedDesignCode ||
+        resolveDisplayMaterialCode({
+          internalCode: itemInternalCode,
+          supplierCode: supplierMaterialCode,
+          rawQrPayload: rawQrPayload || undefined,
+        }),
       rollNo,
       colorCode,
       colorName,

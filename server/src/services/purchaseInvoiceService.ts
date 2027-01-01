@@ -2137,7 +2137,7 @@ async function syncExistingPurchaseRoll(
   const untouched = (value: string, savedValue: unknown, current: string | null) => same(cleanText(savedValue) || current, value);
   const savedItemUntouched = Boolean(savedLine)
     && untouched(materialName, cleanText(saved.materialName ?? saved.fabricName) || savedLine?.description, roll.item_name)
-    && (same(cleanText(saved.designCode ?? saved.dsamNumber ?? saved.articleCode), cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode)));
+    && untouched(cleanText(meta.designCode ?? meta.dsamNumber ?? meta.articleCode), saved.designCode ?? saved.dsamNumber ?? saved.articleCode, commercialItemCode(roll.internal_code, roll.supplier_code));
   const savedColorUntouched = colorUntouched ?? (savedItemUntouched
     && untouched(colorName, saved.colorName ?? saved.fabricColor, roll.color_name)
     && untouched(colorCode, saved.colorCode, roll.color_code));
