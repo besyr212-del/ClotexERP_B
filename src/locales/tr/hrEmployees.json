@@ -82,5 +82,18 @@
   "filters.hiredTo": "İşe giriş bitiş",
   "filters.count": "{{total}} çalışandan {{shown}} gösteriliyor",
   "filters.reset": "Filtreleri temizle",
-  "table.hireDate": "İşe giriş tarihi"
+  "table.hireDate": "İşe giriş tarihi",
+  "table.gender": "Cinsiyet",
+  "modal.fields.gender": "Cinsiyet",
+  "gender.MALE": "Erkek",
+  "gender.FEMALE": "Kadın",
+  "modal.tabs.data": "Çalışan Bilgileri",
+  "modal.tabs.leave": "İzin Bakiyesi ve Kaydı",
+  "modal.recordWageChange": "Ücret değişikliği kaydet (yıllık artış / maaş düzenlemesi)",
+  "wageChangeType.INITIAL": "Başlangıç ücreti",
+  "wageChangeType.ANNUAL_INCREASE": "Yıllık artış",
+  "wageChangeType.ADJUSTMENT": "Maaş düzenlemesi",
+  "wageChangeType.IMPORT": "İçe aktarım",
+  "wageChangeType.OTHER": "Düzenleme",
+  "modal.wageNotYetApplied": "Geçerlilik tarihi henüz gelmedi"
 }

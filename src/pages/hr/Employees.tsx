@@ -402,7 +402,7 @@ export function Employees() {
                 <th className="p-3 text-start">{t('table.factory')}</th>
                 <th className="p-3 text-start">{t('table.department')}</th>
                 <th className="p-3 text-start">{t('table.jobTitle')}</th>
-                <th className="p-3 text-start">{t('table.gender', { defaultValue: 'النوع' })}</th>
+                <th className="p-3 text-start">{t('table.gender')}</th>
                 <th className="p-3 text-start">{t('table.category')}</th>
                 <th className="p-3 text-start">{t('table.hireDate')}</th>
                 <th className="p-3 text-start">{t('table.fingerprintCode')}</th>
@@ -419,7 +419,7 @@ export function Employees() {
                   <td className="p-3">{emp.factory || '—'}</td>
                   <td className="p-3">{emp.department || '—'}</td>
                   <td className="p-3">{emp.job_title || '—'}</td>
-                  <td className="p-3">{emp.gender === 'MALE' ? 'ذكر' : emp.gender === 'FEMALE' ? 'أنثى' : '—'}</td>
+                  <td className="p-3">{emp.gender === 'MALE' ? t('gender.MALE') : emp.gender === 'FEMALE' ? t('gender.FEMALE') : '—'}</td>
                   <td className="p-3">{emp.category || '—'}</td>
                   <td className="p-3 text-xs" dir="ltr">{emp.hire_date ? emp.hire_date.slice(0, 10) : '—'}</td>
                   <td className="p-3 font-mono text-xs">{emp.fingerprint_code || '—'}</td>
@@ -467,7 +467,7 @@ export function Employees() {
             </div>
             {editingId && (
               <div className="flex gap-1 border-b border-slate-200 px-5 pt-2">
-                {([['data', 'بيانات الموظف'], ['leave', 'رصيد وسجل الإجازات']] as const).map(([k, label]) => (
+                {([['data', t('modal.tabs.data')], ['leave', t('modal.tabs.leave')]] as const).map(([k, label]) => (
                   <button key={k} type="button" onClick={() => setProfileTab(k)} className={`rounded-t-lg px-4 py-2 text-sm font-bold ${profileTab === k ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-slate-500'}`}>{label}</button>
                 ))}
               </div>
@@ -514,11 +514,11 @@ export function Employees() {
                 <Field label={t('modal.fields.hireDate')}>
                   <DateInput value={form.hireDate} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} className={inputCls} />
                 </Field>
-                <Field label={t('modal.fields.gender', { defaultValue: 'النوع' })}>
+                <Field label={t('modal.fields.gender')}>
                   <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as '' | 'MALE' | 'FEMALE' })} className={inputCls}>
                     <option value="">—</option>
-                    <option value="MALE">ذكر</option>
-                    <option value="FEMALE">أنثى</option>
+                    <option value="MALE">{t('gender.MALE')}</option>
+                    <option value="FEMALE">{t('gender.FEMALE')}</option>
                   </select>
                 </Field>
                 <Field label={t('modal.fields.birthDate')}>
@@ -592,7 +592,7 @@ export function Employees() {
                       onClick={() => { const emp = employees.find((x) => x.id === editingId); if (emp) setWageChangeFor(emp); }}
                       className="mt-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-100"
                     >
-                      تسجيل تغيير أجر (زيادة سنوية / تعديل راتب)
+                      {t('modal.recordWageChange')}
                     </button>
                   )}
                 </div>
@@ -652,8 +652,8 @@ export function Employees() {
                         <span>{h.previous_wage != null ? `${Number(h.previous_wage).toLocaleString()} ← ` : ''}{Number(h.base_salary).toLocaleString()}</span>
                       </div>
                       <div className="mt-1 text-xs font-bold text-indigo-700">
-                        {({ INITIAL: 'أجر البداية', ANNUAL_INCREASE: 'زيادة سنوية', ADJUSTMENT: 'تعديل راتب', IMPORT: 'استيراد', OTHER: 'تعديل' } as Record<string, string>)[h.change_type ?? 'OTHER']}
-                        {h.applied_at == null && (h.change_type === 'ANNUAL_INCREASE' || h.change_type === 'ADJUSTMENT') && <span className="ms-2 rounded bg-amber-100 px-1.5 text-amber-800">لم يحن تاريخ سريانه بعد</span>}
+                        {t(`wageChangeType.${h.change_type ?? 'OTHER'}`, { defaultValue: t('wageChangeType.OTHER') })}
+                        {h.applied_at == null && (h.change_type === 'ANNUAL_INCREASE' || h.change_type === 'ADJUSTMENT') && <span className="ms-2 rounded bg-amber-100 px-1.5 text-amber-800">{t('modal.wageNotYetApplied')}</span>}
                       </div>
                       {h.notes && <div className="mt-1 text-xs text-slate-500">{h.notes}</div>}
                       {h.created_by && <div className="mt-1 text-xs text-slate-400">{t('modal.wageHistoryBy')}: {h.created_by}</div>}

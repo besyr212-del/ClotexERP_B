@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18n from '../i18n/config';
 import { useUnsavedChanges } from './smartBack';
 import { isUnloadApproved } from './workspace/dirtyTabs';
 import { WINDOW_ID } from './liveSync';
@@ -6,6 +8,9 @@ import {
   completeEntryDraft, discardEntryDraft, getEntryDraft, listEntryDrafts, saveEntryDraft,
   type EntryDraftKind, type EntryDraftSummary,
 } from './api/entryDraftsApi';
+import { localizeServerDraftTitle } from './serverDraftI18n';
+
+export { localizeServerDraftTitle };
 
 /**
  * حفظ تلقائي عام للمسودات (محلي + خادم) لأي نموذج إدخال طويل:
@@ -126,7 +131,7 @@ export function useServerDraft<T extends Record<string, unknown>>(opts: {
   }, [localOffers, serverOffers]);
 
   const restoreOffer = useCallback(async (o: DraftOffer<T>) => {
-    if (o.elsewhere && !window.confirm('هذه المسودة مفتوحة الآن في نافذة/جهاز آخر. الاستكمال هنا ينقل التحرير إليك. متابعة؟')) return;
+    if (o.elsewhere && !window.confirm(i18n.t('serverDraft.confirmTakeOver', { ns: 'common' }))) return;
     const localNewer = o.local && (!o.server || (o.local.baseVersion ?? 0) >= o.server.version);
     if (localNewer && o.local) { applyRestore(o.local.draftId, o.local.baseVersion ?? 0, o.local.data); return; }
     if (o.server) { const d = await getEntryDraft(o.server.id); const payload = d.payload as unknown as { data?: T }; if (payload?.data) applyRestore(o.server.id, d.version, payload.data); }
@@ -149,8 +154,9 @@ export function useServerDraft<T extends Record<string, unknown>>(opts: {
     try { const d = await getEntryDraft(idRef.current); const p = d.payload as unknown as { data?: T }; if (p?.data) applyRestore(idRef.current, d.version, p.data); } catch { /* */ }
   }, [applyRestore]);
 
+  const { t } = useTranslation('common');
   // رجوع/مغادرة بينما المسودة لم تُحفظ على الخادم بعد: تحذير موحّد.
-  useUnsavedChanges(enabled && hasContent && ['saving', 'offline', 'failed', 'stale', 'elsewhere'].includes(state), 'مسودة هذه الشاشة لم تُحفظ على الخادم بعد. هل تريد المغادرة؟');
+  useUnsavedChanges(enabled && hasContent && ['saving', 'offline', 'failed', 'stale', 'elsewhere'].includes(state), t('serverDraft.unsavedLeaveConfirm'));
   return { state, lastSavedAt, justSynced, offers, restoreOffer, discardOffer, finish, takeOver, loadServerCopy, draftId };
 }
 
@@ -160,12 +166,15 @@ type Draft<T extends Record<string, unknown>> = ReturnType<typeof useServerDraft
 export function DraftOffersMenuButton<T extends Record<string, unknown>>({
   draft,
   hasContent,
-  label = 'مسودة',
+  label,
 }: {
   draft: Draft<T>;
   hasContent: boolean;
   label?: string;
 }) {
+  const { t, i18n: activeI18n } = useTranslation('common');
+  const isTr = (activeI18n.language ?? '').startsWith('tr');
+  const resolvedLabel = label ?? t('serverDraft.defaultLabel');
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -184,7 +193,7 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
   if (hasContent || draft.offers.length === 0) return null;
 
   return (
-    <div className="relative inline-flex" dir="rtl">
+    <div className="relative inline-flex" dir={isTr ? 'ltr' : 'rtl'}>
       <button
         type="button"
         data-testid="draft-offers-trigger"
@@ -193,7 +202,7 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
         aria-haspopup="dialog"
         className="inline-flex items-center gap-1.5 rounded-[9px] border border-[#D9CEF0] bg-[#F4F1FA] px-3 py-2 text-xs font-semibold text-[#54349A] transition hover:bg-[#EAE3F6]"
       >
-        <span>مسودات غير مكتملة</span>
+        <span>{t('serverDraft.incompleteDrafts')}</span>
         <span className="rounded-full bg-[#54349A] px-1.5 py-0.5 text-[10px] font-bold text-white cx-tabular">
           {draft.offers.length}
         </span>
@@ -205,18 +214,18 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="مسودات غير مكتملة"
+            aria-label={t('serverDraft.incompleteDrafts')}
             data-testid="draft-offers-popover"
-            className="absolute left-0 top-[calc(100%+8px)] z-[100] w-[360px] max-w-[90vw] rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl"
+            className={`absolute ${isTr ? 'right-0' : 'left-0'} top-[calc(100%+8px)] z-[100] w-[360px] max-w-[90vw] rounded-[12px] border border-[#E5E3EB] bg-white p-3 shadow-xl`}
           >
             <div className="mb-2 flex items-center justify-between border-b border-[#EFEDF4] pb-2">
-              <p className="text-xs font-bold text-[#242333]">مسودات غير مكتملة ({draft.offers.length})</p>
+              <p className="text-xs font-bold text-[#242333]">{t('serverDraft.incompleteDraftsCount', { count: draft.offers.length })}</p>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 className="rounded-md px-1.5 py-0.5 text-xs text-[#68657A] hover:bg-[#F4F3F8]"
               >
-                إغلاق
+                {t('serverDraft.close')}
               </button>
             </div>
             <div className="max-h-64 space-y-2 overflow-y-auto custom-scrollbar">
@@ -226,11 +235,11 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
                   data-testid="draft-offer"
                   className="rounded-[9px] border border-[#E5E3EB] bg-[#F8F8FA] p-2.5 text-xs"
                 >
-                  <p className="font-semibold text-[#242333]">{o.title || label}</p>
+                  <p className="font-semibold text-[#242333]">{localizeServerDraftTitle(o.title, resolvedLabel, activeI18n.language)}</p>
                   <p className="mt-0.5 text-[11px] text-[#68657A] cx-tabular">
-                    {o.rollCount ? `${o.rollCount} سطر · ` : ''}
-                    {new Date(o.at).toLocaleString('ar')}
-                    {o.elsewhere ? ' · مفتوحة في نافذة أخرى' : ''}
+                    {o.rollCount ? `${t('serverDraft.linesCount', { count: o.rollCount })} · ` : ''}
+                    {new Date(o.at).toLocaleString(isTr ? 'tr-TR' : 'ar')}
+                    {o.elsewhere ? ` · ${t('serverDraft.openElsewhereShort')}` : ''}
                   </p>
                   <div className="mt-2 flex items-center gap-1.5">
                     <button
@@ -242,7 +251,7 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
                       }}
                       className="rounded-[7px] bg-[#54349A] px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-[#462A84]"
                     >
-                      استكمال
+                      {t('serverDraft.resume')}
                     </button>
                     <button
                       type="button"
@@ -250,7 +259,7 @@ export function DraftOffersMenuButton<T extends Record<string, unknown>>({
                       onClick={() => draft.discardOffer(o)}
                       className="rounded-[7px] border border-[#E5E3EB] bg-white px-3 py-1 text-[11px] font-semibold text-[#4C495E] transition hover:bg-[#F4F3F8]"
                     >
-                      إلغاء
+                      {t('serverDraft.discard')}
                     </button>
                   </div>
                 </div>
@@ -271,25 +280,27 @@ export function DraftSyncUI<T extends Record<string, unknown>>({ draft, hasConte
   /** داخل الصفحة بدل العائم أسفل الشاشة (حيث يوجد شريط سفلي ثابت). */
   inline?: boolean;
 }) {
-  const at = draft.lastSavedAt ? new Date(draft.lastSavedAt).toLocaleTimeString('ar', { hour: '2-digit', minute: '2-digit' }) : '';
+  const { t, i18n: activeI18n } = useTranslation('common');
+  const isTr = (activeI18n.language ?? '').startsWith('tr');
+  const at = draft.lastSavedAt ? new Date(draft.lastSavedAt).toLocaleTimeString(isTr ? 'tr-TR' : 'ar', { hour: '2-digit', minute: '2-digit' }) : '';
   const custom = texts && draft.state in texts ? texts[draft.state as keyof typeof texts] : '';
   const text = custom ? `${custom}${draft.state === 'ok' ? ` ${at}` : ''}`
-    : draft.state === 'saving' ? 'جارٍ الحفظ…'
-    : draft.state === 'offline' ? 'محفوظ محلياً بانتظار الاتصال'
-    : draft.state === 'failed' ? 'تعذّر الحفظ على الخادم — محفوظ محلياً'
-    : draft.state === 'ok' ? (draft.justSynced ? `تمت المزامنة ✓ ${at}` : `تم حفظ المسودة ✓ ${at}`)
-    : draft.state === 'idle' ? 'مسودة محلية' : '';
+    : draft.state === 'saving' ? t('serverDraft.saving')
+    : draft.state === 'offline' ? t('serverDraft.offline')
+    : draft.state === 'failed' ? t('serverDraft.failed')
+    : draft.state === 'ok' ? (draft.justSynced ? t('serverDraft.syncedAt', { at }) : t('serverDraft.savedAt', { at }))
+    : draft.state === 'idle' ? t('serverDraft.localIdle') : '';
   return (
     <>
       {hasContent && text && (
-        <div data-testid="sync-state" data-state={draft.state} className={`${inline ? '' : 'fixed bottom-4 left-4 z-[55] shadow-sm '}rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-xs font-semibold text-[#4C495E]`} dir={inline ? undefined : 'rtl'}>{text}</div>
+        <div data-testid="sync-state" data-state={draft.state} className={`${inline ? '' : 'fixed bottom-4 left-4 z-[55] shadow-sm '}rounded-full border border-[#E5E3EB] bg-white px-3 py-1 text-xs font-semibold text-[#4C495E]`} dir={inline ? undefined : (isTr ? 'ltr' : 'rtl')}>{text}</div>
       )}
       {(draft.state === 'elsewhere' || draft.state === 'stale') && (
-        <div role="dialog" aria-modal="true" data-testid="sync-conflict" className="fixed top-20 inset-x-0 mx-auto max-w-xl z-[60] bg-white text-[#242333] p-4 rounded-[12px] border border-amber-300 font-semibold text-center shadow-xl space-y-2" dir="rtl">
-          <div className="text-sm">{draft.state === 'elsewhere' ? 'هذه المسودة مفتوحة الآن في نافذة/جهاز آخر؛ لن تُحفظ على الخادم من هنا حتى تستلم التحرير. ما أدخلته هنا محفوظ محلياً.' : 'توجد نسخة أحدث من هذه المسودة على الخادم (عُدّلت من نافذة/جهاز آخر). لم تُستبدل بنسختك الأقدم.'}</div>
+        <div role="dialog" aria-modal="true" data-testid="sync-conflict" className="fixed top-20 inset-x-0 mx-auto max-w-xl z-[60] bg-white text-[#242333] p-4 rounded-[12px] border border-amber-300 font-semibold text-center shadow-xl space-y-2" dir={isTr ? 'ltr' : 'rtl'}>
+          <div className="text-sm">{draft.state === 'elsewhere' ? t('serverDraft.elsewhereConflict') : t('serverDraft.staleConflict')}</div>
           <div className="flex justify-center gap-2">
-            <button type="button" data-testid="sync-take-over" onClick={draft.takeOver} className="rounded-[9px] bg-[#54349A] px-4 py-1.5 text-xs font-semibold text-white">{draft.state === 'elsewhere' ? 'استلام التحرير هنا' : 'الاحتفاظ بنسختي واستبدال نسخة الخادم'}</button>
-            {draft.state === 'stale' && <button type="button" onClick={() => void draft.loadServerCopy()} className="rounded-[9px] border border-[#E5E3EB] bg-white px-4 py-1.5 text-xs font-semibold text-[#242333]">تحميل نسخة الخادم</button>}
+            <button type="button" data-testid="sync-take-over" onClick={draft.takeOver} className="rounded-[9px] bg-[#54349A] px-4 py-1.5 text-xs font-semibold text-white">{draft.state === 'elsewhere' ? t('serverDraft.takeOverHere') : t('serverDraft.keepMineReplaceServer')}</button>
+            {draft.state === 'stale' && <button type="button" onClick={() => void draft.loadServerCopy()} className="rounded-[9px] border border-[#E5E3EB] bg-white px-4 py-1.5 text-xs font-semibold text-[#242333]">{t('serverDraft.loadServerCopy')}</button>}
           </div>
         </div>
       )}

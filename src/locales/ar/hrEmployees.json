@@ -82,5 +82,18 @@
   "filters.hiredTo": "تعيين إلى تاريخ",
   "filters.count": "يعرض {{shown}} من {{total}} موظف",
   "filters.reset": "مسح الفلاتر",
-  "table.hireDate": "تاريخ التعيين"
+  "table.hireDate": "تاريخ التعيين",
+  "table.gender": "النوع",
+  "modal.fields.gender": "النوع",
+  "gender.MALE": "ذكر",
+  "gender.FEMALE": "أنثى",
+  "modal.tabs.data": "بيانات الموظف",
+  "modal.tabs.leave": "رصيد وسجل الإجازات",
+  "modal.recordWageChange": "تسجيل تغيير أجر (زيادة سنوية / تعديل راتب)",
+  "wageChangeType.INITIAL": "أجر البداية",
+  "wageChangeType.ANNUAL_INCREASE": "زيادة سنوية",
+  "wageChangeType.ADJUSTMENT": "تعديل راتب",
+  "wageChangeType.IMPORT": "استيراد",
+  "wageChangeType.OTHER": "تعديل",
+  "modal.wageNotYetApplied": "لم يحن تاريخ سريانه بعد"
 }
