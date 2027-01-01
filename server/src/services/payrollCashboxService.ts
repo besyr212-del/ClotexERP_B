@@ -2,6 +2,13 @@ import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { resolveCashboxOutAmount } from './cashboxCrossCurrencyService.js';
 
+/** C-070: خزينة الشيكات تحمل أوراقاً لا نقداً، فلا يُصرف منها راتب ولا سلفة ولا مسير. */
+export function assertPayrollCashbox(accountKind: string | null | undefined): void {
+  if (accountKind === 'CHECKS') {
+    throw Object.assign(new Error('لا يُصرف راتب أو سلفة من خزينة الشيكات. اختر صندوقاً نقدياً أو حساباً بنكياً'), { code: 'VALIDATION' });
+  }
+}
+
 /**
  * Deduct net payroll from a cashbox (operational movement); must run in same transaction as GL payroll payment.
  * يدعم الصرف من صندوق بعملة مختلفة عن عملة المسير عبر سعر الصرف.
@@ -20,13 +27,14 @@ export async function applyPayrollCashOut(
   },
 ): Promise<void> {
   const movementNo = generateDocumentNo('MOV');
-  const box = await client.query<{ current_balance: string; currency_code: string }>(
-    `SELECT current_balance, currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true FOR UPDATE`,
+  const box = await client.query<{ current_balance: string; currency_code: string; account_kind: string }>(
+    `SELECT current_balance, currency_code, account_kind FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true FOR UPDATE`,
     [input.cashboxId, input.companyId],
   );
   if (!box.rows.length) {
     throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
   }
+  assertPayrollCashbox(box.rows[0].account_kind);
 
   const resolved = await resolveCashboxOutAmount(client, input.companyId, {
     paymentAmount: input.amount,

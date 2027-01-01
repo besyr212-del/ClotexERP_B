@@ -4,7 +4,7 @@ import {
   advanceAction, disburseAdvance, listAdvances, type AdvanceRequestDto,
 } from '../../lib/api/payrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
-import { payrollRateNeeded } from '../../lib/hr/payrollBoxes';
+import { payrollBoxes, payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useToast } from '../NonBlockingToast';
 
@@ -49,7 +49,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
     setDisbFor(a);
     setCashboxId('');
     setRate('');
-    try { setBoxes((await listCashboxes({ active: true })).data.filter((b) => b.account_kind !== 'BANK')); } catch { setBoxes([]); }
+    try { setBoxes(payrollBoxes((await listCashboxes({ active: true })).data).cash); } catch { setBoxes([]); }
   };
   const doDisburse = async () => {
     if (!disbFor) return;

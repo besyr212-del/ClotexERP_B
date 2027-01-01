@@ -7,7 +7,7 @@ import { sendError } from '../middleware/errorHandler.js';
 import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { postPayrollAccrualToGl, postPayrollPaymentToGl, reversePayrollAccrualGl, reversePayrollPaymentGl } from '../services/glPostingService.js';
-import { applyPayrollCashOut, reversePayrollCashOut } from '../services/payrollCashboxService.js';
+import { applyPayrollCashOut, assertPayrollCashbox, reversePayrollCashOut } from '../services/payrollCashboxService.js';
 import { computeMonthDetail } from '../services/hr/hrReportService.js';
 import { resolveCashboxOutAmount, resolvePaymentRateToUsd } from '../services/cashboxCrossCurrencyService.js';
 import { importDepartmentPayrollExcel } from '../services/hrPayrollImportService.js';
@@ -1125,8 +1125,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     if (a.status !== 'APPROVED') throw Object.assign(new Error('تُصرف السلفة المعتمدة فقط'), { code: 'VALIDATION' });
     const amount = Number(a.amount);
     const payDate = (opts.paymentDate?.trim() || todayYmd()).slice(0, 10);
-    const box = await client.query<{ currency_code: string }>(`SELECT currency_code FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`, [opts.cashboxId, companyId]);
+    const box = await client.query<{ currency_code: string; account_kind: string }>(`SELECT currency_code, account_kind FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`, [opts.cashboxId, companyId]);
     if (!box.rows.length) throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
+    assertPayrollCashbox(box.rows[0].account_kind);
     const resolved = await resolveCashboxOutAmount(client, companyId, {
       paymentAmount: amount, paymentCurrency: a.currency_code, cashboxCurrency: box.rows[0].currency_code, paymentExchangeRateToUsd: opts.exchangeRateToUsd,
     });

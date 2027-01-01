@@ -61,7 +61,7 @@ import { ExchangeRatePopupButton } from '../components/treasury/ExchangeRatePopu
 import { convertToUsd, formatUsd, normalizeExchangeRate, round2 } from '../lib/currency';
 import { usePermissions } from '../hooks/usePermissions';
 import { useDefaultCurrency } from '../hooks/useDefaultCurrency';
-import { payrollRateNeeded } from '../lib/hr/payrollBoxes';
+import { payrollBoxes, payrollRateNeeded } from '../lib/hr/payrollBoxes';
 
 type EmployeeForm = {
   employeeCode: string;
@@ -375,7 +375,8 @@ export const Salaries = () => {
 
   const loadPayModalData = async (paymentCurrency: string) => {
     const [cashRes, rateRes] = await Promise.all([listCashboxes({ active: true }), listExchangeRates()]);
-    const boxes = cashRes.data ?? [];
+    const allowed = payrollBoxes(cashRes.data ?? []);
+    const boxes = [...allowed.cash, ...allowed.bank];
     const rates = rateRes.data ?? [];
     setPayCashboxes(boxes);
     setExchangeRates(rates);

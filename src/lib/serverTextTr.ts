@@ -187,6 +187,7 @@ const ERROR_TEXTS: Record<string, string> = {
   'لا يمكن المناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasında transfer yapılamaz',
   'لا يمكن تأكيد المناقلة في هذه الحالة': 'Bu durumdaki transfer onaylanamaz',
   'لا يمكن تأكيد مناقلة بين صناديق غير نشطة': 'Aktif olmayan kasalar arasındaki transfer onaylanamaz',
+  'لا يُصرف راتب أو سلفة من خزينة الشيكات. اختر صندوقاً نقدياً أو حساباً بنكياً': 'Çek kasasından maaş veya avans ödenemez. Nakit kasa veya banka hesabı seçin',
   'لا يمكن تنفيذ العملية بدون سعر صرف': 'Döviz kuru olmadan işlem yapılamaz',
   'لا يمكن ربط الحساب بنفسه': 'Kasa kendisine bağlanamaz',
   'لا يمكن عكس المناقلة لأن رصيد الصندوق الوجهة غير كافٍ': 'Hedef kasanın bakiyesi yetersiz olduğu için transfer iptal edilemez',

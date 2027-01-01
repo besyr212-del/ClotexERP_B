@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, Loader2, Printer, X } from 'lucide-react';
 import { getRunDisbursement, markPayrollRunPaid, type DisbursementDto, type PayrollRunDto } from '../../lib/api/payrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
-import { payrollRateNeeded } from '../../lib/hr/payrollBoxes';
+import { payrollBoxes, payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
 import { useToast } from '../NonBlockingToast';
 
@@ -55,8 +55,7 @@ export const RunDisbursementModal: React.FC<{ run: PayrollRunDto; canDisburse: b
     void listCashboxes({ active: true }).then((r) => setBoxes(r.data)).catch(() => setBoxes([]));
   }, [run.id]);
 
-  const cashBoxes = useMemo(() => boxes.filter((b) => b.account_kind !== 'BANK'), [boxes]);
-  const bankBoxes = useMemo(() => boxes.filter((b) => b.account_kind === 'BANK'), [boxes]);
+  const { cash: cashBoxes, bank: bankBoxes } = useMemo(() => payrollBoxes(boxes), [boxes]);
   const needCash = (d?.totals.cash ?? 0) > 0;
   const needBank = (d?.totals.bank ?? 0) > 0;
   const rateNeeded = payrollRateNeeded(run.currency_code, [needCash ? boxes.find((b) => b.id === cashboxId) : null, needBank ? boxes.find((b) => b.id === bankCashboxId) : null]);
