@@ -1,18 +1,18 @@
 /**
- * ما خرج من التوب بعد إدخاله (C-118): قص وبيع وإتلاف وقص مخزني وإرسال مصنعية، مطروحاً منه ما رجع إليه بالإلغاء أو المرتجع.
- * تصحيح الطول يدوياً أو من الإرسالية أو من الفحص ليس خروجاً، بل هو الطول المستلَم الصحيح، فلا يدخل هنا.
+ * ما خرج من التوب بعد إدخاله (C-118): قص وبيع وإتلاف وقص مخزني وقص بالفحص وإرسال مصنعية، مطروحاً منه ما رجع إليه بالإلغاء أو المرتجع.
+ * تصحيح الطول يدوياً أو من الإرسالية ليس خروجاً، بل هو الطول المستلَم الصحيح، فلا يدخل هنا.
  */
 const CONSUMING_MOVEMENT = `m.length_delta_m IS NOT NULL AND m.length_delta_m <> 0
   AND (m.movement_type IN ('CUT','SALE','DAMAGE','RETURN')
-    OR m.reference_type IN ('STOCK_CUT','INVENTORY_WASTE','RETURN_INVOICE','RETURN_INVOICE_REVERSAL','EXTERNAL_JOB_RETURN_BALANCE'))`;
+    OR m.reference_type IN ('STOCK_CUT','INSPECTION','INVENTORY_WASTE','RETURN_INVOICE','RETURN_INVOICE_REVERSAL','EXTERNAL_JOB_RETURN_BALANCE'))`;
 
 const movementsOf = (roll: string) => `FROM inventory_movements m WHERE m.company_id=${roll}.company_id AND m.roll_id=${roll}.id AND ${CONSUMING_MOVEMENT}`;
 
 /** صافي الكمية الخارجة بوحدة length_m (متر، أو كيلو لتوب الوزن). */
 export const consumedLengthSql = (roll: string) => `GREATEST(0, COALESCE((SELECT -SUM(m.length_delta_m) ${movementsOf(roll)}), 0))`;
 
-/** كالسابق بلا القص المخزني: لمن يَعُدّ قطع القص المخزني أسطراً مستقلة، فلا تُحسب الكمية مرتين. */
-export const receivedLengthWithoutStockCutSql = (roll: string) => `(${roll}.length_m + GREATEST(0, COALESCE((SELECT -SUM(m.length_delta_m) ${movementsOf(roll)} AND m.reference_type IS DISTINCT FROM 'STOCK_CUT'), 0)))`;
+/** كالمستلَم بلا ما انقسم قطعاً تحمل دفعة الأصل ومورده (قص مخزني وفحص): لمن يَعُدّ تلك القطع أسطراً مستقلة، فلا تُحسب مرتين. */
+export const receivedLengthWithoutSplitsSql = (roll: string) => `(${roll}.length_m + GREATEST(0, COALESCE((SELECT -SUM(m.length_delta_m) ${movementsOf(roll)} AND COALESCE(m.reference_type,'') NOT IN ('STOCK_CUT','INSPECTION')), 0)))`;
 
 /** غُيّرت وحدة التوب (متر/كيلو) بعد أن خرج منه شيء: الباقي والخارج بوحدتين مختلفتين فلا يُجمعان. */
 export const unitChangedAfterConsumptionSql = (roll: string) => `EXISTS (SELECT 1 FROM roll_unit_operation_rolls ur JOIN roll_unit_operations uo ON uo.id=ur.operation_id

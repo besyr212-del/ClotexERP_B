@@ -2,7 +2,7 @@ import { rollParamScopeGuard, bodyWarehouseGuard } from '../middleware/warehouse
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { requireInventoryTransferAccess } from '../services/inventoryTransferAccess.js';
-import { receivedLengthWithoutStockCutSql } from '../services/rollReceivedQuantity.js';
+import { consumedLengthSql, receivedLengthWithoutSplitsSql, unitChangedAfterConsumptionSql } from '../services/rollReceivedQuantity.js';
 import { transferTransaction, validateTransferWarehouses, lockTransferRolls, TransferError } from '../services/inventoryTransferService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -1384,12 +1384,14 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         warehouse_name: string | null;
         item_name: string;
         entry_basis: string;
+        barcode: string;
+        mixed_units: boolean;
         length_m: string;
         unit_cost: string | null;
       }>(
-        `SELECT fr.id, fr.item_id, fr.warehouse_id, w.name AS warehouse_name, fr.entry_basis,
-                -- المستلَم لا الباقي (C-118)؛ قطع القص المخزني تحمل رقم الدفعة نفسه فلها أسطرها
-                fi.name AS item_name, ${receivedLengthWithoutStockCutSql('fr')} AS length_m,
+        `SELECT fr.id, fr.item_id, fr.warehouse_id, w.name AS warehouse_name, fr.entry_basis, fr.barcode, ${unitChangedAfterConsumptionSql('fr')} AS mixed_units,
+                -- المستلَم لا الباقي (C-118)؛ قطع القص المخزني والفحص تحمل رقم الدفعة نفسه فلها أسطرها
+                fi.name AS item_name, ${receivedLengthWithoutSplitsSql('fr')} AS length_m,
                 -- السعر العام للخامة ليس سعر المورد: لا تُنشأ منه فاتورة شراء
                 CASE WHEN fr.general_cost_item_id IS NULL THEN fr.unit_cost END AS unit_cost
          FROM fabric_rolls fr
@@ -1403,6 +1405,12 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
          ORDER BY fi.name, fr.created_at`,
         params,
       );
+
+      const mixed = rollRows.rows.find((r) => r.mixed_units);
+      if (mixed) {
+        await client.query('ROLLBACK');
+        return sendError(reply, 400, `التوب ${mixed.barcode} غُيّرت وحدته بعد أن قُصّ أو بيع منه، فلا تُعرف كميته المستلَمة. تراجع عن تغيير الوحدة أولاً`, 'INVALID_STATE');
+      }
 
       const lines = rollRows.rows
         .map((r) => {
@@ -2133,6 +2141,21 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+
+      // C-117: توب خرج منه شيء وإرسالية شرائه لم تُرحَّل بعد: تعديل طوله أو وزنه هنا يغيّر ما يُحاسب عليه المورد
+      if (d.lengthM !== undefined || d.actualWeightKg !== undefined) {
+        const pend = (await client.query<{ barcode: string; slip_no: string; len: number; kg: number | null }>(
+          `SELECT fr.barcode, s.slip_no, fr.length_m::float AS len, fr.actual_weight_kg::float AS kg
+             FROM fabric_rolls fr JOIN intake_dispatch_slip_lines l ON l.fabric_roll_id=fr.id JOIN intake_dispatch_slips s ON s.id=l.slip_id AND s.company_id=fr.company_id
+            WHERE fr.id=$1 AND fr.company_id=$2 AND s.slip_type='PURCHASE' AND s.purchase_invoice_id IS NULL AND ${consumedLengthSql('fr')} >= 0.0005
+            LIMIT 1 FOR UPDATE OF fr`, [id, companyId])).rows[0];
+        const changed = pend && ((d.lengthM !== undefined && Math.abs(d.lengthM - pend.len) >= 0.0005)
+          || (d.actualWeightKg != null && Math.abs(d.actualWeightKg - (pend.kg ?? 0)) >= 0.0005));
+        if (changed) {
+          await client.query('ROLLBACK');
+          return sendError(reply, 400, `التوب ${pend.barcode} قُصّ أو بيع منه وإرسالية شرائه ${pend.slip_no} لم تُرحَّل لفاتورة: رحّلها أولاً ثم عدّل كميته`, 'INVALID_STATE');
+        }
+      }
 
       // تكلفة كُتبت يدوياً على توب يحمل السعر العام: تصير تكلفته الخاصة. النموذج يعيد الرقم نفسه أحياناً، فلا يُعدّ ذلك تسعيراً.
       if (d.unitCost != null) {

@@ -192,6 +192,66 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     assert.ok(scVoid.statusCode >= 400 && scVoid.statusCode < 500, scVoid.body);
     assert.deepEqual([(await roll(u.rollId)).len, (await roll(uPiece)).len], [20, 10]);
 
+    // الفحص: قصّ 30 من 100 ثم أُلغيت النتيجة ثم سُجّلت ثانية: المستلَم 100 دائماً، والدفعة لا تعدّ القطعة مرتين
+    const { recordInspectionResult, resetInspectionResult } = await import('../services/inspectionService.js');
+    const sendToInspection = async (x: { rollId: string; barcode: string }, no: string) => {
+      const disp = (await q("INSERT INTO inspection_dispatches(company_id,dispatch_no,status) VALUES ($1,$2,'IN_PROGRESS') RETURNING id", [co, no]))[0].id as string;
+      return (await q("INSERT INTO inspection_dispatch_lines(dispatch_id,company_id,roll_id,barcode,source_type,length_sent_m,line_status) SELECT $1,company_id,id,barcode,'STOCK',length_m,'RECEIVED' FROM fabric_rolls WHERE id=$2 RETURNING id", [disp, x.rollId]))[0].id as string;
+    };
+    const SPLIT_RESULT = { resultCode: 'SPLIT', goodPieces: [70, 30] };
+    const received = async (x: { slip: string }) => Number((await call('GET', `/api/intake-dispatch-slips/${x.slip}`)).data.lines[0].received_length_m);
+    const i1 = await receive(100, null);
+    const i1Line = await sendToInspection(i1, 'INS1');
+    await recordInspectionResult(fakeClient as never, co, adm, i1Line, SPLIT_RESULT);
+    assert.deepEqual([(await roll(i1.rollId)).len, await received(i1)], [70, 100]);
+    await resetInspectionResult(fakeClient as never, co, adm, i1Line, 'تصحيح النتيجة');
+    assert.deepEqual([(await roll(i1.rollId)).len, await received(i1)], [100, 100]);
+    assert.equal((await edit(i1, { lengthM: 101 })).statusCode, 200, 'بعد إلغاء النتيجة لا شيء خارج');
+    assert.equal((await edit(i1, { lengthM: 100 })).statusCode, 200);
+    await recordInspectionResult(fakeClient as never, co, adm, i1Line, SPLIT_RESULT);
+    await price(i1, 2);
+    assert.deepEqual([(await postInvoice(i1)).total, (await roll(i1.rollId)).len], [200, 70]);
+
+    const bulkTotal = async (tag: string) => {
+      const r = await raw('POST', '/api/inventory/rolls/bulk-pricing/finalize-purchase', { batchTag: tag, supplierId: supp });
+      assert.ok(r.statusCode < 300, r.body);
+      return (await q("SELECT SUM(l.quantity)::float AS qty, MAX(i.total_amount)::float AS total, string_agg(DISTINCT l.unit, ',') AS unit FROM purchase_invoices i JOIN purchase_invoice_lines l ON l.invoice_id=i.id WHERE l.metadata->>'batchTag'=$1", [tag]))[0];
+    };
+    for (const [tag, reset] of [['BI1', false], ['BI2', true]] as const) {
+      const x = await receive(100, null);
+      await q('UPDATE fabric_rolls SET batch_no=$2, unit_cost=2 WHERE id=$1', [x.rollId, tag]);
+      const line = await sendToInspection(x, `INS-${tag}`);
+      await recordInspectionResult(fakeClient as never, co, adm, line, SPLIT_RESULT);
+      if (reset) await resetInspectionResult(fakeClient as never, co, adm, line, 'تصحيح النتيجة');
+      const b1 = await bulkTotal(tag);
+      assert.deepEqual([b1.qty, b1.total], [100, 200], tag);
+    }
+    // دفعة فيها توب وزن قُصّ منه: كيلو لا متر، وعلى المستلَم
+    const w = await receive(25, 25, 'WEIGHT');
+    await q("UPDATE fabric_rolls SET batch_no='BW', unit_cost=4 WHERE id=$1", [w.rollId]);
+    await cut(w.rollId, 5, 'kg');
+    const bw = await bulkTotal('BW');
+    assert.deepEqual([bw.qty, bw.total, bw.unit], [25, 100, 'kg']);
+
+    // وحدة غُيّرت بعد خروج شيء: لا يُجمع متر مع كيلو
+    const z = await receive(20, null);
+    await q("UPDATE fabric_rolls SET batch_no='BZ', unit_cost=1 WHERE id=$1", [z.rollId]);
+    await cut(z.rollId, 5);
+    const zOp = (await q("INSERT INTO roll_unit_operations(company_id,request_key,target_unit,reason,created_at) VALUES ($1,'k116','KG','تجربة', now() + interval '1 minute') RETURNING id", [co]))[0].id;
+    await q("INSERT INTO roll_unit_operation_rolls(operation_id,roll_id,before_data,after_data) VALUES ($1,$2,'{}','{}')", [zOp, z.rollId]);
+    assert.equal((await raw('POST', '/api/inventory/rolls/bulk-pricing/finalize-purchase', { batchTag: 'BZ', supplierId: supp })).statusCode, 400);
+    await price(z, 1, 'METER', null, 400);
+
+    // C-117 من صفحة التوب: ممنوع قبل ترحيل الإرسالية، ومسموح بعده
+    const y = await receive(36, null);
+    await cut(y.rollId, 6);
+    const put = (body: Record<string, unknown>) => raw('PUT', `/api/inventory/rolls/${y.rollId}`, body);
+    assert.equal((await put({ lengthM: 31 })).statusCode, 400);
+    assert.equal((await put({ lengthM: 30, notes: 'بلا تغيير كمية' })).statusCode, 200);
+    await price(y, 5);
+    assert.equal((await postInvoice(y)).total, 180);
+    assert.equal((await put({ lengthM: 31 })).statusCode, 200);
+
     // C-116: النقل المباشر من صفحة التوب
     const g = await receive(20, 5);
     await price(g, 5);
