@@ -59,8 +59,9 @@ export async function saveAlertSettings(db: Db, companyId: string, userId: strin
 
 export interface ComputedAlert { key: string; type: string; severity: Severity; title: string; detail: string; href: string; assigneeUserId?: string | null }
 
-/** يحسب التنبيهات الحالية من بيانات الفرع الفعلية (لا بيانات بديلة). المفتاح يحدّد الكيان فلا تتكرر. */
-export async function computeAlerts(db: Db, companyId: string, s: AlertSettings): Promise<ComputedAlert[]> {
+/** يحسب التنبيهات الحالية من بيانات الفرع الفعلية (لا بيانات بديلة). المفتاح يحدّد الكيان فلا تتكرر.
+ * lateLimit: حد المسودات والطلبيات والمصنعيات المتأخرة. null = بلا حد (لوحة المدير تعدّها كلها). */
+export async function computeAlerts(db: Db, companyId: string, s: AlertSettings, lateLimit: number | null = 200): Promise<ComputedAlert[]> {
   const out: ComputedAlert[] = [];
   const optional = new Set(ALERT_TYPES.filter((t) => t.optional).map((t) => t.type));
   const enabled = (t: string) => !s.disabledTypes.includes(t) && (!optional.has(t) || s.enabledOptionalTypes.includes(t));
@@ -105,21 +106,21 @@ export async function computeAlerts(db: Db, companyId: string, s: AlertSettings)
         WHERE si.company_id=$1 AND si.document_status='DRAFT' AND si.invoice_date < current_date - $2::int
        UNION ALL
        SELECT pi.id, pi.invoice_no, 'PURCHASE', s2.name, (current_date - pi.invoice_date)::int FROM purchase_invoices pi LEFT JOIN suppliers s2 ON s2.id=pi.supplier_id AND s2.company_id=pi.company_id
-        WHERE pi.company_id=$1 AND pi.document_status='DRAFT' AND pi.invoice_date < current_date - $2::int LIMIT 200`, [s.draftAgeDays])) {
+        WHERE pi.company_id=$1 AND pi.document_status='DRAFT' AND pi.invoice_date < current_date - $2::int LIMIT $3::int`, [s.draftAgeDays, lateLimit])) {
       out.push({ key: `DRAFT_STALE:${r.kind}:${r.id}`, type: 'DRAFT_STALE', severity: 'LOW', title: `مسودة ${r.kind === 'SALES' ? 'بيع' : 'شراء'} متأخرة ${r.no}`, detail: `${r.party ?? ''} · عمرها ${r.age} يوماً`, href: r.kind === 'SALES' ? `/invoices/sales/${r.id}/edit` : `/invoices/purchases/${r.id}/edit` });
     }
   }
   if (enabled('ORDER_LATE')) {
     for (const r of await q<{ id: string; order_no: string; party: string | null; expected: string; age: number }>(
       `SELECT o.id, o.order_no, c.name AS party, o.expected_date::text AS expected, (current_date - o.expected_date)::int AS age FROM customer_orders o LEFT JOIN customers c ON c.id=o.customer_id AND c.company_id=o.company_id
-        WHERE o.company_id=$1 AND o.status IN ('pending_supply','partial_ready','ready_pickup') AND o.expected_date < current_date ORDER BY o.expected_date LIMIT 200`)) {
+        WHERE o.company_id=$1 AND o.status IN ('pending_supply','partial_ready','ready_pickup') AND o.expected_date < current_date ORDER BY o.expected_date LIMIT $2::int`, [lateLimit])) {
       out.push({ key: `ORDER_LATE:${r.id}`, type: 'ORDER_LATE', severity: r.age > 14 ? 'HIGH' : 'MEDIUM', title: `طلبية متأخرة ${r.order_no}`, detail: `${r.party ?? ''} · الموعد ${dmy(r.expected)} (تأخر ${r.age} يوماً)`, href: `/orders?order=${r.id}` });
     }
   }
   if (enabled('EXTERNAL_LATE')) {
     for (const r of await q<{ id: string; job_no: string; supplier: string | null; age: number }>(
       `SELECT j.id, j.job_no, s.name AS supplier, (current_date - j.sent_date)::int AS age FROM external_jobs j LEFT JOIN suppliers s ON s.id=j.supplier_id AND s.company_id=j.company_id
-        WHERE j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind<>'LEGACY_RECEIPT' AND j.lifecycle_closed_at IS NULL AND j.sent_date < current_date - $2::int ORDER BY j.sent_date LIMIT 200`, [s.externalLateDays])) {
+        WHERE j.company_id=$1 AND j.document_status='CONFIRMED' AND j.job_kind<>'LEGACY_RECEIPT' AND j.lifecycle_closed_at IS NULL AND j.sent_date < current_date - $2::int ORDER BY j.sent_date LIMIT $3::int`, [s.externalLateDays, lateLimit])) {
       out.push({ key: `EXTERNAL_LATE:${r.id}`, type: 'EXTERNAL_LATE', severity: 'MEDIUM', title: `مصنعية خارجية متأخرة ${r.job_no}`, detail: `${r.supplier ?? ''} · مفتوحة منذ ${r.age} يوماً`, href: `/purchases/external-jobs/${r.id}` });
     }
   }

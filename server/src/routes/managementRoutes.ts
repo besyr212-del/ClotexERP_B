@@ -8,6 +8,8 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { classFromQuery, getBranchOverview, periodFromQuery } from '../services/platformOverviewService.js';
 import { ALERT_TYPES, actOnAlert, branchSummary, getAlertSettings, listAlerts, listPendingDecisions, liquidityForecast, saveAlertSettings, syncAlerts, type AlertStatus } from '../services/alertCenterService.js';
 import { getPrefs, parsePrefs, resetPrefs, savePrefs } from '../services/dashboardPrefsService.js';
+import { getManagerHome } from '../services/managerHomeService.js';
+import { canSeeCashTotals } from './reportRoutes.js';
 import { getBranchAnalytics } from '../services/managementAnalyticsService.js';
 import { externalIndicatorsForUser } from './externalMfgRoutes.js';
 import { resolvePeriod } from '../services/managementMetricsService.js';
@@ -42,6 +44,12 @@ export const managementRoutes: FastifyPluginAsync = async (app) => {
   app.get('/overview', async (req, reply) => {
     try { return { ok: true, data: await getBranchOverview(getPool(), req.user!.companyId, periodFromQuery(req.query as Record<string, string>), classFromQuery(req.query as Record<string, string>)) }; }
     catch (e) { return handle(reply, e); }
+  });
+
+  // C-111: الشكل الجديد للوحة المدير. limit: عدد القرارات المعروضة، والعدد الكلي بلا حد.
+  app.get('/home', async (req) => {
+    const limit = Math.min(500, Math.max(1, parseInt((req.query as Record<string, string>).limit, 10) || 20));
+    return { ok: true, data: await getManagerHome(getPool(), req.user!, { cashTotals: await canSeeCashTotals(req), limit }) };
   });
 
   // مؤشرات المصنعية الخارجية (البضاعة لدى الموردين، التأخير، بانتظار التسعير؛ المالي للمخوّل فقط)

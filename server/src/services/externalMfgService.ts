@@ -607,7 +607,7 @@ export async function getServiceInvoiceDetail(db: Db, companyId: string, invoice
 }
 
 /** مستندات الاستلام التي تحتاج معالجة محاسبية (لإشعارات المصنعية وكبسولات الرئيسية): مجمّعة بنفس docKey ونفس نطاق listBillingLines (1=1). */
-export async function listExternalBillingAlertDocs(db: Db, companyId: string) {
+export async function listExternalBillingAlertDocs(db: Db, companyId: string, limit: number | null = 2000) {
   await syncBillingLines(db, companyId);
   return (await db.query(
     `SELECT b.job_id, bt.id AS batch_id, COALESCE(bt.id::text, 'job:' || b.job_id::text) AS doc_key,
@@ -623,7 +623,7 @@ export async function listExternalBillingAlertDocs(db: Db, companyId: string) {
        LEFT JOIN external_job_return_batches bt ON bt.id=b.batch_id
       WHERE b.company_id=$1 AND b.status IN ('PENDING','PRICED') AND ${BILLING_ELIGIBLE_JOB_WHERE}
       GROUP BY b.job_id, bt.id, b.batch_id, j.job_no, j.job_kind, s.name, b.company_id
-      ORDER BY max(b.created_at) DESC LIMIT 2000`, [companyId])).rows as Array<{ job_id: string; batch_id: string | null; doc_key: string; job_no: string; job_kind: string; supplier: string; doc_no: string; pending: number; priced: number; partial: boolean }>;
+      ORDER BY max(b.created_at) DESC LIMIT $2::int`, [companyId, limit])).rows as Array<{ job_id: string; batch_id: string | null; doc_key: string; job_no: string; job_kind: string; supplier: string; doc_no: string; pending: number; priced: number; partial: boolean }>;
 }
 
 /** استبعاد بنود (مفوترة سابقاً بالبرنامج القديم) أو إعادتها للانتظار. لا يغيّر أي كمية مخزنية. */

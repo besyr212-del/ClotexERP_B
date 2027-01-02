@@ -116,9 +116,9 @@ export function listPricingQueue(db: Db, companyId: string): Promise<{ total: nu
   return memoCompany(companyId, 'pricing-queue', 3000, () => listPricingQueueUncached(db, companyId));
 }
 
-/** قائمة التسعير كما يراها هذا المستخدم: البيع والقص من مستودعاته فقط، والقص لمن يستطيع تسعيره. */
-export async function listPricingQueueFor(db: Db, user: JwtPayload): Promise<{ total: number; items: PricingQueueItem[] }> {
-  const queue = await listPricingQueue(db, user.companyId);
+/** قائمة التسعير كما يراها هذا المستخدم: البيع والقص من مستودعاته فقط، والقص لمن يستطيع تسعيره. all = بلا حد لكل مصدر. */
+export async function listPricingQueueFor(db: Db, user: JwtPayload, all = false): Promise<{ total: number; items: PricingQueueItem[] }> {
+  const queue = all ? await memoCompany(user.companyId, 'pricing-queue-all', 3000, () => listPricingQueueUncached(db, user.companyId, null)) : await listPricingQueue(db, user.companyId);
   const seesCuts = canPriceCuts(user);
   const scope = user.warehouseIds;
   const items = queue.items
@@ -128,20 +128,20 @@ export async function listPricingQueueFor(db: Db, user: JwtPayload): Promise<{ t
   return { total: items.length, items };
 }
 
-async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ total: number; items: PricingQueueItem[] }> {
+async function listPricingQueueUncached(db: Db, companyId: string, limit: number | null = 50): Promise<{ total: number; items: PricingQueueItem[] }> {
   const sales = await db.query(
     `SELECT si.id, si.invoice_no, si.invoice_date::text AS invoice_date, si.warehouse_id, c.name AS party
        FROM sales_invoices si JOIN customers c ON c.id = si.customer_id AND c.company_id = si.company_id
       WHERE si.company_id = $1 AND ${SALES_NEEDS_PRICING_SQL}
-      ORDER BY si.invoice_date DESC, si.created_at DESC LIMIT 50`,
-    [companyId],
+      ORDER BY si.invoice_date DESC, si.created_at DESC LIMIT $2::int`,
+    [companyId, limit],
   );
   const purchases = await db.query(
     `SELECT pi.id, pi.invoice_no, pi.invoice_date::text AS invoice_date, s.name AS party
        FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id AND s.company_id = pi.company_id
       WHERE pi.company_id = $1 AND ${PURCHASE_NEEDS_PRICING_SQL}
-      ORDER BY pi.invoice_date DESC, pi.created_at DESC LIMIT 50`,
-    [companyId],
+      ORDER BY pi.invoice_date DESC, pi.created_at DESC LIMIT $2::int`,
+    [companyId, limit],
   );
   // مسودات مرتجع مبيعات (مثلاً من إنهاء عملية إدخال مخزن) بحاجة إلى تسعير ثم اعتماد المحاسب.
   const returns = await db.query(
@@ -149,15 +149,15 @@ async function listPricingQueueUncached(db: Db, companyId: string): Promise<{ to
        FROM return_invoices ri JOIN customers c ON c.id = ri.customer_id AND c.company_id = ri.company_id
       WHERE ri.company_id = $1 AND ri.return_type = 'SALES_RETURN' AND ri.status = 'DRAFT'
         AND EXISTS (SELECT 1 FROM return_invoice_lines l WHERE l.return_invoice_id = ri.id AND l.company_id = ri.company_id AND l.unit_price = 0)
-      ORDER BY ri.created_at DESC LIMIT 50`,
-    [companyId],
+      ORDER BY ri.created_at DESC LIMIT $2::int`,
+    [companyId, limit],
   );
   // مصنعيات مستلمة تحتاج تسعيراً/فوترة: مبنية على بنود الخدمات المستلمة فعلياً (لا على الإرسالية) ومجمّعة بمستند الاستلام.
   // مراجع LX الأرشيفية لا تظهر كمرجع بحدّ ذاته — تظهر فقط خدمات استلامها.
   // استيراد ديناميكي لتفادي دورة استيراد مع خدمات الفواتير.
   let externalDocs: Awaited<ReturnType<typeof import('./externalMfgService.js').listExternalBillingAlertDocs>> = [];
-  try { externalDocs = await (await import('./externalMfgService.js')).listExternalBillingAlertDocs(db, companyId); } catch { externalDocs = []; }
-  const cuts = await listPendingCutPricing(db, companyId);
+  try { externalDocs = await (await import('./externalMfgService.js')).listExternalBillingAlertDocs(db, companyId, limit === null ? null : undefined); } catch { externalDocs = []; }
+  const cuts = await listPendingCutPricing(db, companyId, limit === null ? { limit } : {});
   const items: PricingQueueItem[] = [
     // مسودات المرتجع أولاً كي لا تُدفن خلف مصنعيات قديمة (الجرس يعرض أول 8 فقط)
     ...returns.rows.map((r) => ({ kind: 'RETURN' as const, id: r.id, invoiceNo: r.return_no, invoiceDate: r.return_date, partyName: r.party, label: 'مسودة مرتجع بانتظار المراجعة والتسعير', href: `/invoices/returns?search=${encodeURIComponent(r.return_no)}` })),

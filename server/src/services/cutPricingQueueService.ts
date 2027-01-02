@@ -26,6 +26,8 @@ export interface PendingCutFilter {
   dateFrom?: string;
   dateTo?: string;
   customerId?: string;
+  /** الافتراضي 500. null = بلا حد. */
+  limit?: number | null;
 }
 
 /** بضاعة قُصّت وخرجت من المخزون وما زالت بلا سعر، فلا فاتورة لها بعد. قراءة فقط. */
@@ -38,6 +40,7 @@ export async function listPendingCutPricing(db: Db, companyId: string, f: Pendin
   if (f.dateFrom) where(f.dateFrom, (p) => `u.created_at::date >= ${p}::date`);
   if (f.dateTo) where(f.dateTo, (p) => `u.created_at::date <= ${p}::date`);
   if (f.customerId) where(f.customerId, (p) => `u.customer_id = ${p}::uuid`);
+  params.push(f.limit === undefined ? 500 : f.limit);
   const res = await db.query(
     `SELECT u.*, u.created_at::date::text AS day, c.name AS party, COUNT(*) OVER ()::int AS total
        FROM (
@@ -61,7 +64,7 @@ export async function listPendingCutPricing(db: Db, companyId: string, f: Pendin
        LEFT JOIN customers c ON c.id = u.customer_id AND c.company_id = $1
       WHERE ${conds.join(' AND ')}
       ORDER BY u.created_at DESC, u.id
-      LIMIT 500`,
+      LIMIT $${params.length}::int`,
     params,
   );
   const rows = res.rows as Array<Record<string, unknown>>;

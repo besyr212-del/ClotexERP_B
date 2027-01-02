@@ -21,7 +21,7 @@ function canViewModule(req: FastifyRequest, moduleCode: string): boolean {
  * مجاميع الصناديق والمقبوضات والمدفوعات بالشاشة الرئيسية: صلاحية مستقلة عن وحدات الخزينة وعن الدور الأساسي.
  * بوضع الدور تُقرأ من القاعدة لا من الرمز، فتسري على من هو داخل البرنامج أصلاً.
  */
-async function canSeeCashTotals(req: FastifyRequest): Promise<boolean> {
+export async function canSeeCashTotals(req: FastifyRequest): Promise<boolean> {
   const u = req.user!;
   if (u.role === 'admin') return true;
   if (u.customPerms) return canViewModule(req, 'dashboard.cash_totals');

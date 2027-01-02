@@ -5,7 +5,7 @@ import { insertAuditLog } from '../auditLogService.js';
 import { nativeLedgerCurrency } from '../nativeLedgerPolicy.js';
 import { computeAnnualLeaveBalance } from './leaveBalance.js';
 import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
-import { leaveNeedsApproval, validateLeaveApproval } from './leaveApproval.js';
+import { LEAVE_REQUIRING_APPROVAL, leaveNeedsApproval, validateLeaveApproval } from './leaveApproval.js';
 import { isWithinService } from './servicePeriod.js';
 import { isSalaryPaid, recomputeLate } from './shiftRules.js';
 import { sqlIsWeeklyRest } from './weeklyRest.js';
@@ -261,29 +261,32 @@ export type LeaveRequestListRow = {
   id: string; employeeId: string; employeeCode: string; employeeName: string; department: string | null; leaveType: LeaveRequestType; from: string; to: string; reason: string | null; status: string;
   requestedById: string | null; requestedBy: string | null; requestedAt: string; decidedBy: string | null; decidedAt: string | null; rejectReason: string | null; overrideReason: string | null;
   cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
+  /** ينتظر، وفات موعد الموافقة عليه: لا يبقى إلا الرفض أو الإلغاء. */
+  approvalMissed: boolean;
 };
 export const leaveRequestsEnabled = async (db: Db, companyId: string) => (await nativeLedgerCurrency(db as never, companyId)) != null;
 
 /** المنتظرة: الأقدم أولاً. غيرها: الأحدث أولاً. total بلا حد. */
 export async function listLeaveRequests(
-  db: Db, companyId: string, f: { status?: string | null; employeeId?: string | null; from?: string | null; to?: string | null; limit?: number } = {},
+  db: Db, companyId: string, f: { status?: string | null; employeeId?: string | null; from?: string | null; to?: string | null; limit?: number | null } = {},
 ): Promise<{ total: number; rows: LeaveRequestListRow[] }> {
   if (!(await leaveRequestsEnabled(db, companyId))) return { total: 0, rows: [] };
   const r = await db.query(
     `SELECT q.*, e.employee_code, e.full_name, e.department, q.date_from::text AS f, q.date_to::text AS t, q.requested_at::text AS req_at, q.decided_at::text AS dec_at, q.cancelled_at::text AS can_at,
-            COALESCE(ur.full_name, ur.username) AS req_by, COALESCE(ud.full_name, ud.username) AS dec_by, COALESCE(uc.full_name, uc.username) AS can_by, count(*) OVER ()::int AS total
+            COALESCE(ur.full_name, ur.username) AS req_by, COALESCE(ud.full_name, ud.username) AS dec_by, COALESCE(uc.full_name, uc.username) AS can_by, count(*) OVER ()::int AS total,
+            (q.status='PENDING' AND q.leave_type = ANY($7::text[]) AND (SELECT min(x.d)::date FROM generate_series(q.date_from, q.date_to, interval '1 day') AS x(d) WHERE NOT COALESCE(${sqlIsWeeklyRest('x.d')}, false)) <= $8::date) AS missed
        FROM hr_leave_requests q JOIN payroll_employees e ON e.id=q.employee_id AND e.company_id=q.company_id
        LEFT JOIN users ur ON ur.id=q.requested_by_user_id LEFT JOIN users ud ON ud.id=q.decided_by_user_id LEFT JOIN users uc ON uc.id=q.cancelled_by_user_id
       WHERE q.company_id=$1 AND ($2::text IS NULL OR q.status=$2) AND ($3::uuid IS NULL OR q.employee_id=$3)
         AND ($4::date IS NULL OR q.date_to >= $4::date) AND ($5::date IS NULL OR q.date_from <= $5::date)
-      ORDER BY CASE WHEN q.status='PENDING' THEN 0 ELSE 1 END, CASE WHEN q.status='PENDING' THEN q.requested_at END ASC, q.requested_at DESC, q.id LIMIT $6`,
-    [companyId, f.status ?? null, f.employeeId ?? null, f.from ?? null, f.to ?? null, f.limit ?? 300]);
+      ORDER BY CASE WHEN q.status='PENDING' THEN 0 ELSE 1 END, CASE WHEN q.status='PENDING' THEN q.requested_at END ASC, q.requested_at DESC, q.id LIMIT $6::int`,
+    [companyId, f.status ?? null, f.employeeId ?? null, f.from ?? null, f.to ?? null, f.limit === undefined ? 300 : f.limit, [...LEAVE_REQUIRING_APPROVAL], todayYmd()]);
   return {
     total: r.rows[0]?.total ?? 0,
     rows: r.rows.map((x) => ({
       id: x.id, employeeId: x.employee_id, employeeCode: x.employee_code, employeeName: x.full_name, department: x.department, leaveType: x.leave_type, from: x.f, to: x.t, reason: x.reason, status: x.status,
       requestedById: x.requested_by_user_id, requestedBy: x.req_by, requestedAt: x.req_at, decidedBy: x.dec_by, decidedAt: x.dec_at, rejectReason: x.reject_reason, overrideReason: x.override_reason,
-      cancelledBy: x.can_by, cancelledAt: x.can_at, cancelReason: x.cancel_reason,
+      cancelledBy: x.can_by, cancelledAt: x.can_at, cancelReason: x.cancel_reason, approvalMissed: x.missed === true,
     })),
   };
 }
