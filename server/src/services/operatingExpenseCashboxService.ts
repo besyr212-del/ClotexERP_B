@@ -7,6 +7,16 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** C-097: خزينة الشيكات تحمل أوراقاً لا نقداً، فلا يُصرف منها مصروف تشغيلي. */
+export function assertOperatingExpenseCashbox(accountKind: string | null | undefined): void {
+  if (accountKind === 'CHECKS') {
+    throw Object.assign(
+      new Error('لا يُصرف مصروف تشغيلي من خزينة الشيكات. اختر صندوقاً نقدياً أو حساباً بنكياً أو محفظة'),
+      { code: 'VALIDATION' },
+    );
+  }
+}
+
 export async function applyOperatingExpenseCashOut(
   client: PoolClient,
   input: {
@@ -23,14 +33,15 @@ export async function applyOperatingExpenseCashOut(
   },
 ): Promise<string> {
   const movementNo = generateDocumentNo('MOV');
-  const box = await client.query<{ current_balance: string; currency_code: string }>(
-    `SELECT current_balance, currency_code FROM cashboxes
+  const box = await client.query<{ current_balance: string; currency_code: string; account_kind: string | null }>(
+    `SELECT current_balance, currency_code, account_kind FROM cashboxes
      WHERE id=$1 AND company_id=$2 AND is_active=true FOR UPDATE`,
     [input.cashboxId, input.companyId],
   );
   if (!box.rows.length) {
     throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
   }
+  assertOperatingExpenseCashbox(box.rows[0].account_kind);
 
   const boxCurrency = String(box.rows[0].currency_code || 'USD').trim().toUpperCase();
   const payCurrency = String(input.currencyCode || 'USD').trim().toUpperCase();

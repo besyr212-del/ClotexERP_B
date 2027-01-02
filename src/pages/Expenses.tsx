@@ -17,6 +17,7 @@ import {
   type OperatingExpenseDto,
 } from '../lib/api/expensesApi';
 import { listCashboxes, type CashboxDto } from '../lib/api/cashboxesApi';
+import { payableExpenseCashboxes } from '../lib/payableExpenseCashboxes';
 import { listExchangeRates, type ExchangeRateDto } from '../lib/api/exchangeRatesApi';
 import { ApiRequestError } from '../lib/api/client';
 import { convertToUsd, getCurrencyName, normalizeExchangeRate, round2, SUPPORTED_CURRENCIES } from '../lib/currency';
@@ -89,11 +90,12 @@ export const Expenses = () => {
           listCashboxes({ active: true }),
           listExchangeRates(),
         ]);
+        const payableBoxes = payableExpenseCashboxes(boxRes.data);
         setCategories(catRes.data);
-        setCashboxes(boxRes.data);
+        setCashboxes(payableBoxes);
         setExchangeRates(rateRes.data);
         if (catRes.data.length) setCategoryId(catRes.data[0].id);
-        if (boxRes.data.length) setCashboxId(boxRes.data[0].id);
+        if (payableBoxes.length) setCashboxId(payableBoxes[0].id);
         await loadExpenses();
       } catch {
         showToast({ type: 'error', message: t('loadError') });
@@ -102,13 +104,24 @@ export const Expenses = () => {
       }
     })();
   }, [loadExpenses, showToast]);
+  const payableBoxes = useMemo(() => payableExpenseCashboxes(cashboxes), [cashboxes]);
   useFreshPickLists(['treasury'], [
-    pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data, apply: setCashboxes, selected: [cashboxId] }),
+    pickList({
+      rows: payableBoxes,
+      load: async () => payableExpenseCashboxes((await listCashboxes({ active: true })).data),
+      apply: setCashboxes,
+      selected: [cashboxId],
+    }),
     pickList({ rows: categories, load: async () => (await listExpenseCategories()).data, apply: setCategories, selected: [categoryId] }),
   ]);
+  useEffect(() => {
+    if (cashboxId && !payableBoxes.some((c) => c.id === cashboxId)) {
+      setCashboxId(payableBoxes[0]?.id ?? '');
+    }
+  }, [cashboxId, payableBoxes]);
 
   // عملة الصندوق لا القائمة نفسها: تجديد القائمة لا يعيد كتابة سعر صرف أدخله الموظف
-  const selectedBox = cashboxes.find((c) => c.id === cashboxId);
+  const selectedBox = payableBoxes.find((c) => c.id === cashboxId);
   const cashboxCurrency = selectedBox ? selectedBox.currency_code || 'USD' : null;
   useEffect(() => {
     if (!cashboxCurrency) return;
@@ -504,7 +517,7 @@ export const Expenses = () => {
                     onChange={(e) => setCashboxId(e.target.value)}
                   >
                     <option value="">{t('chooseCashboxOption')}</option>
-                    {cashboxes.map((box) => (
+                    {payableBoxes.map((box) => (
                       <option key={box.id} value={box.id}>
                         {box.name} ({box.currency_code}) — {Number(box.current_balance).toFixed(2)}
                       </option>

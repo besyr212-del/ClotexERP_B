@@ -8,6 +8,7 @@ import { ensureCompanyOperatingExpenseCoa } from './glCoaService.js';
 import { postOperatingExpenseToGl, reverseOperatingExpenseGl } from './glPostingService.js';
 import {
   applyOperatingExpenseCashOut,
+  assertOperatingExpenseCashbox,
   reverseOperatingExpenseCashOut,
 } from './operatingExpenseCashboxService.js';
 import {
@@ -95,14 +96,15 @@ async function loadCategory(
 }
 
 async function loadCashbox(client: PoolClient, companyId: string, cashboxId: string) {
-  const row = await client.query<{ id: string; name: string; currency_code: string }>(
-    `SELECT id, name, currency_code FROM cashboxes
+  const row = await client.query<{ id: string; name: string; currency_code: string; account_kind: string | null }>(
+    `SELECT id, name, currency_code, account_kind FROM cashboxes
      WHERE id=$1 AND company_id=$2 AND is_active=true`,
     [cashboxId, companyId],
   );
   if (!row.rows.length) {
     throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
   }
+  assertOperatingExpenseCashbox(row.rows[0].account_kind);
   return row.rows[0];
 }
 
