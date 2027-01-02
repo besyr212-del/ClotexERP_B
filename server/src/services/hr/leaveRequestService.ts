@@ -206,8 +206,10 @@ export async function rejectLeaveRequest(db: PoolClient, companyId: string, user
   return { id };
 }
 
-/** أعمدة يعيد البرنامج حسابها وحده، فتغيّرها ليس تعديلاً من أحد. */
-const COMPUTED = ['updated_at', 'late_minutes', 'late_source', 'needs_shift_decision', 'suggested_shift_type_id'];
+/** بيانات الدوام الفعلية: تغيّر واحد منها بعد الموافقة يعني أن اليوم أُضيف له شيء. الحفظ بلا تغيير (edited_at وsource) والمحسوب آلياً لا يُعدّان. */
+const REAL = ['check_in_time', 'check_out_time', 'permission_minutes', 'total_hours', 'day_type', 'ot_day_hours', 'ot_night_hours', 'ot_holiday1_hours', 'ot_holiday2_hours', 'shift_type_id', 'single_punch_confirmed'];
+/** التأخير يُقارن إذا كتبه شخص فقط. */
+const realSql = (rec: string) => `(SELECT jsonb_object_agg(k, ${rec}->k) FROM unnest($3::text[]) k), CASE WHEN ${rec}->>'late_source'='MANUAL' THEN COALESCE((${rec}->>'late_minutes')::numeric,0) ELSE 0 END`;
 
 /**
  * طلب ينتظر: يلغيه صاحبه أو من يوافق. إجازة موافق عليها: من يوافق فقط، وبسبب، وكل يوم يعود كما كان قبلها.
@@ -227,10 +229,10 @@ export async function cancelLeaveRequest(
     if ((reason?.trim().length ?? 0) < 3) fail('اكتب سبب إلغاء الإجازة (3 أحرف على الأقل)');
     const days = (await db.query(
       `SELECT x.attendance_date::text AS date, x.before_record IS NULL AS was_empty, d.id AS record_id,
-              (to_jsonb(d) - $3::text[]) = (x.after_record - $3::text[]) AS untouched
+              ROW(${realSql('to_jsonb(d)')}) IS NOT DISTINCT FROM ROW(${realSql('x.after_record')}) AS untouched
          FROM hr_leave_request_days x
          LEFT JOIN attendance_daily_records d ON d.company_id=x.company_id AND d.employee_id=$4 AND d.attendance_date=x.attendance_date AND d.leave_request_id=x.request_id
-        WHERE x.request_id=$1 AND x.company_id=$2 ORDER BY x.attendance_date`, [id, companyId, COMPUTED, r.employee_id])).rows as Array<{ date: string; was_empty: boolean; record_id: string | null; untouched: boolean | null }>;
+        WHERE x.request_id=$1 AND x.company_id=$2 ORDER BY x.attendance_date`, [id, companyId, REAL, r.employee_id])).rows as Array<{ date: string; was_empty: boolean; record_id: string | null; untouched: boolean | null }>;
     await assertMonthsOpen(db, companyId, r.employee_id, days.map((d) => d.date));
     for (const d of days) {
       if (!d.record_id) { kept.push(d.date); continue; }

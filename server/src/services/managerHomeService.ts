@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { canApprove, canEditDirect, canPrice, userCan, type JwtPayload } from '../middleware/auth.js';
+import { canApprove, canEditDirect, canPrice, canPriceCuts, userCan, type JwtPayload } from '../middleware/auth.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { ALERT_TYPES, computeAlerts, getAlertSettings } from './alertCenterService.js';
 import { canCreateBillingInvoice, canEditBilling } from './externalMfgAccess.js';
@@ -49,7 +49,7 @@ export const oldestFirst = <T extends { at: string | null }>(list: T[]): T[] =>
 
 /** السلف التي يقدر هذا المستخدم على خطوتها التالية الآن. withReview: ومعها ما ينتظر مراجعته (لوحة الموارد). */
 export async function pendingAdvancesFor(db: Db, u: JwtPayload, withReview = false): Promise<Array<ManagerDecision & { step: 'REVIEW' | 'APPROVE' }>> {
-  const approves = canApproveAdvances(u), reviews = withReview && (u.role === 'admin' || u.permissions.includes('advances.review'));
+  const approves = canApproveAdvances(u), reviews = withReview && (u.role === 'admin' || u.permissions.includes('advances.review') || (!u.customPerms && u.permissions.includes('advances.manage')));
   if (!approves && !reviews) return [];
   // مع اشتراط المراجعة لا تصل للمعتمد قبلها: مسار الاعتماد يرفضها.
   const required = await isReviewRequired(db as never, u.companyId);
@@ -113,20 +113,35 @@ export async function listDecisionsFor(db: Db, u: JwtPayload): Promise<ManagerDe
 }
 
 const LATE_TYPES = ['ORDER_LATE', 'EXTERNAL_LATE', 'DRAFT_STALE'] as const;
-export type LateWork = Record<(typeof LATE_TYPES)[number], { total: number; items: Array<{ id: string; title: string; detail: string; severity: string; href: string }> } | null>;
+/** غائب = لا يرى شاشته، null = أطفأه المدير. SALES_PRICING_LATE: قص ومرتجع بيع بلا سعر بعمر المسودات، للمتابعة فقط. */
+export type LateWork = Partial<Record<(typeof LATE_TYPES)[number] | 'SALES_PRICING_LATE', { total: number; items: Array<{ id: string; title: string; detail: string; severity: string; href: string }> } | null>>;
 
 /** شغل متأخر بقواعد مركز التنبيهات نفسها وبمدده. المؤجَّل لا يظهر، والنوع المطفأ = null. */
-async function lateWork(db: Db, companyId: string): Promise<LateWork> {
+async function lateWork(db: Db, u: JwtPayload): Promise<LateWork> {
+  const companyId = u.companyId;
+  const sees: Record<(typeof LATE_TYPES)[number], boolean> = {
+    ORDER_LATE: userCan(u, 'orders', 'view'), EXTERNAL_LATE: userCan(u, 'external.jobs', 'view'), DRAFT_STALE: userCan(u, 'sales.invoices', 'view') || userCan(u, 'purchases.invoices', 'view'),
+  };
+  const seesDraft = (key: string) => userCan(u, key.startsWith('DRAFT_STALE:SALES:') ? 'sales.invoices' : 'purchases.invoices', 'view');
   const s = await getAlertSettings(db, companyId);
   const only = { ...s, disabledTypes: ALERT_TYPES.map((t) => t.type).filter((t) => !(LATE_TYPES as readonly string[]).includes(t) || s.disabledTypes.includes(t)) };
   const alerts = await computeAlerts(db, companyId, only, null);
   const snoozed = new Set((await db.query<{ alert_key: string }>(
     `SELECT alert_key FROM alert_states WHERE company_id=$1 AND status='SNOOZED' AND snoozed_until >= $2::date AND alert_type = ANY($3::text[])`, [companyId, todayYmd(), [...LATE_TYPES]])).rows.map((r) => r.alert_key));
-  return Object.fromEntries(LATE_TYPES.map((type) => {
+  const late: LateWork = Object.fromEntries(LATE_TYPES.filter((type) => sees[type]).map((type) => {
     if (s.disabledTypes.includes(type)) return [type, null];
-    const mine = alerts.filter((a) => a.type === type && !snoozed.has(a.key));
+    const mine = alerts.filter((a) => a.type === type && !snoozed.has(a.key) && (type !== 'DRAFT_STALE' || seesDraft(a.key)));
     return [type, { total: mine.length, items: mine.slice(0, 5).map((a) => ({ id: a.key.split(':').at(-1)!, title: a.title, detail: a.detail, severity: a.severity, href: a.href })) }];
-  })) as LateWork;
+  }));
+  // listPricingQueueFor يخفي القص عمّن لا يسعّره وعن غير مستودعاته.
+  const priced = { CUT: true, CUT_DISPATCH: true, RETURN: userCan(u, 'sales.returns', 'view') } as Partial<Record<PricingQueueItem['kind'], boolean>>;
+  if (priced.RETURN || canPriceCuts(u)) {
+    const age = (d: string) => Math.floor((Date.parse(todayYmd()) - Date.parse(d.slice(0, 10))) / 86400000);
+    const old = s.disabledTypes.includes('DRAFT_STALE') ? null
+      : (await listPricingQueueFor(db as Pool, u, true)).items.filter((x) => priced[x.kind] && x.invoiceDate && age(x.invoiceDate) > s.draftAgeDays).sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate));
+    late.SALES_PRICING_LATE = old && { total: old.length, items: old.slice(0, 5).map((x) => ({ id: x.id, title: `${x.label} ${x.invoiceNo}`, detail: `${x.partyName ?? ''} · عمره ${age(x.invoiceDate)} يوماً`, severity: 'LOW', href: x.href ?? '/' })) };
+  }
+  return late;
 }
 
 type Money = Array<{ currency: string; total: number; count: number }>;
@@ -134,7 +149,8 @@ type Money = Array<{ currency: string; total: number; count: number }>;
 export interface ManagerHome {
   date: string;
   decisions: { total: number; byKind: Partial<Record<ManagerDecisionKind, number>>; items: ManagerDecision[] };
-  salesToday: Money;
+  /** غائب عمّن لا يرى فواتير البيع. */
+  salesToday?: Money;
   /** غائب عن الرد لمن لا يملك dashboard.cash_totals. */
   receiptsToday?: Money;
   /** فرع مصر، لمن يقرأ الدوام. */
@@ -151,8 +167,8 @@ export async function getManagerHome(db: Db, u: JwtPayload, opts: { cashTotals: 
   const home: ManagerHome = {
     date,
     decisions: { total: all.length, byKind, items: all.slice(0, opts.limit) },
-    salesToday: await money(`SELECT currency_code AS currency, sum(total_amount)::float AS total, count(*)::int AS count FROM sales_invoices WHERE company_id=$1 AND document_status='CONFIRMED' AND invoice_date=$2::date GROUP BY 1 ORDER BY 1`),
-    late: await lateWork(db, u.companyId),
+    salesToday: !userCan(u, 'sales.invoices', 'view') ? undefined : await money(`SELECT currency_code AS currency, sum(total_amount)::float AS total, count(*)::int AS count FROM sales_invoices WHERE company_id=$1 AND document_status='CONFIRMED' AND invoice_date=$2::date GROUP BY 1 ORDER BY 1`),
+    late: await lateWork(db, u),
   };
   if (opts.cashTotals) {
     home.receiptsToday = await money(`SELECT currency_code AS currency, sum(amount)::float AS total, count(*)::int AS count FROM vouchers WHERE company_id=$1 AND status='CONFIRMED' AND voucher_type='RECEIPT' AND voucher_date=$2::date GROUP BY 1 ORDER BY 1`);

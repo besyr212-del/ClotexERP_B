@@ -36,6 +36,8 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
     const { listPricingQueueFor } = await import('../services/pricingQueueService.js');
     assert.deepEqual((await listPricingQueueFor(hr.client as never, { companyId: eg.co, role: 'admin', permissions: [] } as never, true)).items.map((x) => x.kind).sort(), ['PURCHASE', 'SALES']);
 
+    await q("INSERT INTO return_invoices(company_id,return_no,return_type,return_date,customer_id,status) VALUES ($1,'RT1','SALES_RETURN','2026-01-01',$2,'DRAFT')", [eg.co, cust]);
+    await q("INSERT INTO return_invoice_lines(company_id,return_invoice_id,description,quantity,unit_price) SELECT $1,id,'توب',2,0 FROM return_invoices WHERE company_id=$1", [eg.co]);
     const a = await eg.admin.call('GET', HOME);
     assert.deepEqual(a.decisions.byKind, { WASTE_DRAFT: 120, PRICING: 1, TRANSFER_DRAFT: 1, ADVANCE: 1, LEAVE_REQUEST: 1 });
     assert.equal(a.decisions.total, 124);
@@ -48,12 +50,13 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
     assert.equal(a.late.ORDER_LATE.total, 1);
     assert.equal(a.late.DRAFT_STALE.total, 1);
     assert.equal(a.late.EXTERNAL_LATE.total, 0);
+    assert.equal(a.late.SALES_PRICING_LATE.total, 1, 'مرتجع بيع قديم بلا سعر: متابعة لا قرار');
 
     // لوحة المالك والملخص كما كانا: 100 لكل مصدر، بلا سلف ولا إجازات
     const old = await eg.admin.call('GET', '/api/management/decisions');
-    assert.equal(old.length, 103);
+    assert.equal(old.length, 104);
     assert.ok(old.every((d: any) => !['ADVANCE', 'LEAVE_REQUEST'].includes(d.kind)));
-    assert.equal((await eg.admin.call('GET', '/api/management/summary')).pendingDecisions, 103);
+    assert.equal((await eg.admin.call('GET', '/api/management/summary')).pendingDecisions, 104);
 
     // المؤجَّل لا يظهر، والنوع المطفأ كذلك
     await eg.admin.call('GET', '/api/management/alerts');
@@ -74,6 +77,12 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
     const bare = await grant('bare', ['p:management.view']);
     const b = await bare.call('GET', HOME);
     assert.equal(b.decisions.total, 0);
+    assert.ok(!('salesToday' in b));
+    assert.deepEqual(b.late, {});
+    assert.ok(!JSON.stringify(b).includes('عميل'));
+    const sales = await (await grant('sales', ['p:management.view', 'p:sales.invoices.view'])).call('GET', HOME);
+    assert.equal(sales.salesToday.length, 2);
+    assert.deepEqual(Object.keys(sales.late), ['DRAFT_STALE']);
     assert.ok(!('receiptsToday' in b) && !('absentToday' in b));
     assert.ok(!JSON.stringify(b).includes('777') && !JSON.stringify(b).includes('صاحب السلفة'));
     const some = await grant('some', ['p:management.view', 'p:inventory.waste.approve', 'p:inventory.transfers.approve', 'p:dashboard.cash_totals.view', 'p:hr.advances.view'], wh[1]);

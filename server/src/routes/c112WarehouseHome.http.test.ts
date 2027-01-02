@@ -78,7 +78,7 @@ test('C-112: لوحة المستودع ضمن مستودعات المستخدم 
     assert.equal(k.attention.expiringReservations.items[0].no, 'R3');
     assert.equal(k.waiting.reservationRequests.total, 1);
     assert.ok(!('externalLate' in k.attention) && !('inspections' in k.waiting));
-    assert.deepEqual([k.actions.scan, k.actions.cut, k.actions.reserve], [true, false, false]);
+    assert.deepEqual([k.actions.scan, k.actions.cut, k.actions.reserve, k.actions.closeRequest], [true, false, false, true]);
     const first = await grant('first', all, w1);
     assert.equal((await first.call('GET', HOME)).stock.inToday, 2); // A1 وA6
 
@@ -103,6 +103,18 @@ test('C-112: لوحة المستودع ضمن مستودعات المستخدم 
     await other.admin.refused('POST', close(req2), { action: 'REJECT', reason: 'لا' }, 404);
     await keeper.call('POST', close(req2), { action: 'REJECT', reason: 'غير متوفر' });
     assert.equal((await keeper.call('GET', HOME)).waiting.reservationRequests.total, 0);
+
+    // مسودة بيع مربوطة بالبند حجز فعلي أيضاً، والقص المخزني يُعدّ قصاً
+    const req3 = await askFor(b.admin);
+    const b2 = await roll('B2', w2, 40, { status: 'RESERVED', created: old });
+    const inv = await one("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,invoice_date,document_status,currency_code) VALUES ($1,'D1',$2,current_date,'DRAFT','USD')", [b.co, cust]);
+    await q('INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,quantity,unit_price,fabric_roll_id,customer_order_line_id) VALUES ($1,$2,1,40,1,$3,$4)', [b.co, inv, b2, line]);
+    await q("UPDATE stock_reservation_rolls SET removed_at=now() WHERE removed_at IS NULL AND roll_id=$1", [a2]);
+    await keeper.refused('POST', close(req3), { action: 'DONE' }, 409);
+    await q("INSERT INTO inventory_roll_reservations(company_id,roll_id,reference_type,reference_id,reference_no,created_at) VALUES ($1,$2,'DRAFT_SALE',$3,'D1',now()+interval '1 minute')", [b.co, b2, inv]);
+    await keeper.call('POST', close(req3), { action: 'DONE' });
+    await move(b2, 'CUT', 'AVAILABLE', 'AVAILABLE', { ref: 'STOCK_CUT' });
+    assert.equal((await keeper.call('GET', HOME)).stock.cutToday, 1);
   } finally {
     await hr.close();
   }

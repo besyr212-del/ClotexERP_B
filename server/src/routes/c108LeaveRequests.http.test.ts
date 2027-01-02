@@ -87,6 +87,20 @@ test('C-108: طلب الإجازة وموافقة المدير وإلغاؤها'
     const mine = await clerk.call('POST', API, { ...body, from: add(sat, 14), to: add(sat, 14) });
     await clerk.call('POST', `${API}/${mine.id}/withdraw`, {});
 
+    // حفظ اليوم بلا تغيير ليس تعديلاً: الإلغاء يحذف اليوم الفارغ، وبصمته المستوردة بعدها تدخل
+    const eT = await eg.employee({ hireDate: '2020-01-01' });
+    const tr1 = await clerk.call('POST', API, { ...body, employeeId: eT.id, from: sat, to: add(sat, 1) });
+    await boss.call('POST', `${API}/${tr1.id}/approve`, {});
+    const same = { lateMinutes: 0, permissionMinutes: 0, dayType: 'WORK', otDayHours: 0, otNightHours: 0, otHoliday1Hours: 0, otHoliday2Hours: 0, reason: 'حفظ' };
+    await clerk.call('PUT', `/api/attendance/${(await day(sat, eT.id)).id}`, same);
+    await clerk.call('PUT', `/api/attendance/${(await day(add(sat, 1), eT.id)).id}`, { ...same, permissionMinutes: 30 });
+    await boss.call('POST', `${API}/${tr1.id}/revoke/approve`, { reason: 'تغير السفر' });
+    assert.equal(await day(sat, eT.id), null);
+    assert.equal(Number((await day(add(sat, 1), eT.id)).permission_minutes), 30, 'ما أُضيف بعد الموافقة يبقى');
+    await q("UPDATE payroll_employees SET fingerprint_code='9901' WHERE id=$1", [eT.id]);
+    await clerk.call('POST', '/api/attendance/import', { fileName: 'f.xlsx', rows: [{ fingerprintCode: '9901', attendanceDate: sat, checkInTime: '09:00', checkOutTime: '17:00' }] });
+    assert.equal((await day(sat, eT.id))?.check_in_time, '09:00:00');
+
     // نقص الرصيد: يُقدَّم ويظهر النقص، والموافقة بسبب مكتوب فقط
     const big = { ...body, from: add(sat, 21), to: add(sat, 21 + 55) };
     const short = await clerk.call('POST', API, big);

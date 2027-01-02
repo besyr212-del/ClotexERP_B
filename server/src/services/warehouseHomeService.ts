@@ -55,7 +55,8 @@ export async function getWarehouseHome(db: Db, u: JwtPayload) {
         WHERE t.company_id=$1 AND t.status='DRAFT' AND (${inScope('t.from_warehouse_id')} OR ${inScope('t.to_warehouse_id')})`) : undefined,
     inspections: can('inspection.approve', 'approve') ? await queue(
       `SELECT r.id, r.receipt_no AS no, r.submitted_at::text AS at, COALESCE(us.full_name, us.username) AS by,
-              (SELECT count(*)::int FROM inspection_receipt_lines l WHERE l.receipt_id=r.id AND l.company_id=r.company_id) AS rolls
+              (SELECT count(*)::int FROM inspection_receipt_lines l JOIN inspection_dispatch_lines d ON d.id=l.dispatch_line_id JOIN fabric_rolls fr ON fr.id=d.roll_id AND fr.company_id=r.company_id
+                WHERE l.receipt_id=r.id AND l.company_id=r.company_id AND ${inScope('COALESCE(l.warehouse_id, fr.warehouse_id)')}) AS rolls
          FROM inspection_receipts r LEFT JOIN users us ON us.id=r.submitted_by_user_id
         WHERE r.company_id=$1 AND r.status='SUBMITTED'
           AND ($2::uuid[] IS NULL OR EXISTS (SELECT 1 FROM inspection_receipt_lines l JOIN inspection_dispatch_lines d ON d.id=l.dispatch_line_id JOIN fabric_rolls fr ON fr.id=d.roll_id AND fr.company_id=r.company_id
@@ -99,7 +100,7 @@ export async function getWarehouseHome(db: Db, u: JwtPayload) {
          SELECT roll_id FROM m WHERE was AND now_in = false AND ${inScope('wh')}
          UNION SELECT roll_id FROM m WHERE $2::uuid[] IS NOT NULL AND movement_type='TRANSFER_OUT' AND from_warehouse_id = ANY($2) AND NOT to_warehouse_id = ANY($2))
        SELECT (SELECT count(*)::int FROM entered) AS rolls_in, (SELECT count(*)::int FROM gone) AS rolls_out,
-              (SELECT count(DISTINCT roll_id)::int FROM m WHERE was AND now_in AND ${inScope('wh')} AND (movement_type='SALE' OR reference_type='ROLL_CUT')) AS cut`, [dayStart]))[0]!;
+              (SELECT count(DISTINCT roll_id)::int FROM m WHERE was AND now_in AND ${inScope('wh')} AND (movement_type='SALE' OR reference_type IN ('ROLL_CUT','STOCK_CUT'))) AS cut`, [dayStart]))[0]!;
     stock = {
       rolls: s.rolls.physical, meters: s.meters.physical, kg: s.kg.physical,
       reserved: { rolls: s.rolls.reserved, meters: s.meters.reserved, kg: s.kg.reserved },
@@ -134,7 +135,7 @@ export async function getWarehouseHome(db: Db, u: JwtPayload) {
               count(DISTINCT im.roll_id)::int AS rolls, max(im.created_at)::text AS at, max(COALESCE(us.full_name, us.username)) AS by
          FROM inventory_movements im JOIN fabric_rolls fr ON fr.id=im.roll_id AND fr.company_id=im.company_id LEFT JOIN users us ON us.id=im.created_by_user_id
         WHERE im.company_id=$1 AND im.created_at >= $3::timestamptz
-          AND ($2::uuid[] IS NULL OR im.from_warehouse_id = ANY($2) OR im.to_warehouse_id = ANY($2) OR fr.warehouse_id = ANY($2))
+          AND ($2::uuid[] IS NULL OR im.from_warehouse_id = ANY($2) OR im.to_warehouse_id = ANY($2) OR (im.from_warehouse_id IS NULL AND im.to_warehouse_id IS NULL AND fr.warehouse_id = ANY($2)))
         GROUP BY 1,2,3,4 ORDER BY max(im.created_at) DESC LIMIT 10`, [dayStart]);
   }
 
@@ -143,7 +144,7 @@ export async function getWarehouseHome(db: Db, u: JwtPayload) {
     // أزرار الشاشات الموجودة: الواجهة تخفي ما كان false.
     actions: {
       scan: can('inventory.rolls'), intake: can('inventory.rolls', 'create'), cut: can('inventory.rolls', 'create'), transfer: can('inventory.transfers', 'create'),
-      reserve: can('inventory.reservations', 'create'), stocktake: can('inventory.rolls', 'create'),
+      reserve: can('inventory.reservations', 'create'), closeRequest: can('inventory.reservations', 'edit'), stocktake: can('inventory.rolls', 'create'),
     },
     waiting, stock, attention, stocktakes, warehouses, movements,
   };
