@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { UI_SCREENS, getUiLayouts, saveUiLayout } from '../services/uiLayoutService.js';
+import { canSeeHrHome, getHrHome } from '../services/hr/hrHomeService.js';
 import { canSeeWarehouseHome, getWarehouseHome } from '../services/warehouseHomeService.js';
 
 /** معرّفات مؤشرات اللوحة المعروفة (القائمة المرجعية الوحيدة؛ الواجهة تعرّف شكل كل مؤشر وصلاحيته). */
@@ -49,6 +50,12 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async (app) => {
     if (!canSeeWarehouseHome(req.user!)) return sendError(reply, 403, 'ليست لديك صلاحية على المخزون', 'FORBIDDEN');
     reply.header('Cache-Control', 'no-store');
     return reply.send({ ok: true, data: await getWarehouseHome(getPool(), req.user!) });
+  });
+  // C-109: فرع مصر. enabled=false لغيره، وشاشته من /api/payroll/home-table.
+  app.get('/hr', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeHrHome(req.user!)) return sendError(reply, 403, 'ليست لديك صلاحية على الموارد البشرية', 'FORBIDDEN');
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({ ok: true, data: await getHrHome(getPool(), req.user!) });
   });
   app.post('/reset', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub } = req.user!;

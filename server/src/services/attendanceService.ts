@@ -361,7 +361,7 @@ export type MonthlyAttendanceSummary = {
 const lastDayOf = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 
 /** C-068: الأيام غير المسجلة لكل موظف في شهر. يوم معلَّم عطلة أو راحة في سجله يُعدّ مسجلاً. */
-async function missingAttendanceDates(
+export async function missingAttendanceDates(
   db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> }, companyId: string, year: number, month: number, employeeId?: string,
 ): Promise<Map<string, string[]>> {
   const last = lastDayOf(year, month);

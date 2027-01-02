@@ -28,11 +28,20 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
     await q("INSERT INTO payroll_employee_advances(company_id,employee_id,advance_no,advance_date,amount,currency_code,status) VALUES ($1,$2,'A1',$3,777,'EGP','REQUESTED')", [eg.co, e.id, today]);
     await q("INSERT INTO hr_leave_requests(company_id,employee_id,leave_type,date_from,date_to) VALUES ($1,$2,'SICK',$3,$3)", [eg.co, e.id, today]);
 
+    // فاتورة بيع بانتظار التسعير: شغل محاسب التسعير، فتبقى في قائمته ولا تظهر قراراً للمدير. والشراء يظهر.
+    const unpriced = (await q("INSERT INTO sales_invoices(company_id,invoice_no,customer_id,invoice_date,document_status,currency_code) VALUES ($1,'P1',$2,$3,'DRAFT','EGP') RETURNING id", [eg.co, cust, today]))[0].id;
+    await q("INSERT INTO sales_invoice_lines(company_id,invoice_id,line_no,quantity,unit_price) VALUES ($1,$2,1,5,0)", [eg.co, unpriced]);
+    const sup = (await q("INSERT INTO suppliers(company_id,code,name) VALUES ($1,'S','مورد') RETURNING id", [eg.co]))[0].id;
+    await q("INSERT INTO purchase_invoices(company_id,invoice_no,supplier_id,invoice_date,document_status,currency_code) VALUES ($1,'B1',$2,$3,'DRAFT','EGP')", [eg.co, sup, today]);
+    const { listPricingQueueFor } = await import('../services/pricingQueueService.js');
+    assert.deepEqual((await listPricingQueueFor(hr.client as never, { companyId: eg.co, role: 'admin', permissions: [] } as never, true)).items.map((x) => x.kind).sort(), ['PURCHASE', 'SALES']);
+
     const a = await eg.admin.call('GET', HOME);
-    assert.deepEqual(a.decisions.byKind, { WASTE_DRAFT: 120, TRANSFER_DRAFT: 1, ADVANCE: 1, LEAVE_REQUEST: 1 });
-    assert.equal(a.decisions.total, 123);
+    assert.deepEqual(a.decisions.byKind, { WASTE_DRAFT: 120, PRICING: 1, TRANSFER_DRAFT: 1, ADVANCE: 1, LEAVE_REQUEST: 1 });
+    assert.equal(a.decisions.total, 124);
     assert.equal(a.decisions.items.length, 20);
-    assert.equal((await eg.admin.call('GET', `${HOME}?limit=500`)).decisions.items.length, 123);
+    assert.ok((await eg.admin.call('GET', `${HOME}?limit=500`)).decisions.items.every((d: any) => d.pricingKind !== 'SALES'));
+    assert.equal((await eg.admin.call('GET', `${HOME}?limit=500`)).decisions.items.length, 124);
     assert.deepEqual(a.salesToday, [{ currency: 'EGP', total: 100, count: 1 }, { currency: 'USD', total: 7, count: 1 }]);
     assert.deepEqual(a.receiptsToday, [{ currency: 'EGP', total: 40, count: 1 }]);
     assert.deepEqual(a.absentToday, { absent: 0, notRecorded: 1, activeEmployees: 1 });
@@ -42,9 +51,9 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
 
     // لوحة المالك والملخص كما كانا: 100 لكل مصدر، بلا سلف ولا إجازات
     const old = await eg.admin.call('GET', '/api/management/decisions');
-    assert.equal(old.length, 101);
+    assert.equal(old.length, 103);
     assert.ok(old.every((d: any) => !['ADVANCE', 'LEAVE_REQUEST'].includes(d.kind)));
-    assert.equal((await eg.admin.call('GET', '/api/management/summary')).pendingDecisions, 101);
+    assert.equal((await eg.admin.call('GET', '/api/management/summary')).pendingDecisions, 103);
 
     // المؤجَّل لا يظهر، والنوع المطفأ كذلك
     await eg.admin.call('GET', '/api/management/alerts');

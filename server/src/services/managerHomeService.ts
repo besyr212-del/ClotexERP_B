@@ -35,13 +35,41 @@ export interface ManagerDecision {
 
 const WRITES = (u: JwtPayload) => u.role !== 'viewer' || Boolean(u.customPerms);
 const canApproveAdvances = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('advances.approve');
-const canApproveLeaves = (u: JwtPayload) => (u.role === 'admin' || u.permissions.includes('attendance.approve')) && userCan(u, 'hr.attendance', 'approve');
-const canReadAttendance = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('attendance.manage') || u.permissions.includes('attendance.approve');
+export const canApproveLeaves = (u: JwtPayload) => (u.role === 'admin' || u.permissions.includes('attendance.approve')) && userCan(u, 'hr.attendance', 'approve');
+export const canReadAttendance = (u: JwtPayload) => u.role === 'admin' || u.permissions.includes('attendance.manage') || u.permissions.includes('attendance.approve');
 
 const ENTITY_HREF: Record<string, (id: string, label: string) => string> = {
   SALES_INVOICE: (id) => `/invoices/sales/${id}/edit`, PURCHASE_INVOICE: (id) => `/invoices/purchases/${id}/edit`,
   INTAKE_SLIP: (id) => `/inventory/intake-dispatch-slips?slip=${id}`, SUPPLIER: (_id, l) => `/suppliers?search=${encodeURIComponent(l)}`,
 };
+
+/** الأقدم أولاً، وما بلا تاريخ (مصنعية) في الآخر. */
+export const oldestFirst = <T extends { at: string | null }>(list: T[]): T[] =>
+  list.map((d) => [d.at ? new Date(d.at).getTime() : Infinity, d] as const).sort((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0])).map(([, d]) => d);
+
+/** السلف التي يقدر هذا المستخدم على خطوتها التالية الآن. withReview: ومعها ما ينتظر مراجعته (لوحة الموارد). */
+export async function pendingAdvancesFor(db: Db, u: JwtPayload, withReview = false): Promise<Array<ManagerDecision & { step: 'REVIEW' | 'APPROVE' }>> {
+  const approves = canApproveAdvances(u), reviews = withReview && (u.role === 'admin' || u.permissions.includes('advances.review'));
+  if (!approves && !reviews) return [];
+  // مع اشتراط المراجعة لا تصل للمعتمد قبلها: مسار الاعتماد يرفضها.
+  const required = await isReviewRequired(db as never, u.companyId);
+  const rows = (await db.query(
+    `SELECT a.id, a.advance_no, a.amount::float AS amount, a.currency_code, a.notes, a.status, a.reviewed_at IS NOT NULL AS reviewed, e.full_name, COALESCE(us.full_name, us.username) AS by, a.created_at::text AS at
+       FROM payroll_employee_advances a JOIN payroll_employees e ON e.id=a.employee_id AND e.company_id=a.company_id LEFT JOIN users us ON us.id=a.created_by_user_id
+      WHERE a.company_id=$1 AND a.status IN ('REQUESTED','REVIEWED')`, [u.companyId])).rows as Array<Record<string, any>>;
+  return rows.flatMap((r) => {
+    const step = approves && (r.reviewed || !required) ? 'APPROVE' as const : reviews && r.status === 'REQUESTED' ? 'REVIEW' as const : null;
+    return step ? [{ kind: 'ADVANCE' as const, id: r.id, no: r.advance_no, party: r.full_name, detail: r.notes, by: r.by, at: r.at, href: '/salaries', quickApprove: true, amount: r.amount, currency: r.currency_code, step }] : [];
+  });
+}
+
+/** طلبات الإجازة المنتظرة، عدا طلبات المستخدم نفسه: لا يقرر فيها. */
+export async function pendingLeavesFor(db: Db, u: JwtPayload): Promise<ManagerDecision[]> {
+  if (!canApproveLeaves(u)) return [];
+  return (await listLeaveRequests(db, u.companyId, { status: 'PENDING', limit: null })).rows.filter((r) => r.requestedById !== u.sub).map((r) => ({
+    kind: 'LEAVE_REQUEST', id: r.id, no: '', party: r.employeeName, detail: r.reason, by: r.requestedBy, at: r.requestedAt, href: `/hr/attendance?leaveRequest=${r.id}`, quickApprove: !r.approvalMissed,
+    leave: { type: r.leaveType, from: r.from, to: r.to, approvalMissed: r.approvalMissed } }));
+}
 
 /** كل القرارات بلا حد، الأقدم أولاً. */
 export async function listDecisionsFor(db: Db, u: JwtPayload): Promise<ManagerDecision[]> {
@@ -65,13 +93,13 @@ export async function listDecisionsFor(db: Db, u: JwtPayload): Promise<ManagerDe
       out.push({ kind: 'WASTE_DRAFT', id: r.id, no: r.waste_no, party: null, detail: r.waste_type, by: null, at: r.at, href: `/inventory/depreciation?search=${encodeURIComponent(r.waste_no)}`, quickApprove: false });
     }
   }
-  const prices: Record<PricingQueueItem['kind'], boolean> = {
-    SALES: canPrice(u, 'sales.invoices'), CUT: true, CUT_DISPATCH: true, // القص فلتره listPricingQueueFor
-    PURCHASE: canPrice(u, 'purchases.invoices'), RETURN: canPrice(u, 'sales.returns'), EXTERNAL: canEditBilling(u) || canCreateBillingInvoice(u),
+  // قرار بشير (2-1-2027): فاتورة البيع يسعّرها ويعتمدها محاسب تسعير المبيعات لا المدير، فلا بيع ولا قص ولا مرتجع بيع هنا. الصلاحيات نفسها لم تتغير.
+  const prices: Partial<Record<PricingQueueItem['kind'], boolean>> = {
+    PURCHASE: canPrice(u, 'purchases.invoices'), EXTERNAL: canEditBilling(u) || canCreateBillingInvoice(u),
   };
   for (const it of (await listPricingQueueFor(db as Pool, u, true)).items.filter((x) => prices[x.kind])) {
     out.push({ kind: 'PRICING', pricingKind: it.kind, id: it.id, no: it.invoiceNo, party: it.partyName, detail: null, by: null, at: it.invoiceDate || null, quickApprove: false,
-      href: it.href ?? (it.kind === 'SALES' ? `/invoices/sales/${it.id}/edit` : `/invoices/purchases/${it.id}/edit`) });
+      href: it.href ?? `/invoices/purchases/${it.id}/edit` });
   }
   // التأكيد يلزمه الطرفان ضمن مستودعات المستخدم.
   if (WRITES(u) && userCan(u, 'inventory.transfers', 'approve')) {
@@ -80,26 +108,8 @@ export async function listDecisionsFor(db: Db, u: JwtPayload): Promise<ManagerDe
       out.push({ kind: 'TRANSFER_DRAFT', id: r.id, no: r.transfer_no, party: null, detail: null, by: null, at: r.at, href: '/inventory/transfers', quickApprove: false });
     }
   }
-  if (canApproveAdvances(u)) {
-    // مع اشتراط المراجعة لا تصل للمعتمد قبلها: مسار الاعتماد يرفضها.
-    const reviewed = await isReviewRequired(db as never, co);
-    for (const r of await rows(
-      `SELECT a.id, a.advance_no, a.amount::float AS amount, a.currency_code, a.notes, e.full_name, COALESCE(us.full_name, us.username) AS by, a.created_at::text AS at
-         FROM payroll_employee_advances a JOIN payroll_employees e ON e.id=a.employee_id AND e.company_id=a.company_id LEFT JOIN users us ON us.id=a.created_by_user_id
-        WHERE a.company_id=$1 AND a.status IN ('REQUESTED','REVIEWED') AND (NOT $2::boolean OR a.reviewed_at IS NOT NULL)`, [reviewed])) {
-      out.push({ kind: 'ADVANCE', id: r.id, no: r.advance_no, party: r.full_name, detail: r.notes, by: r.by, at: r.at, href: '/salaries', quickApprove: true, amount: r.amount, currency: r.currency_code });
-    }
-  }
-  if (canApproveLeaves(u)) {
-    for (const r of (await listLeaveRequests(db, co, { status: 'PENDING', limit: null })).rows) {
-      if (r.requestedById === u.sub) continue;
-      out.push({ kind: 'LEAVE_REQUEST', id: r.id, no: '', party: r.employeeName, detail: r.reason, by: r.requestedBy, at: r.requestedAt, href: `/hr/attendance?leaveRequest=${r.id}`, quickApprove: !r.approvalMissed,
-        leave: { type: r.leaveType, from: r.from, to: r.to, approvalMissed: r.approvalMissed } });
-    }
-  }
-  // بلا تاريخ (مصنعية) في الآخر.
-  const time = (d: ManagerDecision) => (d.at ? new Date(d.at).getTime() : Infinity);
-  return out.map((d) => [time(d), d] as const).sort((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0])).map(([, d]) => d);
+  out.push(...(await pendingAdvancesFor(db, u)), ...(await pendingLeavesFor(db, u)));
+  return oldestFirst(out);
 }
 
 const LATE_TYPES = ['ORDER_LATE', 'EXTERNAL_LATE', 'DRAFT_STALE'] as const;

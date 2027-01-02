@@ -25,6 +25,10 @@ export type DailyAlerts = {
   missingCheckout: AlertEmployee[];
   late: AlertEmployee[];
   onLeave: AlertEmployee[];
+  /** C-109: حاضر = بصمة أو مأمورية، ولو كان يوم راحة. راحة = راحة أو عطلة أو حظر بلا بصمة.
+   * present + absent + onLeave + rest + notRecorded = activeEmployees دائماً. */
+  present: AlertEmployee[];
+  rest: AlertEmployee[];
 };
 
 const ACTIVE = `e.is_active = true AND e.status = 'ACTIVE'`;
@@ -54,10 +58,10 @@ export async function computeDailyAlerts(companyId: string, date: string, pool: 
       ORDER BY e.full_name`,
     [companyId, date],
   );
-  const out: DailyAlerts = { date, activeEmployees: emp.rows.length, notRecorded: [], absent: [], missingCheckout: [], late: [], onLeave: [] };
+  const out: DailyAlerts = { date, activeEmployees: emp.rows.length, notRecorded: [], absent: [], missingCheckout: [], late: [], onLeave: [], present: [], rest: [] };
   for (const r of emp.rows) {
     if (!r.rec_id) {
-      if (r.is_weekly_rest) continue; // راحة أسبوعية: ليس «غير مسجَّل» ولا غياب
+      if (r.is_weekly_rest) { out.rest.push(mapRow(r)); continue; } // راحة أسبوعية: ليس «غير مسجَّل» ولا غياب
       out.notRecorded.push(mapRow(r));
       continue;
     }
@@ -65,12 +69,13 @@ export async function computeDailyAlerts(companyId: string, date: string, pool: 
       out.onLeave.push(mapRow(r, r.status_code));
       continue;
     }
-    if (r.status_code === 'REST' || r.status_code === 'OFFICIAL_HOLIDAY' || r.day_type !== 'WORK') continue;
     const noPunch = !r.check_in_time && !r.check_out_time;
+    if (r.status_code === 'REST' || r.status_code === 'OFFICIAL_HOLIDAY' || r.day_type !== 'WORK') { (noPunch ? out.rest : out.present).push(mapRow(r)); continue; }
     if (r.status_code === 'UNAUTH_ABSENCE' || (!r.status_code && noPunch && !r.is_weekly_rest)) {
       out.absent.push(mapRow(r));
       continue;
     }
+    (noPunch && r.status_code !== 'MISSION' ? out.rest : out.present).push(mapRow(r));
     if (r.check_in_time && !r.check_out_time) out.missingCheckout.push(mapRow(r, String(r.check_in_time).slice(0, 5)));
     if (Number(r.late_minutes) > 0) out.late.push(mapRow(r, `${r.late_minutes}`));
   }
