@@ -147,7 +147,7 @@ test('partners via real routes: draft voucher edit (PUT), personal expense paid 
     const bs2 = (await call('GET', `/api/finance/balance-sheet?asOf=${asOf}&currency=TRY`)).json().data.currencies[0];
     assert.ok(bs2.balanced, 'متوازنة بعد الإيراد: ' + bs2.difference);
     assert.ok(bs2.equity.lines.some((l: { name: string; amount: number }) => l.name.includes('أرباح') && l.amount === 800), 'نتيجة الفترة ضمن حقوق الملكية');
-    assert.ok(bs2.liabilities.lines.some((l: { note?: string; amount: number }) => l.note === 'أصل برصيد دائن' && l.amount === 100), 'العملاء برصيد دائن (300−400) يظهر التزاماً');
+    assert.ok(bs2.liabilities.lines.some((l: { name: string; amount: number }) => l.name.includes('دفعات مقدّمة') && l.amount === 100), 'العملاء برصيد دائن (300−400) يظهر التزاماً');
 
     await app.close();
   } finally {
