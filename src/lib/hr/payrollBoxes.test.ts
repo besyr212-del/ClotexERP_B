@@ -14,4 +14,6 @@ test('C-065: السعر يُطلب فقط عند اختلاف عملة الصن�
   assert.equal(payrollRateNeeded('EGP', [box('CASH'), box('BANK', 'USD')]), true);
   assert.equal(payrollRateNeeded('EGP', [undefined, null]), false, 'قبل اختيار الصندوق');
   assert.equal(payrollRateNeeded('USD', [box('CASH')]), false, 'الدولار لا يحتاج سعراً');
+  assert.equal(payrollRateNeeded('EGP', [box('CASH'), box('BANK', 'USD')], 'EGP'), false, 'C-094: فرع مصر لا يطلب سعر صرف');
+  assert.equal(payrollRateNeeded('TRY', [box('CASH', 'USD')], 'USD'), true, 'تركيا/سوريا تطلب سعر صرف عند التحويل');
 });

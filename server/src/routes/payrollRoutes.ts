@@ -11,6 +11,7 @@ import { postPayrollAccrualToGl, postPayrollPaymentToGl, reversePayrollAccrualGl
 import { applyPayrollCashOut, assertPayrollCashbox, reversePayrollCashOut } from '../services/payrollCashboxService.js';
 import { computeMonthDetail } from '../services/hr/hrReportService.js';
 import { resolveCashboxOutAmount, resolvePaymentRateToUsd } from '../services/cashboxCrossCurrencyService.js';
+import { effectiveConvertToUsd, nativeLedgerCurrency } from '../services/nativeLedgerPolicy.js';
 import { importDepartmentPayrollExcel } from '../services/hrPayrollImportService.js';
 import { importAdvancesFromExcel } from '../services/hr/advanceImportService.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from '../services/voucherCashboxService.js';
@@ -231,6 +232,47 @@ function hasAdvancePermission(user: { role: string; permissions: string[]; custo
  * C-065: عملة المسير من عملة موظفيه، وسعره من أسعار الفرع (القيد بالدولار).
  * عملات مختلفة في مسير واحد تُرفض: المجموع يصير بلا معنى.
  */
+async function resolvePayrollRateIfNeeded(
+  client: Pick<PoolClient, 'query'>,
+  companyId: string,
+  currencyCode: string,
+  override?: number,
+): Promise<number> {
+  const code = String(currencyCode || 'USD').trim().toUpperCase();
+  if (code !== 'USD' && (await effectiveConvertToUsd(client, companyId, code, undefined)) === false) {
+    return 1;
+  }
+  return resolvePaymentRateToUsd(client, companyId, code, override);
+}
+
+async function assertEgyptPayrollCashboxCurrenciesMatch(
+  client: Pick<PoolClient, 'query'>,
+  companyId: string,
+  salaryCurrency: string,
+  cashboxIds: Array<string | null | undefined>,
+): Promise<void> {
+  if (!(await nativeLedgerCurrency(client, companyId))) return;
+  const salCcy = String(salaryCurrency || 'USD').trim().toUpperCase();
+  const ids = Array.from(new Set(cashboxIds.filter((x): x is string => Boolean(x))));
+  if (!ids.length) return;
+  const boxes = await client.query<{ id: string; currency_code: string; is_active: boolean; account_kind: string }>(
+    `SELECT id, currency_code, is_active, account_kind FROM cashboxes WHERE company_id=$1 AND id = ANY($2::uuid[])`,
+    [companyId, ids],
+  );
+  for (const bid of ids) {
+    const b = boxes.rows.find((r) => r.id === bid);
+    if (!b || !b.is_active) throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
+    assertPayrollCashbox(b.account_kind);
+    const boxCcy = String(b.currency_code || 'USD').trim().toUpperCase();
+    if (boxCcy !== salCcy) {
+      throw Object.assign(
+        new Error(`لا يمكن صرف راتب بعملة ${salCcy} من صندوق بعملة ${boxCcy} في هذا الفرع؛ يجب تطابق العملتين`),
+        { code: 'VALIDATION' },
+      );
+    }
+  }
+}
+
 async function resolveRunCurrency(client: PoolClient, companyId: string, employeeIds: string[]): Promise<{ currency: string; rate: number }> {
   const res = await client.query<{ currency_code: string }>(
     `SELECT DISTINCT upper(trim(currency_code)) AS currency_code FROM payroll_employees WHERE company_id=$1 AND id = ANY($2::uuid[]) ORDER BY 1`,
@@ -241,7 +283,7 @@ async function resolveRunCurrency(client: PoolClient, companyId: string, employe
   if (codes.length > 1) {
     throw Object.assign(new Error(`عملات الموظفين مختلفة في المسير نفسه: ${codes.join('، ')}. أنشئ مسيراً لكل عملة.`), { code: 'VALIDATION' });
   }
-  return { currency: codes[0], rate: await resolvePaymentRateToUsd(client, companyId, codes[0]) };
+  return { currency: codes[0], rate: await resolvePayrollRateIfNeeded(client, companyId, codes[0]) };
 }
 
 type EmployeeBody = z.infer<typeof employeeBody>;
@@ -889,8 +931,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
       const cashOnlyAmount = round2(totalRequested - bankAmount);
       const accrualTotal = round2(totalRequested + settledAdvanceTotal);
-      // C-065: السعر المُرسَل، وإلا سعر الفرع. بلا سعر: رفض برسالة (لا رقم بديل).
-      const employeeRate = await resolvePaymentRateToUsd(client, companyId, employee.currency_code, d.exchangeRateToUsd);
+      await assertEgyptPayrollCashboxCurrenciesMatch(client, companyId, employee.currency_code, [
+        cashOnlyAmount > 0 ? d.cashboxId : null,
+        bankAmount > 0 ? d.bankCashboxId : null,
+        cashOnlyAmount <= 0 && bankAmount <= 0 ? d.cashboxId : null,
+      ]);
+      // C-065 / C-094: في مصر لعملة الفرع الأصلية لا يلزم سعر تحويل للدولار؛ وإلا المُرسَل أو سعر الفرع.
+      const employeeRate = await resolvePayrollRateIfNeeded(client, companyId, employee.currency_code, d.exchangeRateToUsd);
 
       const payrollNo = generateDocumentNo(`PR-EMP-${periodYear}-${periodMonth}`);
       const ins = await client.query<{ id: string; payroll_no: string }>(
@@ -1132,19 +1179,39 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const box = await client.query<{ currency_code: string; account_kind: string }>(`SELECT currency_code, account_kind FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`, [opts.cashboxId, companyId]);
     if (!box.rows.length) throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
     assertPayrollCashbox(box.rows[0].account_kind);
-    const resolved = await resolveCashboxOutAmount(client, companyId, {
-      paymentAmount: amount, paymentCurrency: a.currency_code, cashboxCurrency: box.rows[0].currency_code, paymentExchangeRateToUsd: opts.exchangeRateToUsd,
-    });
-    const crossNote = resolved.cashboxCurrency !== String(a.currency_code || 'USD').trim().toUpperCase() ? ` — مكافئ ${amount} ${a.currency_code}` : '';
+    const advCcy = String(a.currency_code || 'USD').trim().toUpperCase();
+    const boxCcy = String(box.rows[0].currency_code || 'USD').trim().toUpperCase();
+    if ((await nativeLedgerCurrency(client, companyId)) && advCcy !== boxCcy) {
+      throw Object.assign(
+        new Error(`لا يمكن صرف سلفة بعملة ${advCcy} من صندوق بعملة ${boxCcy} في هذا الفرع؛ يجب تطابق العملتين`),
+        { code: 'VALIDATION' },
+      );
+    }
+    const advNativeUnconverted =
+      advCcy === boxCcy &&
+      advCcy !== 'USD' &&
+      (await effectiveConvertToUsd(client, companyId, advCcy, undefined)) === false;
+    const resolved = advNativeUnconverted
+      ? {
+          cashboxAmount: round2(amount),
+          cashboxCurrency: boxCcy,
+          cashboxExchangeRateToUsd: 1,
+          amountUsd: 0,
+          paymentExchangeRateToUsd: 1,
+        }
+      : await resolveCashboxOutAmount(client, companyId, {
+          paymentAmount: amount, paymentCurrency: a.currency_code, cashboxCurrency: box.rows[0].currency_code, paymentExchangeRateToUsd: opts.exchangeRateToUsd,
+        });
+    const crossNote = resolved.cashboxCurrency !== advCcy ? ` — مكافئ ${amount} ${a.currency_code}` : '';
     const description = `سلفة موظف ${a.full_name} - ${a.advance_no}${crossNote}`;
     const voucher = await insertDraftVoucher(client, {
       companyId, userId, voucherType: 'PAYMENT', voucherDate: payDate, cashboxId: opts.cashboxId, partyType: 'EMPLOYEE', partyId: a.employee_id,
       partyName: a.full_name, amount: resolved.cashboxAmount, currencyCode: resolved.cashboxCurrency, exchangeRateToUsd: resolved.cashboxExchangeRateToUsd,
-      amountUsd: resolved.amountUsd, description, notes: a.notes ?? null, referenceDocumentType: 'EMPLOYEE_ADVANCE', referenceDocumentNo: a.advance_no,
+      amountUsd: resolved.amountUsd, usdConverted: !advNativeUnconverted, description, notes: a.notes ?? null, referenceDocumentType: 'EMPLOYEE_ADVANCE', referenceDocumentNo: a.advance_no,
     });
     await applyVoucherConfirmation(client, {
       companyId, voucherId: voucher.id, voucherNo: voucher.voucherNo, voucherDate: payDate, voucherType: 'PAYMENT', amount: resolved.cashboxAmount,
-      currencyCode: resolved.cashboxCurrency, exchangeRateToUsd: resolved.cashboxExchangeRateToUsd, amountUsd: resolved.amountUsd, cashboxId: opts.cashboxId,
+      currencyCode: resolved.cashboxCurrency, exchangeRateToUsd: resolved.cashboxExchangeRateToUsd, amountUsd: resolved.amountUsd, usdConverted: !advNativeUnconverted, cashboxId: opts.cashboxId,
       partyType: 'EMPLOYEE', partyId: a.employee_id, partyName: a.full_name, description, userId,
     });
     await client.query(`UPDATE vouchers SET status='CONFIRMED', confirmed_at=now(), updated_at=now() WHERE id=$1`, [voucher.id]);
@@ -1944,7 +2011,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         periodYear: d.periodYear,
         currencyCode: d.currencyCode,
         // C-065: موظفون فقط = بلا قيد فلا يلزم سعر؛ وإلا المُرسَل أو سعر الفرع أو رفض.
-        exchangeRateToUsd: d.employeesOnly ? d.exchangeRateToUsd ?? 1 : await resolvePaymentRateToUsd(client, companyId, d.currencyCode, d.exchangeRateToUsd),
+        exchangeRateToUsd: d.employeesOnly ? d.exchangeRateToUsd ?? 1 : await resolvePayrollRateIfNeeded(client, companyId, d.currencyCode, d.exchangeRateToUsd),
         fileName: d.fileName,
         rows: d.rows,
         workdayHours: d.workdayHours ?? null,
@@ -2283,8 +2350,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         payroll_no: string;
         total_net: string;
         currency_code: string;
+        exchange_rate_to_usd: string | null;
       }>(
-        `SELECT id, payroll_no, total_net, currency_code FROM payroll_runs
+        `SELECT id, payroll_no, total_net, currency_code, exchange_rate_to_usd::text FROM payroll_runs
          WHERE id=$1 AND company_id=$2 AND status='CONFIRMED' FOR UPDATE`,
         [id, companyId],
       );
@@ -2294,8 +2362,20 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       }
       const r = head.rows[0];
       const totalNet = Number(r.total_net);
-      // C-065: سعر واحد لحركة الصندوق والقيد: المُرسَل، وإلا سعر الفرع.
-      const payRate = await resolvePaymentRateToUsd(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
+      const accCurRes = await client.query<{ currency_code: string }>(
+        `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
+           FROM journal_entries je
+           JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
+          WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
+          ORDER BY jl.line_no ASC LIMIT 1`,
+        [companyId, id],
+      );
+      const runCcy = String(r.currency_code || 'USD').trim().toUpperCase();
+      const legacyAccrualIsUsd = runCcy !== 'USD' && (accCurRes.rows[0]?.currency_code || '').toUpperCase() === 'USD';
+      const savedRunRate = Number(r.exchange_rate_to_usd ?? 0);
+      const payRate = legacyAccrualIsUsd
+        ? (parsed.data.exchangeRateToUsd ?? (savedRunRate > 0 && savedRunRate !== 1 ? savedRunRate : await resolvePaymentRateToUsd(client, companyId, r.currency_code)))
+        : await resolvePayrollRateIfNeeded(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
 
       // تقسيم الصرف بين النقد والتحويل البنكي من إعداد كل موظف (أو من مبالغ السطر الصريحة).
       const lineRows = await client.query<{ id: string; net_salary: string; cash_amount: string | null; bank_amount: string | null; pay_mode: string | null; split_bank_amount: string | null }>(
@@ -2332,16 +2412,21 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      await assertEgyptPayrollCashboxCurrenciesMatch(client, companyId, r.currency_code, [
+        cashTotal > 0 ? cashboxId : null,
+        bankTotal > 0 ? bankCashboxId : null,
+      ]);
+
       if (cashTotal > 0) {
         await applyPayrollCashOut(client, {
           companyId, payrollRunId: id, payrollNo: r.payroll_no, amount: cashTotal, currencyCode: r.currency_code,
-          cashboxId: cashboxId!, userId, exchangeRateToUsd: payRate,
+          cashboxId: cashboxId!, userId, exchangeRateToUsd: payRate, forceUsdConversion: legacyAccrualIsUsd,
         });
       }
       if (bankTotal > 0) {
         await applyPayrollCashOut(client, {
           companyId, payrollRunId: id, payrollNo: r.payroll_no, amount: bankTotal, currencyCode: r.currency_code,
-          cashboxId: bankCashboxId!, userId, exchangeRateToUsd: payRate,
+          cashboxId: bankCashboxId!, userId, exchangeRateToUsd: payRate, forceUsdConversion: legacyAccrualIsUsd,
         });
       }
 

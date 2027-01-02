@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { resolveCashboxOutAmount } from './cashboxCrossCurrencyService.js';
+import { effectiveConvertToUsd, nativeLedgerCurrency } from './nativeLedgerPolicy.js';
 
 /** C-070: خزينة الشيكات تحمل أوراقاً لا نقداً، فلا يُصرف منها راتب ولا سلفة ولا مسير. */
 export function assertPayrollCashbox(accountKind: string | null | undefined): void {
@@ -11,7 +12,7 @@ export function assertPayrollCashbox(accountKind: string | null | undefined): vo
 
 /**
  * Deduct net payroll from a cashbox (operational movement); must run in same transaction as GL payroll payment.
- * يدعم الصرف من صندوق بعملة مختلفة عن عملة المسير عبر سعر الصرف.
+ * يدعم الصرف من صندوق بعملة مختلفة عن عملة المسير عبر سعر الصرف (في غير فرع مصر).
  */
 export async function applyPayrollCashOut(
   client: PoolClient,
@@ -24,6 +25,7 @@ export async function applyPayrollCashOut(
     cashboxId: string;
     userId: string | null;
     exchangeRateToUsd?: number;
+    forceUsdConversion?: boolean;
   },
 ): Promise<void> {
   const movementNo = generateDocumentNo('MOV');
@@ -36,12 +38,35 @@ export async function applyPayrollCashOut(
   }
   assertPayrollCashbox(box.rows[0].account_kind);
 
-  const resolved = await resolveCashboxOutAmount(client, input.companyId, {
-    paymentAmount: input.amount,
-    paymentCurrency: input.currencyCode,
-    cashboxCurrency: box.rows[0].currency_code,
-    paymentExchangeRateToUsd: input.exchangeRateToUsd,
-  });
+  const payCur = String(input.currencyCode || 'USD').trim().toUpperCase();
+  const boxCur = String(box.rows[0].currency_code || 'USD').trim().toUpperCase();
+  if ((await nativeLedgerCurrency(client, input.companyId)) && payCur !== boxCur) {
+    throw Object.assign(
+      new Error(`لا يمكن صرف راتب بعملة ${payCur} من صندوق بعملة ${boxCur} في هذا الفرع؛ يجب تطابق العملتين`),
+      { code: 'VALIDATION' },
+    );
+  }
+
+  const nativeUnconverted =
+    !input.forceUsdConversion &&
+    payCur === boxCur &&
+    payCur !== 'USD' &&
+    (await effectiveConvertToUsd(client, input.companyId, payCur, undefined)) === false;
+
+  const resolved = nativeUnconverted
+    ? {
+        cashboxAmount: Math.round((Number(input.amount) || 0) * 100) / 100,
+        cashboxCurrency: boxCur,
+        cashboxExchangeRateToUsd: 1,
+        amountUsd: 0,
+        paymentExchangeRateToUsd: 1,
+      }
+    : await resolveCashboxOutAmount(client, input.companyId, {
+        paymentAmount: input.amount,
+        paymentCurrency: input.currencyCode,
+        cashboxCurrency: box.rows[0].currency_code,
+        paymentExchangeRateToUsd: input.exchangeRateToUsd,
+      });
 
   const prev = Number(box.rows[0].current_balance);
   const amt = resolved.cashboxAmount;
@@ -54,7 +79,7 @@ export async function applyPayrollCashOut(
   const next = Math.round((prev - amt) * 100) / 100;
 
   const crossNote =
-    resolved.cashboxCurrency !== String(input.currencyCode || 'USD').trim().toUpperCase()
+    resolved.cashboxCurrency !== payCur
       ? ` (خصم ${amt} ${resolved.cashboxCurrency} مقابل ${input.amount} ${input.currencyCode})`
       : '';
 
@@ -109,12 +134,33 @@ export async function reversePayrollCashOut(
   if (!box.rows.length) {
     throw Object.assign(new Error('الصندوق غير موجود'), { code: 'NOT_FOUND' });
   }
-  const resolved = await resolveCashboxOutAmount(client, input.companyId, {
-    paymentAmount: input.amount,
-    paymentCurrency: input.currencyCode,
-    cashboxCurrency: box.rows[0].currency_code,
-    paymentExchangeRateToUsd: input.exchangeRateToUsd,
-  });
+  const payCur = String(input.currencyCode || 'USD').trim().toUpperCase();
+  const boxCur = String(box.rows[0].currency_code || 'USD').trim().toUpperCase();
+  const origMov = payCur === boxCur && payCur !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, payCur, undefined)) === false
+    ? await client.query<{ exchange_rate_to_usd: string; amount_usd: string }>(
+        `SELECT exchange_rate_to_usd::text, amount_usd::text
+           FROM cashbox_movements
+          WHERE company_id=$1 AND cashbox_id=$2 AND source_type='PAYROLL_RUN' AND source_id=$3 AND direction='OUT'
+          ORDER BY created_at DESC LIMIT 1`,
+        [input.companyId, input.cashboxId, input.payrollRunId],
+      )
+    : null;
+  const useNativeZeroUsd = Boolean(origMov && (!origMov.rows.length || Number(origMov.rows[0].amount_usd) === 0));
+
+  const resolved = useNativeZeroUsd
+    ? {
+        cashboxAmount: Math.round((Number(input.amount) || 0) * 100) / 100,
+        cashboxCurrency: boxCur,
+        cashboxExchangeRateToUsd: 1,
+        amountUsd: 0,
+        paymentExchangeRateToUsd: 1,
+      }
+    : await resolveCashboxOutAmount(client, input.companyId, {
+        paymentAmount: input.amount,
+        paymentCurrency: input.currencyCode,
+        cashboxCurrency: box.rows[0].currency_code,
+        paymentExchangeRateToUsd: origMov?.rows[0] ? Number(origMov.rows[0].exchange_rate_to_usd) || input.exchangeRateToUsd : input.exchangeRateToUsd,
+      });
   const prev = Number(box.rows[0].current_balance);
   const amt = resolved.cashboxAmount;
   if (amt <= 0) return;

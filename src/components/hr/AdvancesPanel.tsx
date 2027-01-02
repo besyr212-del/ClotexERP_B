@@ -6,6 +6,7 @@ import {
 } from '../../lib/api/payrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { payrollBoxes, payrollRateNeeded } from '../../lib/hr/payrollBoxes';
+import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useToast } from '../NonBlockingToast';
 
@@ -23,6 +24,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
   const { t, i18n } = useTranslation('salaries');
   const { has } = usePermissions();
   const { showToast } = useToast();
+  const branchCurrency = useDefaultCurrency();
   const [rows, setRows] = useState<AdvanceRequestDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
   const [revFor, setRevFor] = useState<AdvanceRequestDto | null>(null);
   const [revReason, setRevReason] = useState('');
 
-  const rateNeeded = Boolean(disbFor) && payrollRateNeeded(disbFor!.currency_code, [boxes.find((b) => b.id === cashboxId)]);
+  const rateNeeded = Boolean(disbFor) && payrollRateNeeded(disbFor!.currency_code, [boxes.find((b) => b.id === cashboxId)], branchCurrency.defaultCurrency);
 
   const load = useCallback(async () => {
     setLoading(true);

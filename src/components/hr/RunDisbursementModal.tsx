@@ -4,6 +4,7 @@ import { getRunDisbursement, markPayrollRunPaid, type DisbursementDto, type Payr
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { payrollBoxes, payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { openDocumentPrintWindow } from '../../lib/printing/documentPrint';
+import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
 import { useToast } from '../NonBlockingToast';
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -42,6 +43,7 @@ export function transferSheetHtml(d: DisbursementDto): string {
 /** كشف الصرف النهائي للمسير: النقد والتحويلات، طباعة/تصدير، وتنفيذ الصرف من صندوق نقدي وحساب بنكي. */
 export const RunDisbursementModal: React.FC<{ run: PayrollRunDto; canDisburse: boolean; onClose: () => void; onPaid: () => void }> = ({ run, canDisburse, onClose, onPaid }) => {
   const { showToast } = useToast();
+  const branchCurrency = useDefaultCurrency();
   const [d, setD] = useState<DisbursementDto | null>(null);
   const [boxes, setBoxes] = useState<CashboxDto[]>([]);
   const [cashboxId, setCashboxId] = useState('');
@@ -58,7 +60,7 @@ export const RunDisbursementModal: React.FC<{ run: PayrollRunDto; canDisburse: b
   const { cash: cashBoxes, bank: bankBoxes } = useMemo(() => payrollBoxes(boxes), [boxes]);
   const needCash = (d?.totals.cash ?? 0) > 0;
   const needBank = (d?.totals.bank ?? 0) > 0;
-  const rateNeeded = payrollRateNeeded(run.currency_code, [needCash ? boxes.find((b) => b.id === cashboxId) : null, needBank ? boxes.find((b) => b.id === bankCashboxId) : null]);
+  const rateNeeded = payrollRateNeeded(run.currency_code, [needCash ? boxes.find((b) => b.id === cashboxId) : null, needBank ? boxes.find((b) => b.id === bankCashboxId) : null], branchCurrency.defaultCurrency);
   const pay = async () => {
     setBusy(true);
     setErr(null);

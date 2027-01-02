@@ -625,7 +625,7 @@ export const Salaries = () => {
   const payTargetName = advanceEmployee?.full_name || payEmployee?.full_name || payRun?.payroll_no;
 
   const selectedPayCashbox = payCashboxes.find((b) => b.id === payCashboxId);
-  const payRateNeeded = payrollRateNeeded(payTargetCurrency, [selectedPayCashbox]);
+  const payRateNeeded = payrollRateNeeded(payTargetCurrency, [selectedPayCashbox], branchCurrency.defaultCurrency);
   const payAmountNum = Number(payAmount) || payTargetAmount;
   const payRateNum = payTargetCurrency === 'USD' ? 1 : normalizeExchangeRate(payExchangeRateToUsd);
   const payAmountUsd =

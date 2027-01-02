@@ -25,7 +25,7 @@ test('C-065: فرع مصر: موظف ومسير وسلفة ودفع من صند�
     assert.equal((await q('SELECT count(*)::int n FROM payroll_runs WHERE company_id=$1', [eg.co]))[0].n, 0);
 
     const run = await eg.admin.call('POST', '/api/payroll/runs', { periodMonth: 11, periodYear: 2026, lines: [line(a, 4800)] });
-    assert.deepEqual(await q('SELECT currency_code c, exchange_rate_to_usd::float r FROM payroll_runs WHERE id=$1', [run.id]), [{ c: 'EGP', r: 48 }]);
+    assert.deepEqual(await q('SELECT currency_code c, exchange_rate_to_usd::float r FROM payroll_runs WHERE id=$1', [run.id]), [{ c: 'EGP', r: 1 }]);
     await eg.admin.refused('PUT', `/api/payroll/runs/${run.id}`, { periodMonth: 11, periodYear: 2026, lines: [line(a, 1), line(b, 1)] });
     await eg.admin.call('PATCH', `/api/payroll/runs/${run.id}/confirm`, {});
     // الصندوق بعملة المسير: بلا سعر في الطلب
@@ -41,17 +41,12 @@ test('C-065: فرع مصر: موظف ومسير وسلفة ودفع من صند�
     await hr.assertBalanced(eg.co);
     const gl = Object.fromEntries((await q('SELECT ga.code, sum(jl.debit-jl.credit)::float v FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 GROUP BY 1', [eg.co])).map((r) => [r.code, r.v]));
     assert.equal(gl['2210'], 0, 'ذمة الرواتب صُفّيت');
-    assert.equal(gl['6101'], 110, '4,800 و480 على 48');
+    assert.equal(gl['6101'], 5280, 'C-094: 4,800 + 480 بالجنيه مباشرة دون قسمة على سعر الصرف');
 
-    // بلا سعر للفرع: رفض برسالة، ولا رقم بديل
+    // C-094: عملة مصر الأصلية EGP لا تتطلب سعر صرف للدولار
     await rate(null);
-    const before = await eg.balance(box);
-    for (const [path, body] of [
-      [`/api/payroll/employees/${a.id}/pay-salary`, { cashboxId: box, period: '2026-09', amount: 480 }],
-      [`/api/payroll/employees/${a.id}/advance`, { cashboxId: box, amount: 960 }],
-      ['/api/payroll/runs', { periodMonth: 9, periodYear: 2026, lines: [line(a, 4800)] }],
-    ] as const) assert.match(await eg.admin.refused('POST', path, body), /لا يوجد سعر صرف صالح لعملة EGP/);
-    assert.equal(await eg.balance(box), before);
+    await eg.admin.call('POST', `/api/payroll/employees/${a.id}/pay-salary`, { cashboxId: box, period: '2026-09', amount: 480, settleAdvances: false });
+    assert.equal(await eg.balance(box), 93280);
 
     for (const [code, name] of [['TR', 'تركيا'], ['SY', 'سوريا']]) {
       const br = await hr.branch(code, name, 'USD');

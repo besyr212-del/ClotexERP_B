@@ -4,6 +4,7 @@ import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, ensureCompanyInventoryWasteGlAccount, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -827,15 +828,19 @@ export async function postPayrollAccrualToGl(
   );
   if (dup.rows.length) return;
 
-  const rate = input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? input.exchangeRateToUsd : 1;
-  const amt = round2(input.totalNet / rate);
+  const ccyIn = String(input.currencyCode || 'USD').trim().toUpperCase();
+  const nativeUnconverted =
+    ccyIn !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, ccyIn, undefined)) === false;
+  const rate = nativeUnconverted
+    ? 1
+    : (input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? input.exchangeRateToUsd : 1);
+  const amt = nativeUnconverted ? round2(input.totalNet) : round2(input.totalNet / rate);
   if (amt <= 0) return;
 
   const expId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.PAYROLL_EXPENSE);
   const payId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.PAYROLL_PAYABLE);
-  // المبلغ المُرحَّل (amt) دائماً بالدولار بعد التحويل أعلاه — الوسم هنا دولار
-  // دوماً، لا عملة الملف الأصلية (وإلا يظهر رقم مُحوَّل بتسمية عملة خاطئة).
-  const originalNote = input.currencyCode && input.currencyCode.toUpperCase() !== 'USD'
+  const ledgerCcy = nativeUnconverted ? ccyIn : 'USD';
+  const originalNote = !nativeUnconverted && input.currencyCode && ccyIn !== 'USD'
     ? ` (الأصل: ${round2(input.totalNet)} ${input.currencyCode} @ سعر الصرف ${rate})`
     : '';
 
@@ -851,14 +856,14 @@ export async function postPayrollAccrualToGl(
         glAccountId: expId,
         debit: amt,
         credit: 0,
-        currencyCode: 'USD',
+        currencyCode: ledgerCcy,
         description: `مصروف رواتب ${input.payrollNo}${originalNote}`,
       },
       {
         glAccountId: payId,
         debit: 0,
         credit: amt,
-        currencyCode: 'USD',
+        currencyCode: ledgerCcy,
         description: `رواتب مستحقة ${input.payrollNo}${originalNote}`,
       },
     ],
@@ -891,11 +896,30 @@ export async function postPayrollPaymentToGl(
   );
   if (dup.rows.length) return;
 
-  const rate = input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? input.exchangeRateToUsd : 1;
-  const cashTotalAmt = round2(input.totalNet / rate);
-  const bankAmt = input.bank && round2(input.bank.amount) > 0 ? round2(input.bank.amount / rate) : 0;
+  const accrualCurRow = await client.query<{ currency_code: string }>(
+    `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
+       FROM journal_entries je
+       JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
+      WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
+      ORDER BY jl.line_no ASC
+      LIMIT 1`,
+    [input.companyId, input.payrollRunId],
+  );
+  const accrualCurrency = accrualCurRow.rows[0]?.currency_code?.toUpperCase() ?? null;
+  const ccyIn = String(input.currencyCode || 'USD').trim().toUpperCase();
+  const nativeUnconverted = accrualCurrency
+    ? accrualCurrency !== 'USD'
+    : (ccyIn !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, ccyIn, undefined)) === false);
+
+  const rate = nativeUnconverted
+    ? 1
+    : (input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? input.exchangeRateToUsd : 1);
+  const cashTotalAmt = nativeUnconverted ? round2(input.totalNet) : round2(input.totalNet / rate);
+  const bankAmt = input.bank && round2(input.bank.amount) > 0
+    ? (nativeUnconverted ? round2(input.bank.amount) : round2(input.bank.amount / rate))
+    : 0;
   const advAmt = input.advanceSettlementAmount && round2(input.advanceSettlementAmount) > 0
-    ? round2(input.advanceSettlementAmount / rate)
+    ? (nativeUnconverted ? round2(input.advanceSettlementAmount) : round2(input.advanceSettlementAmount / rate))
     : 0;
   const totalPayableClear = round2(cashTotalAmt + advAmt);
   if (totalPayableClear <= 0) return;
@@ -913,7 +937,9 @@ export async function postPayrollPaymentToGl(
   const advGlId = advAmt > 0
     ? await getGlAccountIdByKey(client, input.companyId, GL_KEYS.SUSPENSE_PAYMENT)
     : null;
-  const ccy = input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? 'USD' : (input.currencyCode || 'USD');
+  const ccy = nativeUnconverted
+    ? (accrualCurrency || ccyIn)
+    : (input.exchangeRateToUsd && input.exchangeRateToUsd > 0 ? 'USD' : (input.currencyCode || 'USD'));
 
   const lines: Array<{
     glAccountId: string;
