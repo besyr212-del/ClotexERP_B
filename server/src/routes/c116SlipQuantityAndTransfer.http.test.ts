@@ -294,6 +294,27 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     assert.equal(repriced.statusCode, 200, repriced.body);
     assert.deepEqual([(await roll(g.rollId)).len, (await roll(g.rollId)).cost, (await roll(g.rollId)).warehouse_id], [20, 6, wh2], 'السعر يبقى قابلاً للتصحيح والتوب في مستودعه');
 
+    // قص مخزني ثم تعديل كمية الفاتورة والوزن المعروض (وزن الاستلام) كما هو: وزن التوب نفسه لا يصير وزن الاستلام
+    const wr = await receive(36, 9);
+    await call('POST', '/api/stock-cuts', { cuts: [{ rollId: wr.rollId, pieces: [6] }] }, 201);
+    await price(wr, 5);
+    const wInv = await postInvoice(wr);
+    assert.deepEqual(await weights(wInv.id), [9, 9]);
+    const save = async (qty: number, weightKg: number) => {
+      const r = await raw('PUT', `/api/purchase-invoices/${wInv.id}/confirmed`, {
+        invoiceNo: 'AUTO', supplierId: supp, warehouseId: wh1, currencyCode: 'USD', invoiceDate: '2026-12-20', subtotal: qty * 5, discountTotal: 0, taxTotal: 0, totalAmount: qty * 5, paidAmount: 0, remainingAmount: qty * 5,
+        lines: [{ fabricRollId: wr.rollId, warehouseId: wh1, description: 'قطن', quantity: qty, unit: 'meter', unitPrice: 5, lineTotal: qty * 5, metadata: { materialName: 'قطن', designCode: 'CT-116', weightKg } }],
+      });
+      assert.equal(r.statusCode, 200, r.body);
+      const now = await roll(wr.rollId);
+      return [now.len, now.kg, (await weights(wInv.id))[0]];
+    };
+    assert.deepEqual(await save(36, 9), [30, 7.5, 9]);
+    assert.deepEqual(await save(30, 9), [30, 7.5, 9]);
+    assert.deepEqual(await save(30, 9), [30, 7.5, 9], 'إعادة الحفظ لا تزيد الوزن');
+    assert.deepEqual(await save(28, 9), [28, 7, 8.5], 'وزن التوب بنسبة طوله الجديد');
+    assert.equal((await save(27, 6))[1], 6, 'وزن كتبه المستخدم يُحفظ');
+
     // توب لم يُنقل: الإلغاء يعمل
     const h = await receive(8, 2);
     await price(h, 5);
