@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
-import { loadEgyptSettings, rulesFor } from './egyptRules.js';
-import { isWeeklyRestDate, resolveRestDay } from './weeklyRest.js';
+import { loadEgyptSettings, monthEnd, monthStart, rulesFor } from './egyptRules.js';
+import { isWeeklyRestDate, resolveRestDay, sqlIsWeeklyRest } from './weeklyRest.js';
 
 /** C-099 وC-100: وردية اليوم، ودقائق التأخير منها. */
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -84,7 +84,33 @@ export async function loadAssignments(db: Db, companyId: string, from: string, t
 }
 
 /**
- * يعيد حساب التأخير المخزن وعلامة «بدها قرار» لأيام فترة. يتجاوز: الأشهر بلا قاعدة، والأشهر المعتمدة،
+ * راتب الشهر خرج: مسير مؤكد أو مدفوع، أو دفع فردي بعد نهاية الشهر. دفعة على الحساب خلال الشهر لا تقفله،
+ * لأن باقي أيامه لم تُحسب بعد. d = سجل الحضور (company_id وemployee_id وattendance_date).
+ */
+export const sqlSalaryPaid = (d = 'd') =>
+  `EXISTS (SELECT 1 FROM payroll_run_lines pl JOIN payroll_runs pr ON pr.id=pl.payroll_run_id AND pr.company_id=pl.company_id
+     WHERE pl.company_id=${d}.company_id AND pl.employee_id=${d}.employee_id AND pr.status IN ('CONFIRMED','PAID')
+       AND pr.period_year=EXTRACT(YEAR FROM ${d}.attendance_date) AND pr.period_month=EXTRACT(MONTH FROM ${d}.attendance_date)
+       AND (pr.payroll_no NOT LIKE 'PR-EMP-%' OR pr.paid_at::date >= (date_trunc('month', ${d}.attendance_date) + interval '1 month')::date))`;
+
+/** بصمة واحدة غير مؤكدة في يوم عمل لموظف له بدل انتقال لليوم. d = سجل الحضور، e = الموظف. */
+export const SQL_SINGLE_PUNCH = `(d.status_code IS NULL AND d.day_type <> 'REST' AND ${sqlIsWeeklyRest('d.attendance_date')} IS NOT TRUE AND NOT d.single_punch_confirmed AND (d.check_in_time IS NULL) <> (d.check_out_time IS NULL)
+  AND COALESCE((SELECT a.amount FROM employee_dated_amounts a WHERE a.company_id=d.company_id AND a.employee_id=d.employee_id AND a.kind='DAILY_TRANSPORT'
+                  AND a.effective_from <= d.attendance_date ORDER BY a.effective_from DESC, a.seq DESC LIMIT 1),0) > 0)`;
+
+/** عدد أيام «بدها قرار» لموظفي شهر، ما عدا المعتمد: يُعرض قبل تأكيد المسير. */
+export async function pendingDecisionDays(db: Db, companyId: string, year: number, month: number, employeeIds: string[]): Promise<number> {
+  const r = await db.query(
+    `SELECT count(*)::int AS n FROM attendance_daily_records d JOIN payroll_employees e ON e.id=d.employee_id AND e.company_id=d.company_id
+      WHERE d.company_id=$1 AND d.employee_id = ANY($2::uuid[]) AND d.attendance_date BETWEEN $3::date AND $4::date
+        AND (d.needs_shift_decision OR ${SQL_SINGLE_PUNCH})
+        AND NOT EXISTS (SELECT 1 FROM monthly_attendance_reviews m WHERE m.company_id=d.company_id AND m.employee_id=d.employee_id AND m.status='APPROVED' AND m.period_year=$5 AND m.period_month=$6)`,
+    [companyId, employeeIds, monthStart(year, month), monthEnd(year, month), year, month]);
+  return Number(r.rows[0]?.n ?? 0);
+}
+
+/**
+ * يعيد حساب التأخير المخزن وعلامة «بدها قرار» لأيام فترة. يتجاوز: الأشهر بلا قاعدة، والأشهر المعتمدة أو التي خرج راتبها،
  * والتأخير المكتوب يدوياً (ومنه ما كُتب قبل وجود القاعدة).
  */
 export async function recomputeLate(db: Db, companyId: string, scope: { from: string; to: string; employeeIds?: string[] }): Promise<number> {
@@ -97,7 +123,8 @@ export async function recomputeLate(db: Db, companyId: string, scope: { from: st
        FROM attendance_daily_records d JOIN payroll_employees e ON e.id = d.employee_id AND e.company_id = d.company_id
       WHERE d.company_id=$1 AND d.attendance_date BETWEEN $2::date AND $3::date AND ($4::uuid[] IS NULL OR d.employee_id = ANY($4::uuid[]))
         AND NOT EXISTS (SELECT 1 FROM monthly_attendance_reviews m WHERE m.company_id=d.company_id AND m.employee_id=d.employee_id AND m.status='APPROVED'
-              AND m.period_year=EXTRACT(YEAR FROM d.attendance_date) AND m.period_month=EXTRACT(MONTH FROM d.attendance_date))`,
+              AND m.period_year=EXTRACT(YEAR FROM d.attendance_date) AND m.period_month=EXTRACT(MONTH FROM d.attendance_date))
+        AND NOT ${sqlSalaryPaid()}`,
     [companyId, scope.from, scope.to, scope.employeeIds ?? null])).rows;
   if (!rows.length) return 0;
   const ctx = await loadShiftContext(db, companyId);

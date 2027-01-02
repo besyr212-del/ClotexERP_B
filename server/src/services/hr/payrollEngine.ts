@@ -60,6 +60,18 @@ export async function loadDueAdvances(db: Db, companyId: string, employeeId: str
   ];
 }
 
+/** ما يتسع له الصافي من السلف بترتيبها. ما لا يتسع له يبقى مستحقاً كاملاً. قاعدة واحدة للدفع الفردي والمسير. */
+export function fitAdvances(due: DueAdvance[], net: number): { taken: DueAdvance[]; skipped: DueAdvance[]; left: number } {
+  const taken: DueAdvance[] = [], skipped: DueAdvance[] = [];
+  let left = net;
+  for (const a of due) {
+    if (a.amount > left + 0.005) { skipped.push(a); continue; }
+    taken.push(a);
+    left = r2(left - a.amount);
+  }
+  return { taken, skipped, left };
+}
+
 /** C-105: الصافي النهائي لتحت لأقرب خطوة (5 جنيه). للراتب بالجنيه فقط. */
 export function roundDown(net: number, step: number | null, currencyCode: string): number {
   if (!step || currencyCode.trim().toUpperCase() !== 'EGP' || !(net > 0)) return r2(net);
@@ -111,13 +123,10 @@ export async function computeServerLine(
   const reserved = new Set((await db.query(
     `SELECT i.installment_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
       WHERE i.company_id=$1 AND l.employee_id=$2 AND i.installment_id IS NOT NULL AND ($3::uuid IS NULL OR l.id <> $3)`, [companyId, employeeId, lineId])).rows.map((r) => String(r.installment_id)));
-  let net = sumAll().net;
-  const skippedAdvances: DueAdvance[] = [];
-  for (const a of await loadDueAdvances(db, companyId, employeeId, year, month, detail.currency)) {
-    if (reserved.has(a.installmentId)) continue;
-    if (a.amount > net + 0.005) { skippedAdvances.push(a); continue; }
+  const due = (await loadDueAdvances(db, companyId, employeeId, year, month, detail.currency)).filter((a) => !reserved.has(a.installmentId));
+  const { taken, skipped: skippedAdvances, left: net } = fitAdvances(due, sumAll().net);
+  for (const a of taken) {
     auto.push({ kind: 'ADVANCE_INSTALLMENT', amount: a.amount, note: `قسط ${a.installmentNo} من سلفة ${a.advanceNo}`, installmentId: a.installmentId });
-    net = r2(net - a.amount);
   }
   const rounded = roundDown(net, rules.roundingStep, detail.currency);
   const rounding = r2(net - rounded);
@@ -139,12 +148,17 @@ const manualItems = async (db: Db, companyId: string, lineId: string): Promise<M
   (await db.query(`SELECT kind, amount::text AS amount, note FROM payroll_run_line_items WHERE payroll_run_line_id=$1 AND company_id=$2 AND NOT is_auto ORDER BY created_at, id`, [lineId, companyId]))
     .rows.filter((r) => !SERVER_ITEM_KINDS.has(r.kind)).map((r) => ({ kind: r.kind, amount: Number(r.amount), note: r.note }));
 
-/** راتب الشهر نفسه لا يُدفع مرتين: مرة فردياً ومرة في مسير. */
+/** الأجر الشهري وحده يُحسب على الخادم. الأسبوعي وغيره: سطره ببنوده كما كان قبل القاعدة. */
+export async function isServerPaid(db: Db, companyId: string, employeeId: string): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM payroll_employees WHERE id=$1 AND company_id=$2 AND salary_period='monthly'`, [employeeId, companyId])).rows.length > 0;
+}
+
+/** راتب الشهر نفسه لا يُدفع مرتين: مرة فردياً ومرة في مسير. الأجر الأسبوعي له أكثر من مسير في الشهر. */
 async function assertNotPaidElsewhere(db: Db, companyId: string, runId: string, year: number, month: number, lines: RunLine[]) {
   const r = await db.query(
     `SELECT DISTINCT e.full_name FROM payroll_run_lines l JOIN payroll_runs r ON r.id = l.payroll_run_id AND r.company_id = l.company_id
        JOIN payroll_employees e ON e.id = l.employee_id AND e.company_id = l.company_id
-      WHERE l.company_id=$1 AND r.id <> $2 AND r.period_year=$3 AND r.period_month=$4 AND r.status IN ('CONFIRMED','PAID') AND l.employee_id = ANY($5::uuid[]) ORDER BY 1`,
+      WHERE l.company_id=$1 AND e.salary_period='monthly' AND r.id <> $2 AND r.period_year=$3 AND r.period_month=$4 AND r.status IN ('CONFIRMED','PAID') AND l.employee_id = ANY($5::uuid[]) ORDER BY 1`,
     [companyId, runId, year, month, lines.map((l) => l.employee_id)]);
   if (r.rows.length) fail(`لهؤلاء راتب مؤكد أو مدفوع عن الشهر نفسه: ${r.rows.map((x) => x.full_name).join('، ')}. احذفهم من هذا المسير`);
 }

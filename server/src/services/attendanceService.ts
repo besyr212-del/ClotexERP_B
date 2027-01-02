@@ -11,7 +11,7 @@ import { effectiveWageOn, loadWageHistories, applyDueWageChanges } from './hr/em
 import { computeMonthDetail } from './hr/hrReportService.js';
 import { isReviewRequired } from './hr/hrSettings.js';
 import { loadMonthRules } from './hr/egyptRules.js';
-import { isLateDay, recomputeLate } from './hr/shiftRules.js';
+import { isLateDay, recomputeLate, sqlSalaryPaid } from './hr/shiftRules.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'EARLY_LEAVE_REASON_REQUIRED' | 'MISSING_DAYS' | 'PAID_MONTH';
 
@@ -222,6 +222,8 @@ export async function updateAttendanceRecordManual(
       `SELECT 1 FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='APPROVED'`,
       [input.companyId, cur.employee_id, Number(cur.attendance_date.slice(0, 4)), Number(cur.attendance_date.slice(5, 7))]);
     if (approved.rows.length) fail('هذا الشهر معتمد. أعد فتحه قبل تعديل الحضور', 'VALIDATION');
+    const paid = await client.query(`SELECT 1 FROM attendance_daily_records d WHERE d.id=$1 AND d.company_id=$2 AND ${sqlSalaryPaid()}`, [input.id, input.companyId]);
+    if (paid.rows.length) fail('راتب هذا الشهر مؤكد أو مدفوع. اعكس المسير قبل تعديل الحضور', 'VALIDATION');
   }
   if (rules.late) {
     if (input.lateMinutes === null) { lateMinutes = 0; lateSource = 'AUTO'; }
@@ -341,6 +343,8 @@ export type MonthlyAttendanceSummary = {
   /** أيام ضمن الخدمة، ليست راحة أسبوعية، بلا بصمة ولا حالة. وإن لم ينتهِ الشهر فمنها أيام لم تأتِ بعد. */
   missingDates: string[];
   monthEnded: boolean;
+  /** C-100: أيام ورديتها غير محسومة: لا يُحسب تأخيرها، وبعد الاعتماد لا تُعدَّل. */
+  pendingDecisions: number;
 };
 
 const lastDayOf = (year: number, month: number) => new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
@@ -473,15 +477,16 @@ export async function computeMonthlyAttendanceSummaries(
         approvedBy: approved.approved_by,
         notes: approved.notes,
         ...reviewInfo(emp.id),
+        pendingDecisions: 0,
       });
       continue;
     }
 
     const daily = await pool.query<{
       check_in_time: string | null; check_out_time: string | null; total_hours: string; late_minutes: string; permission_minutes: string;
-      day_type: string; status_code: string | null; date: string; weekly_rest_day: number | null; branch_rest_day: number | null;
+      day_type: string; status_code: string | null; date: string; weekly_rest_day: number | null; branch_rest_day: number | null; needs_shift_decision: boolean;
     }>(
-      `SELECT check_in_time, check_out_time, total_hours, late_minutes, permission_minutes, day_type, status_code, attendance_date::text AS date,
+      `SELECT needs_shift_decision, check_in_time, check_out_time, total_hours, late_minutes, permission_minutes, day_type, status_code, attendance_date::text AS date,
               (SELECT e.weekly_rest_day FROM payroll_employees e WHERE e.id = employee_id) AS weekly_rest_day,
               (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = $1) AS branch_rest_day
          FROM attendance_daily_records
@@ -529,6 +534,7 @@ export async function computeMonthlyAttendanceSummaries(
       approvedBy: null,
       notes: null,
       ...reviewInfo(emp.id),
+      pendingDecisions: lateRule ? daily.rows.filter((d) => d.needs_shift_decision).length : 0,
     });
   }
 

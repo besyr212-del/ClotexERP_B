@@ -1,5 +1,6 @@
 import { computeWageStructure, wageComponents } from './wageStructure.js';
 import type { PoolClient } from 'pg';
+import { trialMonthClosed } from './egyptRules.js';
 import { matchEmployeeByName, normalizeArabicName, type NameCandidate } from './employeeNameMatch.js';
 
 /**
@@ -263,6 +264,9 @@ export async function importAdvancesFromExcel(client: PoolClient, input: ImportA
     totalAmount += round2(row.amount);
 
     const trial = input.trial != null && row.advanceDate >= input.trial.from && row.advanceDate.slice(0, 7) <= input.trial.to.slice(0, 7);
+    if (trial && (await trialMonthClosed(client, input.companyId, Number(row.advanceDate.slice(0, 4)), Number(row.advanceDate.slice(5, 7))))) {
+      fail(`سلفة ${name} بتاريخ ${row.advanceDate}، وهذا الشهر التجريبي مقفل. احذف السطر من الملف أو صحّح تاريخه`);
+    }
     // سلفة التجربة بقسط واحد على الأقل، حتى يُقفل مع شهره ولا تُخصم كلها بعد التجربة.
     if (trial && !installments.length) { installments.push({ month: Number(row.advanceDate.slice(5, 7)), year: Number(row.advanceDate.slice(0, 4)), amount: round2(row.amount) }); base.installmentsCreated = 1; }
     if (!input.dryRun) {

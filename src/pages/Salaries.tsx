@@ -455,6 +455,8 @@ export const Salaries = () => {
   const handleConfirmRun = useCallback(async (run: PayrollRunDto) => {
     setConfirmingRunId(run.id);
     try {
+      const pending = (await getPayrollRunDetail(run.id)).data.pending_decisions ?? 0;
+      if (pending > 0 && !window.confirm(`في هذا الشهر ${pending} يوم بده قرار من صفحة الحضور، ولا يُحسب تأخيره أو بدل انتقاله. بعد التأكيد لا تُعدَّل هذه الأيام. هل تريد التأكيد؟`)) return;
       await confirmPayrollRun(run.id);
       await load();
     } catch (e) {
@@ -1119,6 +1121,7 @@ export const Salaries = () => {
                       {(paySummary.transportAmount ?? 0) > 0 && <div>بدل الانتقال: <strong className="font-mono text-emerald-700">{paySummary.transportAmount!.toFixed(2)}</strong></div>}
                       {(paySummary.roundingDiff ?? 0) > 0 && <div>فرق التقريب: <strong className="font-mono">{paySummary.roundingDiff!.toFixed(2)}</strong></div>}
                       <div>السلف المستحقة: <strong className="font-mono text-amber-700">{paySummary.dueAdvancesTotal.toFixed(2)}</strong></div>
+                      {(paySummary.skippedAdvancesTotal ?? 0) > 0 && <div className="col-span-2 font-bold text-amber-800">سلف أكبر من الباقي، تبقى مستحقة: <span className="font-mono">{paySummary.skippedAdvancesTotal!.toFixed(2)}</span></div>}
                       <div>المدفوع سابقاً: <strong className="font-mono">{paySummary.alreadyPaid.toFixed(2)}</strong></div>
                       <div>الصافي المتبقي: <strong className="font-mono text-indigo-900">{paySummary.remainingPayable.toFixed(2)} {paySummary.currencyCode}</strong></div>
                     </div>

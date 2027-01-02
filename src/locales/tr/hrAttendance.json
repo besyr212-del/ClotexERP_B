@@ -61,6 +61,7 @@
   "monthlyReview.monthOpen": "Ay henüz bitmedi",
   "monthlyReview.approveMissingTitle": "Kayıtsız günleri olan ayı onayla",
   "monthlyReview.approveMissingBody": "{{name}}, {{month}}/{{year}}: parmak izi veya durum kaydı olmayan gün sayısı {{count}}. Bunlar geliş veya devamsızlık sayılmaz.",
+  "monthlyReview.approvePendingDecisions": "{{name}}: vardiya kararı bekleyen gün sayısı {{count}}; bu günlerin gecikmesi hesaplanmaz. Onaydan sonra değiştirilemez. Onaylansın mı?",
   "monthlyReview.approveMissingAck": "Bu günlerin kayıtsız olduğunu biliyorum ve onaylamak istiyorum",
   "monthlyReview.reopen": "Ayı yeniden aç",
   "monthlyReview.reopenTitle": "{{month}}/{{year}} ayını yeniden aç",

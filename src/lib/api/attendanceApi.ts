@@ -97,6 +97,7 @@ export interface MonthlyAttendanceSummaryDto {
   reviewedBy: string | null;
   missingDates: string[];
   monthEnded: boolean;
+  pendingDecisions?: number;
 }
 
 export async function listMonthlyAttendanceSummaries(periodMonth: number, periodYear: number, employeeId?: string) {

@@ -61,6 +61,7 @@
   "monthlyReview.monthOpen": "الشهر لم ينتهِ بعد",
   "monthlyReview.approveMissingTitle": "اعتماد شهر فيه أيام غير مسجلة",
   "monthlyReview.approveMissingBody": "{{name}}، شهر {{month}}/{{year}}: أيام بلا بصمة ولا حالة عددها {{count}}. لن تُحسب حضوراً ولا غياباً.",
+  "monthlyReview.approvePendingDecisions": "{{name}}: أيام بدها قرار وردية عددها {{count}}، ولا يُحسب تأخيرها. بعد الاعتماد لا تُعدَّل. هل تريد الاعتماد؟",
   "monthlyReview.approveMissingAck": "أعرف أن هذه الأيام غير مسجلة وأريد الاعتماد",
   "monthlyReview.reopen": "إعادة فتح الشهر",
   "monthlyReview.reopenTitle": "إعادة فتح شهر {{month}}/{{year}}",

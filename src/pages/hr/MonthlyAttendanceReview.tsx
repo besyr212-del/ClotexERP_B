@@ -57,6 +57,7 @@ export function MonthlyAttendanceReview() {
   }, [periodMonth, periodYear]);
 
   async function handleApprove(row: MonthlyAttendanceSummaryDto) {
+    if (row.pendingDecisions && !window.confirm(t('monthlyReview.approvePendingDecisions', { name: row.fullName, count: row.pendingDecisions }))) return;
     if (row.missingDates.length) {
       setDialog({ kind: 'missing', row });
       return;

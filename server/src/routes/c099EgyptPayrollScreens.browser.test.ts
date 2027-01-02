@@ -131,8 +131,7 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
     await em.waitForFunction((s) => document.querySelector(s)?.textContent?.includes('20 EGP'), {}, dated);
     await shot(em, '2-transport');
     await em.close();
-    // تاريخ اليوم هو الافتراضي؛ نجعله من أول الشهر للحساب.
-    await eg.admin.call('POST', `/api/payroll/employees/${emp.id}/dated-amounts`, { kind: 'DAILY_TRANSPORT', effectiveFrom: `${month}-01`, amount: 20 });
+    assert.equal((await q(`SELECT effective_from::text AS f FROM employee_dated_amounts WHERE employee_id=$1`, [emp.id]))[0].f, `${month}-01`);
 
     // ٣) أيام بدها قرار، ومسح وقت بسبب
     const day = (d: string, i: string | null, o: string | null) => ({ fingerprintCode: 'F1', nameInFile: 'وهمي', attendanceDate: `${month}-${d}`, checkInTime: i, checkOutTime: o, totalHours: i && o ? 8 : 0 });

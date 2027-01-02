@@ -128,6 +128,11 @@ export async function saveTrialPeriod(db: Db, companyId: string, userId: string 
      ON CONFLICT (company_id) DO UPDATE SET trial_from=$2::date, trial_to=$3::date, updated_by_user_id=$4, updated_at=now()`, [companyId, from, to, userId]);
 }
 
+/** سلفة تجربة تدخل شهراً أُقفل «من الإكسل» يبقى قسطها مستحقاً ويُخصم من أول راتب فعلي. */
+export async function trialMonthClosed(db: Db, companyId: string, year: number, month: number): Promise<boolean> {
+  return (await db.query(`SELECT 1 FROM payroll_trial_closures WHERE company_id=$1 AND period_year=$2 AND period_month=$3`, [companyId, year, month])).rows.length > 0;
+}
+
 // ───── المبالغ المؤرخة للموظف ─────
 export type DatedAmountKind = 'DAILY_TRANSPORT' | 'SOCIAL_INSURANCE' | 'INCOME_TAX';
 export type DatedAmount = { kind: DatedAmountKind; effectiveFrom: string; amount: number };
@@ -159,7 +164,8 @@ export async function setDatedAmount(
   if (!(await nativeLedgerCurrency(db as never, companyId))) fail('هذا الحقل لفرع مصر فقط');
   const e = (await db.query(`SELECT transport_allowance FROM payroll_employees WHERE id=$1 AND company_id=$2 FOR UPDATE`, [employeeId, companyId])).rows[0];
   if (!e) fail('الموظف غير موجود', 'NOT_FOUND');
-  if (kind !== 'DAILY_TRANSPORT' && !isMonthStart(effectiveFrom)) fail('التأمينات والضريبة تسريان من أول يوم في الشهر');
+  // الأجر يُقرأ من أول الشهر: بدل يبدأ من نصفه يجتمع مع الثابت في الشهر نفسه.
+  if (!isMonthStart(effectiveFrom)) fail('المبلغ يسري من أول يوم في الشهر');
   await assertMonthsOpen(db, companyId, effectiveFrom, employeeId);
   if (kind === 'DAILY_TRANSPORT' && amount > 0) {
     const history = (await loadWageHistories(db as never, companyId, [employeeId])).get(employeeId) ?? [];

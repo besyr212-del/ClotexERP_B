@@ -270,7 +270,8 @@ async function computeEgyptMonth(
   for (const d of m.days) {
     const date = d.attendance_date.slice(0, 10);
     const rate = amountOn(amounts, 'DAILY_TRANSPORT', date);
-    if (!(rate > 0) || d.status_code || !(d.check_in_time || d.check_out_time)) continue;
+    // «الغياب والإجازة والراحة بلا بدل»، ولو حضر يوم راحته.
+    if (!(rate > 0) || d.status_code || d.day_type === 'REST' || isWeeklyRestDate(date, restDay) || !(d.check_in_time || d.check_out_time)) continue;
     if (!(d.check_in_time && d.check_out_time) && !d.single_punch_confirmed) { unconfirmedSinglePunch.push(date); continue; }
     transportDays++;
     transportAmount += rate;

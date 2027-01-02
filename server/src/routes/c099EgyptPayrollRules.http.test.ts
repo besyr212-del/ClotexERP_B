@@ -226,6 +226,75 @@ describe('قواعد رواتب مصر على الخادم', { skip: LOCAL_TESTS
     assert.equal(Number((await br.admin.call('GET', `${P}/runs/${run.id}`)).lines[0].net_salary), 9580);
   });
 
+  test('ملاحظات التدقيق: الوردية والراحة تعيدان حساب التأخير، والمدفوع لا يتغير، والسلف الأكبر من الصافي، والأجر الأسبوعي', async () => {
+    const br = await hr.branch('EG7', 'فرع 7', 'EGP');
+    const ids = await shifts(br);
+    const box = await br.box('EG7-BOX', 'CASH', 'EGP');
+    await rules(br, { effectiveFrom: '2026-11-01' });
+    const mk = (fp: string, over: Record<string, unknown> = {}) => br.employee({ hireDate: '2025-01-01', baseSalary: 4000, fingerprintCode: fp, shiftTypeId: ids['EG-ADM'], ...over });
+    const [a, b, w] = [await mk('S1'), await mk('S2'), await mk('S3', { salaryPeriod: 'weekly' })];
+    const put = (e: { id: string; employee_code: string; full_name: string }, shift: string) =>
+      br.admin.call('PUT', `${P}/employees/${e.id}`, { employeeCode: e.employee_code, fullName: e.full_name, baseSalary: 4000, fingerprintCode: 'S1', shiftTypeId: ids[shift] });
+    const late = async (d: string) => (await rec(a.id, d)).late;
+
+    // ١) تغيير الوردية الأساسية ثم يوم الراحة (2026-11-06 جمعة)
+    await importDays(br, [day('S1', '2026-11-02', '08:20', '16:30'), day('S1', '2026-11-06', '08:20', '16:30'), day('S1', '2026-12-02', '08:20', '16:30')]);
+    assert.deepEqual([await late('2026-11-02'), await late('2026-11-06')], [20, 20]);
+    await put(a, 'EG-1');
+    assert.deepEqual([await late('2026-11-02'), await late('2026-11-06')], [50, 50]);
+    await put(a, 'EG-ADM');
+    await br.admin.call('PUT', '/api/payroll/leave-ledger/weekly-rest', { defaultDay: 5 });
+    assert.deepEqual([await late('2026-11-02'), await late('2026-11-06')], [20, 0]);
+
+    // يوم راحة حضره: بلا بدل، وبدل اليوم من أول الشهر فقط
+    const dated = (effectiveFrom: string) => [`${P}/employees/${a.id}/dated-amounts`, { kind: 'DAILY_TRANSPORT', effectiveFrom, amount: 20 }] as const;
+    assert.match(await br.admin.refused('POST', ...dated('2026-11-15')), /أول يوم في الشهر/);
+    await br.admin.call('POST', ...dated('2026-11-01'));
+    assert.deepEqual((await detail(br, a.id, 2026, 11)).egypt.transport, { days: 1, amount: 20, unconfirmedSinglePunch: [] });
+    await br.admin.call('POST', ...dated('2026-11-01').map((x, i) => (i ? { ...(x as object), amount: 0 } : x)) as [string, object]);
+
+    // ٣) صافي 4000 وقسطان 300 و5000: الفردي والجماعي 3700
+    for (const e of [a, b]) for (const amount of [300, 5000]) await br.admin.call('POST', `${P}/employees/${e.id}/advance`, { cashboxId: box, amount, advanceDate: '2026-11-03' });
+    await br.admin.call('PUT', `${A}/${(await rec(a.id, '2026-11-02')).id}`, { checkInTime: '08:00' });
+    const s = await summary(br, a.id, 2026, 11);
+    assert.deepEqual([s.remainingPayable, s.dueAdvancesTotal, s.skippedAdvancesTotal], [3700, 300, 5000]);
+    const newRun = (lines: unknown[]) => br.admin.call('POST', `${P}/runs`, { periodMonth: 11, periodYear: 2026, lines });
+    const netOf = async (run: string, e: string) => (await hr.q('SELECT net_salary::float8 AS n FROM payroll_run_lines WHERE payroll_run_id=$1 AND employee_id=$2', [run, e]))[0].n;
+
+    // ٢) الأسبوعي: أرقام الشاشة، ومكافأته وقسطه يدخلان في صافيه، وله مسير ثانٍ في الشهر
+    await br.admin.call('POST', `${P}/employees/${w.id}/advance`, { cashboxId: box, amount: 100, advanceDate: '2026-11-03', installmentCount: 2 });
+    const week1 = await newRun([{ employeeId: b.id, baseSalary: 1 }, { employeeId: w.id, baseSalary: 1000 }]);
+    assert.deepEqual([await netOf(week1.id, b.id), await netOf(week1.id, w.id)], [3700, 1000]);
+    const wLine = (await hr.q('SELECT id FROM payroll_run_lines WHERE payroll_run_id=$1 AND employee_id=$2', [week1.id, w.id]))[0].id;
+    assert.equal((await br.admin.call('PUT', `${P}/runs/${week1.id}/lines/${wLine}/items`, { items: [{ kind: 'BONUS', amount: 200 }] })).net, 1200);
+    assert.equal((await br.admin.call('POST', `${P}/runs/${week1.id}/apply-due-installments`, {})).linesTouched, 2);
+    assert.deepEqual([await netOf(week1.id, b.id), await netOf(week1.id, w.id)], [3700, 1150]);
+    assert.equal((await hr.q('SELECT total_net::float8 AS n FROM payroll_runs WHERE id=$1', [week1.id]))[0].n, 4850);
+    await br.admin.call('PATCH', `${P}/runs/${week1.id}/confirm`, {});
+    await br.admin.call('PATCH', `${P}/runs/${week1.id}/mark-paid`, { cashboxId: box, paymentDate: '2026-12-01' });
+    assert.equal(await netOf((await newRun([{ employeeId: w.id, baseSalary: 1000 }])).id, w.id), 1000);
+    assert.match(await br.admin.refused('POST', `${P}/runs`, { periodMonth: 11, periodYear: 2026, lines: [{ employeeId: b.id, baseSalary: 1 }] }), /مؤكد أو مدفوع/);
+
+    // ٤) دفعة خلال الشهر لا تقفله، وبعد خروج الراتب لا يتغير تأخيره، والشهر المفتوح يتغير
+    await br.admin.call('POST', `${P}/employees/${a.id}/pay-salary`, { cashboxId: box, period: '2026-11', amount: 500, settleAdvances: false, paymentDate: '2026-11-20' });
+    await put(a, 'EG-1');
+    assert.equal(await late('2026-11-02'), 30);
+    await put(a, 'EG-ADM');
+    await br.admin.call('POST', `${P}/employees/${a.id}/pay-salary`, { cashboxId: box, period: '2026-11', paymentDate: '2026-12-03' });
+    assert.deepEqual([(await summary(br, a.id, 2026, 11)).alreadyPaid, await gl(br.co, '2210')], [3700, 0]);
+    await put(a, 'EG-1');
+    assert.deepEqual([await late('2026-11-02'), await late('2026-12-02')], [0, 50]);
+    assert.match(await br.admin.refused('PUT', `${A}/day-shift`, { recordIds: [(await rec(a.id, '2026-11-02')).id], shiftTypeId: ids['EG-1'] }), /مدفوع/);
+    assert.match(await br.admin.refused('PUT', `${A}/${(await rec(a.id, '2026-11-02')).id}`, { checkInTime: '09:00' }), /مدفوع/);
+
+    // ٨) أيام بدها قرار تظهر قبل التأكيد وقبل الاعتماد
+    await importDays(br, [day('S2', '2026-12-03', '15:40', '23:30')]);
+    const dec = await br.admin.call('POST', `${P}/runs`, { periodMonth: 12, periodYear: 2026, lines: [{ employeeId: b.id, baseSalary: 1 }] });
+    assert.equal((await br.admin.call('GET', `${P}/runs/${dec.id}`)).pending_decisions, 1);
+    assert.equal((await br.admin.call('GET', `${A}/monthly-review?periodMonth=12&periodYear=2026&employeeId=${b.id}`))[0].pendingDecisions, 1);
+    await hr.assertBalanced(br.co);
+  });
+
   test('التأمينات والضريبة: تُحسب وتمنع التأكيد والدفع في المسارين', async () => {
     const br = await hr.branch('EG5', 'فرع 5', 'EGP');
     const box = await br.box('B5', 'CASH');
@@ -298,6 +367,9 @@ describe('قواعد رواتب مصر على الخادم', { skip: LOCAL_TESTS
     assert.match(await br.admin.refused('POST', `${P}/trial/close`, { year: 2027, month: 2 }), /مرة واحدة/);
     assert.equal((await compare()).rows[0].clotexNet, 900, 'صافي الشهر المقفل لا يتغير بعد قفله');
     assert.match(await br.admin.refused('POST', ...pay(e.id, '2027-04'), 409), /2027-03/);
+    // سلفة بتاريخ الشهر المقفل، أو أول قسط فيه: مرفوضة
+    assert.match(await br.admin.refused('POST', `${P}/employees/${e.id}/advance`, { amount: 10, advanceDate: '2027-02-20' }), /مقفل/);
+    assert.match(await br.admin.refused('POST', `${P}/employees/${e.id}/advance`, { amount: 10, advanceDate: '2027-03-20', installmentStartMonth: 2, installmentStartYear: 2027 }), /مقفل/);
     await br.admin.call('POST', `${P}/trial/close`, { year: 2027, month: 3 });
     await br.admin.refused('PUT', `${P}/egypt/trial`, { from: null, to: null });
     assert.equal(await br.balance(box), boxBefore);

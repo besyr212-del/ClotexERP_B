@@ -7,6 +7,7 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from '../services/hr/leaveBalance.js';
 import { computeEmployeeLeaveSummary, parseLeaveSheet, previewLeaveImport } from '../services/hr/leaveBalanceImport.js';
+import { recomputeLate } from '../services/hr/shiftRules.js';
 import { todayYmd } from '../utils/businessDate.js';
 
 type LbAction = 'view' | 'create' | 'edit' | 'approve' | 'delete';
@@ -246,15 +247,22 @@ export const leaveBalanceRoutes: FastifyPluginAsync = async (app) => {
     const p = z.object({ defaultDay: z.number().int().min(0).max(6).nullable().optional(), employeeId: z.string().uuid().optional(), employeeDay: z.number().int().min(-1).max(6).nullable().optional() }).safeParse(req.body);
     if (!p.success) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
     const { companyId, sub: userId } = req.user!;
-    if (p.data.defaultDay !== undefined) {
-      await pool().query(`INSERT INTO hr_settings (company_id, require_review, default_weekly_rest_day, updated_by_user_id, updated_at) VALUES ($1,false,$2,$3,now()) ON CONFLICT (company_id) DO UPDATE SET default_weekly_rest_day=EXCLUDED.default_weekly_rest_day, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()`, [companyId, p.data.defaultDay, userId]);
-      await insertAuditLog(pool(), { companyId, userId, action: 'WEEKLY_REST_DEFAULT_CHANGED', entityType: 'hr_settings', entityId: companyId, details: { day: p.data.defaultDay } });
-    }
-    if (p.data.employeeId && p.data.employeeDay !== undefined) {
-      const r = await pool().query(`UPDATE payroll_employees SET weekly_rest_day=$3 WHERE id=$1 AND company_id=$2`, [p.data.employeeId, companyId, p.data.employeeDay]);
-      if (!r.rowCount) return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND');
-      await insertAuditLog(pool(), { companyId, userId, action: 'WEEKLY_REST_EMPLOYEE_CHANGED', entityType: 'payroll_employee', entityId: p.data.employeeId, details: { day: p.data.employeeDay } });
-    }
+    const client = await pool().connect();
+    try {
+      await client.query('BEGIN');
+      if (p.data.defaultDay !== undefined) {
+        await client.query(`INSERT INTO hr_settings (company_id, require_review, default_weekly_rest_day, updated_by_user_id, updated_at) VALUES ($1,false,$2,$3,now()) ON CONFLICT (company_id) DO UPDATE SET default_weekly_rest_day=EXCLUDED.default_weekly_rest_day, updated_by_user_id=EXCLUDED.updated_by_user_id, updated_at=now()`, [companyId, p.data.defaultDay, userId]);
+        await insertAuditLog(client, { companyId, userId, action: 'WEEKLY_REST_DEFAULT_CHANGED', entityType: 'hr_settings', entityId: companyId, details: { day: p.data.defaultDay } });
+      }
+      if (p.data.employeeId && p.data.employeeDay !== undefined) {
+        const r = await client.query(`UPDATE payroll_employees SET weekly_rest_day=$3 WHERE id=$1 AND company_id=$2`, [p.data.employeeId, companyId, p.data.employeeDay]);
+        if (!r.rowCount) { await client.query('ROLLBACK'); return sendError(reply, 404, 'الموظف غير موجود', 'NOT_FOUND'); }
+        await insertAuditLog(client, { companyId, userId, action: 'WEEKLY_REST_EMPLOYEE_CHANGED', entityType: 'payroll_employee', entityId: p.data.employeeId, details: { day: p.data.employeeDay } });
+      }
+      // تأخير يوم الراحة لا يُخصم: الأيام المفتوحة يُعاد حسابها (فرع مصر وحده).
+      await recomputeLate(client, companyId, { from: '2000-01-01', to: '2100-12-31', employeeIds: p.data.defaultDay === undefined && p.data.employeeId ? [p.data.employeeId] : undefined });
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
     return reply.send({ ok: true });
   });
 };

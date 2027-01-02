@@ -87,6 +87,8 @@ export interface PayrollRunDto {
   server_computed?: boolean;
   /** C-106: شهر تجريبي: للمقارنة فقط، لا تأكيد ولا دفع. */
   is_trial?: boolean;
+  /** C-100: أيام بدها قرار لموظفي المسير المسودة. */
+  pending_decisions?: number;
   paid_cash_amount?: string | null;
   paid_bank_amount?: string | null;
   created_at: string;
@@ -183,6 +185,8 @@ export interface EmployeePayrollSummaryDto {
     currencyCode: string;
   }>;
   dueAdvancesTotal: number;
+  /** سلف لم يتسع لها صافي الشهر: تبقى مستحقة. */
+  skippedAdvancesTotal?: number;
   alreadyPaid: number;
   alreadySettledAdvances: number;
   remainingPayable: number;

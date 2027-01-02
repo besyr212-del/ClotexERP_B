@@ -9,7 +9,7 @@ import { todayYmd } from '../utils/businessDate.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { nativeLedgerCurrency } from '../services/nativeLedgerPolicy.js';
 import { assertMonthsOpen, fail, loadMonthRules, monthEnd, monthStart } from '../services/hr/egyptRules.js';
-import { addEgyptShifts, recomputeLate } from '../services/hr/shiftRules.js';
+import { SQL_SINGLE_PUNCH, addEgyptShifts, recomputeLate, sqlSalaryPaid } from '../services/hr/shiftRules.js';
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const hhmm = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/);
@@ -49,13 +49,15 @@ async function shiftName({ client, companyId }: Ctx, id: string): Promise<string
 }
 /** سجلات الأيام المختارة، بشرط أن لا يكون شهرها معتمداً. */
 async function openRecords({ client, companyId }: Ctx, recordIds: string[]) {
-  const r = await client.query<{ id: string; employee_id: string; date: string; approved: boolean }>(
+  const r = await client.query<{ id: string; employee_id: string; date: string; approved: boolean; paid: boolean }>(
     `SELECT d.id, d.employee_id, d.attendance_date::text AS date,
             EXISTS (SELECT 1 FROM monthly_attendance_reviews m WHERE m.company_id=d.company_id AND m.employee_id=d.employee_id AND m.status='APPROVED'
-              AND m.period_year=EXTRACT(YEAR FROM d.attendance_date) AND m.period_month=EXTRACT(MONTH FROM d.attendance_date)) AS approved
+              AND m.period_year=EXTRACT(YEAR FROM d.attendance_date) AND m.period_month=EXTRACT(MONTH FROM d.attendance_date)) AS approved,
+            ${sqlSalaryPaid()} AS paid
        FROM attendance_daily_records d WHERE d.company_id=$1 AND d.id = ANY($2::uuid[]) FOR UPDATE OF d`, [companyId, recordIds]);
   if (r.rows.length !== new Set(recordIds).size) fail('سجل الحضور غير موجود', 'NOT_FOUND');
   if (r.rows.some((x) => x.approved)) fail('في الأيام المختارة شهر معتمد. أعد فتحه أولاً');
+  if (r.rows.some((x) => x.paid)) fail('في الأيام المختارة شهر راتبه مؤكد أو مدفوع. اعكس المسير أولاً');
   return r.rows;
 }
 async function clearReviews({ client, companyId }: Ctx, rows: Array<{ employee_id: string; date: string }>) {
@@ -138,9 +140,7 @@ export function registerEgyptAttendanceRoutes(app: FastifyInstance) {
     const rows = await getPool().query(
       `SELECT d.id, e.employee_code, e.full_name, d.attendance_date::text AS date, left(d.check_in_time::text,5) AS check_in, left(d.check_out_time::text,5) AS check_out,
               d.needs_shift_decision, b.name AS base_shift, d.suggested_shift_type_id, s.name AS suggested_shift,
-              (d.status_code IS NULL AND NOT d.single_punch_confirmed AND (d.check_in_time IS NULL) <> (d.check_out_time IS NULL)
-                AND COALESCE((SELECT a.amount FROM employee_dated_amounts a WHERE a.company_id=d.company_id AND a.employee_id=d.employee_id AND a.kind='DAILY_TRANSPORT'
-                                AND a.effective_from <= d.attendance_date ORDER BY a.effective_from DESC, a.seq DESC LIMIT 1),0) > 0) AS single_punch
+              ${SQL_SINGLE_PUNCH} AS single_punch
          FROM attendance_daily_records d JOIN payroll_employees e ON e.id=d.employee_id AND e.company_id=d.company_id
          LEFT JOIN attendance_shift_types b ON b.id=e.shift_type_id AND b.company_id=d.company_id
          LEFT JOIN attendance_shift_types s ON s.id=d.suggested_shift_type_id AND s.company_id=d.company_id
