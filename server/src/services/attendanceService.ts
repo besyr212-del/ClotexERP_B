@@ -393,7 +393,7 @@ async function missingAttendanceDates(
 }
 
 /** C-068: أي تعديل حضور بعد المراجعة يمسحها، فما رآه المراجع تغيّر. الشهر المعتمد لا يُمسّ. */
-async function clearAttendanceReview(client: PoolClient, companyId: string, employeeId: string, date: string): Promise<void> {
+export async function clearAttendanceReview(client: PoolClient, companyId: string, employeeId: string, date: string): Promise<void> {
   await client.query(
     `UPDATE monthly_attendance_reviews SET reviewed_at=NULL, reviewed_by_user_id=NULL, updated_at=now()
       WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='DRAFT' AND reviewed_at IS NOT NULL`,
@@ -687,6 +687,8 @@ export async function setAttendanceStatus(
     approvedOn?: string | null;
     /** C-067: لمن يملك attendance.approve فقط: السماح بسنوية قبل تاريخ إتاحتها، بسبب إلزامي. null = لا صلاحية. */
     earlyLeave?: { reason: string | null } | null;
+    /** C-108: الطلب الموافق عليه الذي يكتب هذا اليوم. أي طريق آخر يتركه فارغاً، فينقطع ارتباط اليوم بالطلب. */
+    leaveRequestId?: string | null;
   },
 ): Promise<Record<string, unknown> & { id: string; earlyLeaveUsableFrom: string | null }> {
   const emp = await client.query<{ hire_date: string | null; termination_date: string | null }>(
@@ -729,8 +731,8 @@ export async function setAttendanceStatus(
   const row = await client.query(
     `INSERT INTO attendance_daily_records
        (company_id, employee_id, attendance_date, status_code, source, edited_by_user_id, edited_at, edit_reason,
-        leave_approved_by, leave_approved_on, leave_reason)
-     VALUES ($1,$2,$3::date,$4,'MANUAL',$5,now(),$6,$7,$8::date,$9)
+        leave_approved_by, leave_approved_on, leave_reason, leave_request_id)
+     VALUES ($1,$2,$3::date,$4,'MANUAL',$5,now(),$6,$7,$8::date,$9,$10)
      ON CONFLICT (company_id, employee_id, attendance_date) DO UPDATE SET
        status_code = EXCLUDED.status_code,
        source = 'MANUAL',
@@ -740,12 +742,14 @@ export async function setAttendanceStatus(
        leave_approved_by = EXCLUDED.leave_approved_by,
        leave_approved_on = EXCLUDED.leave_approved_on,
        leave_reason = EXCLUDED.leave_reason,
+       leave_request_id = EXCLUDED.leave_request_id,
        updated_at = now()
      RETURNING *`,
     [input.companyId, input.employeeId, input.date, input.statusCode, input.userId, input.reason?.trim() || null,
       leaveNeedsApproval(input.statusCode) ? input.approvedBy?.trim() || null : null,
       leaveNeedsApproval(input.statusCode) ? input.approvedOn?.slice(0, 10) || null : null,
-      input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null],
+      input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null,
+      input.leaveRequestId ?? null],
   );
   await clearAttendanceReview(client, input.companyId, input.employeeId, input.date);
   await recomputeLate(client, input.companyId, { from: input.date, to: input.date, employeeIds: [input.employeeId] });

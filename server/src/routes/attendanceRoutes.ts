@@ -24,6 +24,7 @@ import { ATTENDANCE_STATUS_CODES } from '../services/hr/attendanceStatus.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { registerEgyptAttendanceRoutes } from './egyptAttendanceRoutes.js';
+import { registerLeaveRequestRoutes } from './leaveRequestRoutes.js';
 import { computeEmployeePeriodSummary, computeMonthDetail } from '../services/hr/hrReportService.js';
 
 function requirePermission(user: { role: string; permissions: string[] } | undefined, code: string): boolean {
@@ -404,6 +405,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
   });
 
   registerEgyptAttendanceRoutes(app);
+  registerLeaveRequestRoutes(app);
 
   app.get('/shift-types', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!requirePermission(req.user, 'attendance.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
