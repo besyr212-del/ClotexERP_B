@@ -11,6 +11,7 @@ import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { calcWeight, type RollStatus } from '../utils/rollHelpers.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { postInventoryWasteToGl, reverseInventoryWasteGl } from '../services/glPostingService.js';
+import { rollRestoreBlock } from '../services/rollRestoreGuard.js';
 
 const wasteTypeSchema = z.enum([
   'DAMAGE',
@@ -489,6 +490,12 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
         const notesAr = 'توالف / إهلاك مادة';
 
         if (fullWaste) {
+          const curActW = cur.actual_weight_kg != null ? parseFloat(cur.actual_weight_kg) : null;
+          const curCalcW = cur.calculated_weight_kg != null ? parseFloat(cur.calculated_weight_kg) : null;
+          const wDeltaForMov = curActW != null && curActW > 0
+            ? -curActW
+            : (curCalcW != null && curCalcW > 0 ? -curCalcW : null);
+
           await client.query(
             `UPDATE fabric_rolls SET
                status = 'DAMAGED',
@@ -505,10 +512,10 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
                (company_id, roll_id, movement_type,
                 from_warehouse_id, to_warehouse_id,
                 old_status, new_status,
-                length_delta_m,
+                length_delta_m, weight_delta_kg,
                 reference_type, reference_id, reference_no,
                 notes, created_by_user_id)
-             VALUES ($1,$2,'DAMAGE',$3,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+             VALUES ($1,$2,'DAMAGE',$3,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
             [
               companyId,
               cur.id,
@@ -516,6 +523,7 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
               cur.status,
               'DAMAGED',
               len > 0 ? -len : 0,
+              wDeltaForMov,
               'INVENTORY_WASTE',
               id,
               w.waste_no,
@@ -631,15 +639,15 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       await client.query('BEGIN');
-      const cur = await client.query<{ status: string; waste_no: string }>(
-        'SELECT status, waste_no FROM inventory_waste_records WHERE id=$1 AND company_id=$2 FOR UPDATE',
+      const cur = await client.query<{ status: string; waste_no: string; warehouse_id: string | null }>(
+        'SELECT status, waste_no, warehouse_id FROM inventory_waste_records WHERE id=$1 AND company_id=$2 FOR UPDATE',
         [id, companyId],
       );
       if (!cur.rows.length) {
         await client.query('ROLLBACK');
         return sendError(reply, 404, 'سجل التوالف غير موجود', 'NOT_FOUND');
       }
-      const status = cur.rows[0].status;
+      const { status, waste_no: wasteNo, warehouse_id: recordWarehouseId } = cur.rows[0];
       if (status === 'CANCELLED') {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'السجل ملغى مسبقاً', 'INVALID_STATE');
@@ -653,22 +661,146 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
           new_status: string | null;
           length_delta_m: string | null;
           weight_delta_kg: string | null;
+          created_at: Date;
         }>(
-          `SELECT roll_id, from_warehouse_id, old_status, new_status, length_delta_m, weight_delta_kg
+          `SELECT roll_id, from_warehouse_id, old_status, new_status, length_delta_m, weight_delta_kg, created_at
              FROM inventory_movements
             WHERE company_id=$1 AND reference_type='INVENTORY_WASTE' AND reference_id=$2 AND movement_type='DAMAGE'
-            ORDER BY roll_id ASC`,
+            ORDER BY roll_id ASC, created_at ASC`,
           [companyId, id],
         );
+
+        const wasteLines = await client.query<{ fabric_roll_id: string; waste_weight_kg: string | null }>(
+          'SELECT fabric_roll_id, waste_weight_kg FROM inventory_waste_lines WHERE company_id=$1 AND waste_id=$2',
+          [companyId, id],
+        );
+        const lineWeightMap = new Map(
+          wasteLines.rows.map((l) => [String(l.fabric_roll_id), l.waste_weight_kg != null ? Number(l.waste_weight_kg) : 0]),
+        );
+
+        const rollIds = Array.from(new Set(movements.rows.map((m) => String(m.roll_id)))).sort();
+        const lockedRolls = rollIds.length
+          ? await client.query<{
+              id: string;
+              barcode: string;
+              warehouse_id: string;
+              length_m: string;
+              status: string;
+              width_cm: string | null;
+              gsm: string | null;
+              actual_weight_kg: string | null;
+              inspection_hold_ref: string | null;
+              has_defective_hold: boolean;
+            }>(
+              `SELECT fr.id, fr.barcode, fr.warehouse_id, fr.length_m, fr.status,
+                      fr.width_cm, fr.gsm, fr.actual_weight_kg, fr.inspection_hold_ref,
+                      EXISTS (
+                        SELECT 1 FROM external_job_return_lines qh
+                         WHERE qh.company_id = fr.company_id AND qh.result_roll_id = fr.id
+                           AND qh.defective AND qh.resolution IS NULL
+                      ) AS has_defective_hold
+                 FROM fabric_rolls fr
+                WHERE fr.company_id=$1 AND fr.id = ANY($2::uuid[])
+                ORDER BY fr.id ASC
+                FOR UPDATE`,
+              [companyId, rollIds],
+            )
+          : { rows: [] };
+        const rollMap = new Map(lockedRolls.rows.map((r) => [String(r.id), r]));
+
         for (const m of movements.rows) {
-          const restoreLen = m.length_delta_m != null ? Math.abs(Number(m.length_delta_m)) : 0;
-          const restoreWt = m.weight_delta_kg != null ? Math.abs(Number(m.weight_delta_kg)) : 0;
-          const rollCur = await client.query<{ length_m: string; status: string; width_cm: string | null; gsm: string | null; actual_weight_kg: string | null }>(
-            'SELECT length_m, status, width_cm, gsm, actual_weight_kg FROM fabric_rolls WHERE id=$1 AND company_id=$2 FOR UPDATE',
-            [m.roll_id, companyId],
+          const rr = rollMap.get(String(m.roll_id));
+          if (!rr) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: أحد الأتواب غير موجود`, 'INVALID_STOCK');
+          }
+          const st = String(rr.status).toUpperCase();
+          if (rr.inspection_hold_ref) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} محجوز للفحص (${rr.inspection_hold_ref})`, 'INVALID_STOCK');
+          }
+          if (rr.has_defective_hold) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} معلق بفحص الجودة`, 'INVALID_STOCK');
+          }
+          if (st === 'SOLD') {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} تم بيع المتبقي منه`, 'INVALID_STOCK');
+          }
+
+          const causedDamaged = String(m.new_status ?? '').toUpperCase() === 'DAMAGED' && st === 'DAMAGED' && Number(rr.length_m) <= 0.0005;
+          const blocked = await rollRestoreBlock(
+            client,
+            companyId,
+            m.roll_id,
+            causedDamaged ? 'AVAILABLE' : rr.status,
+            { type: 'INVENTORY_WASTE', id },
           );
-          if (!rollCur.rows.length) continue;
-          const rr = rollCur.rows[0];
+          if (blocked) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} ${blocked}`, 'INVALID_STOCK');
+          }
+
+          const expectedWh = m.from_warehouse_id ?? recordWarehouseId;
+          if (expectedWh && rr.warehouse_id !== expectedWh) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} نُقل إلى مستودع آخر`, 'INVALID_STOCK');
+          }
+
+          const activeStockRes = await client.query<{ reservation_no: string }>(
+            `SELECT sr.reservation_no
+               FROM stock_reservation_rolls srr
+               JOIN stock_reservations sr ON sr.id = srr.reservation_id AND sr.company_id = srr.company_id
+              WHERE srr.company_id = $1 AND srr.roll_id = $2 AND sr.status = 'ACTIVE'
+              LIMIT 1`,
+            [companyId, m.roll_id],
+          );
+          if (activeStockRes.rows.length) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} محجوز (${activeStockRes.rows[0].reservation_no})`, 'INVALID_STOCK');
+          }
+
+          const postWasteAction = await client.query<{ reason: string }>(
+            `SELECT reason FROM (
+               SELECT 'تم بيع جزء من المتبقي (' || si.invoice_no || ')' AS reason
+                 FROM inventory_movements im
+                 JOIN sales_invoices si ON si.company_id = im.company_id AND si.id = im.reference_id
+                WHERE im.company_id = $1 AND im.roll_id = $2
+                  AND im.reference_type = 'SALES_INVOICE' AND im.movement_type = 'SALE'
+                  AND im.created_at > $3 AND si.document_status <> 'VOIDED'
+               UNION ALL
+               SELECT 'تم قص المتبقي (' || frc.cut_barcode || ')' AS reason
+                 FROM fabric_roll_cuts frc
+                WHERE frc.company_id = $1 AND frc.original_roll_id = $2
+                  AND frc.pricing_status <> 'CANCELLED' AND frc.created_at >= $3
+               UNION ALL
+               SELECT 'تم تقطيع المتبقي (' || scd.dispatch_no || ')' AS reason
+                 FROM stock_cut_lines scl
+                 JOIN stock_cut_dispatches scd ON scd.company_id = scl.company_id AND scd.id = scl.dispatch_id
+                WHERE scl.company_id = $1 AND scl.original_roll_id = $2
+                  AND scd.status = 'CONFIRMED' AND scd.created_at >= $3
+               UNION ALL
+               SELECT 'مرتبط بمهمة تصنيع خارجي (' || ej.job_no || ')' AS reason
+                 FROM external_job_lines ejl
+                 JOIN external_jobs ej ON ej.company_id = ejl.company_id AND ej.id = ejl.job_id
+                WHERE ejl.company_id = $1 AND ejl.roll_id = $2
+                  AND ej.document_status <> 'VOIDED' AND ejl.line_status <> 'CANCELLED'
+                  AND ejl.created_at >= $3
+             ) sub
+             LIMIT 1`,
+            [companyId, m.roll_id, m.created_at],
+          );
+          if (postWasteAction.rows.length) {
+            await client.query('ROLLBACK');
+            return sendError(reply, 409, `لا يمكن إلغاء الإهلاك ${wasteNo}: التوب ${rr.barcode} ${postWasteAction.rows[0].reason}`, 'INVALID_STOCK');
+          }
+        }
+
+        for (const m of movements.rows) {
+          const rr = rollMap.get(String(m.roll_id))!;
+          const restoreLen = m.length_delta_m != null ? Math.abs(Number(m.length_delta_m)) : 0;
+          const movWt = m.weight_delta_kg != null ? Math.abs(Number(m.weight_delta_kg)) : 0;
+          const restoreWt = movWt > 0 ? movWt : (lineWeightMap.get(String(m.roll_id)) ?? 0);
           const newLen = Number(rr.length_m) + restoreLen;
           const newStatus = m.old_status === 'AVAILABLE' ? 'AVAILABLE' : rr.status;
           const calcWt = calcWeight(
@@ -688,13 +820,16 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
                (company_id, roll_id, movement_type, from_warehouse_id, to_warehouse_id,
                 old_status, new_status, length_delta_m, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
              VALUES ($1,$2,'STATUS_CHANGE',$3,$3,$4,$5,$6,$7,'INVENTORY_WASTE',$8,$9,$10,$11)`,
-            [companyId, m.roll_id, m.from_warehouse_id, rr.status, newStatus, restoreLen, restoreWt > 0 ? restoreWt : null, id, cur.rows[0].waste_no, `عكس إهلاك ${cur.rows[0].waste_no}`, userId],
+            [companyId, m.roll_id, m.from_warehouse_id, rr.status, newStatus, restoreLen, restoreWt > 0 ? restoreWt : null, id, wasteNo, `عكس إهلاك ${wasteNo}`, userId],
           );
+          rr.length_m = String(newLen);
+          rr.status = newStatus;
+          if (nextActW != null) rr.actual_weight_kg = String(nextActW);
         }
         await reverseInventoryWasteGl(client, {
           companyId,
           wasteId: id,
-          wasteNo: cur.rows[0].waste_no,
+          wasteNo,
           userId,
         });
       }
