@@ -83,6 +83,10 @@ export interface PayrollRunDto {
   paid_at?: string | null;
   reviewed_at?: string | null;
   reviewed_by?: string | null;
+  /** C-105: الخادم يحسب سطور هذا المسير، والمحاسب يضيف بنوده فقط (يرجعان مع تفصيل المسير). */
+  server_computed?: boolean;
+  /** C-106: شهر تجريبي: للمقارنة فقط، لا تأكيد ولا دفع. */
+  is_trial?: boolean;
   paid_cash_amount?: string | null;
   paid_bank_amount?: string | null;
   created_at: string;
@@ -164,6 +168,10 @@ export interface EmployeePayrollSummaryDto {
   baseOrComprehensive: number;
   totalDeductions: number;
   overtimeAmount: number;
+  /** فرع مصر فقط. */
+  transportAmount?: number;
+  roundingDiff?: number;
+  egypt?: { trial: boolean; shiftDecisions: string[]; transport: { unconfirmedSinglePunch: string[] }; socialInsurance: number; incomeTax: number } | null;
   netEntitlement: number;
   dueAdvances: Array<{
     installmentId: string;
@@ -322,7 +330,12 @@ export type PayrollLineItemKind =
   | 'ATTENDANCE_ABSENCE_DEDUCTION'
   | 'ATTENDANCE_HALF_PAY_DEDUCTION'
   | 'ADVANCE_INSTALLMENT'
-  | 'SERVICE_PRORATION_DEDUCTION';
+  | 'SERVICE_PRORATION_DEDUCTION'
+  | 'ATTENDANCE_LATE_DEDUCTION'
+  | 'ATTENDANCE_PERMISSION_DEDUCTION'
+  | 'SOCIAL_INSURANCE'
+  | 'INCOME_TAX'
+  | 'ROUNDING_DIFF';
 
 export interface PayrollLineItemDto {
   id?: string;
@@ -330,6 +343,8 @@ export interface PayrollLineItemDto {
   amount: string | number;
   note: string | null;
   installment_id?: string | null;
+  /** بند حسبه الخادم: يُعرض ولا يُعدَّل. */
+  is_auto?: boolean;
 }
 
 export async function savePayrollLineItems(
@@ -707,6 +722,8 @@ export interface AdvanceRequestDto {
   approved_by: string | null;
   disbursed_by: string | null;
   pending_installments: number;
+  /** سلفة الفترة التجريبية: للحساب فقط، بلا صندوق ولا قيد. */
+  is_trial?: boolean;
 }
 
 export async function listAdvances(status?: string) {

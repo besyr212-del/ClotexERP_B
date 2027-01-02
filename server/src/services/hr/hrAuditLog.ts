@@ -4,7 +4,7 @@ import type { Pool } from 'pg';
  * C-071: سجل تدقيق الرواتب والحضور بلغة مفهومة. الأصل يبقى كاملاً في audit_logs؛ هنا تُستخرج حقائق معروفة فقط
  * (موظف، مستند، مبلغ قبل/بعد، سبب…) فلا يخرج معرّف ولا اسم حقل. الأسماء والأرقام بقراءة إضافية واحدة للصفحة كلها.
  */
-const ENTITY_TYPES = ['payroll_run', 'payroll_employee', 'payroll_employee_advance', 'advance_installment', 'attendance_daily_record', 'monthly_attendance_review'];
+const ENTITY_TYPES = ['payroll_run', 'payroll_employee', 'payroll_employee_advance', 'advance_installment', 'attendance_daily_record', 'monthly_attendance_review', 'payroll_trial_closure'];
 
 /** العمليات التي لها جملة مترجمة في الواجهة؛ غيرها يصل باسم OTHER («عملية أخرى»). */
 export const HR_AUDIT_ACTIONS = [
@@ -16,6 +16,8 @@ export const HR_AUDIT_ACTIONS = [
   'ATTENDANCE_MONTHLY_REVIEW_REVIEWED', 'ATTENDANCE_MONTHLY_REVIEW_APPROVED', 'ATTENDANCE_MONTHLY_REVIEW_REOPENED',
   'EMPLOYEES_CREATED_FROM_FINGERPRINT_IMPORT',
   'LEAVE_BALANCE_ADJUSTED', 'LEAVE_BALANCE_MANUAL_ADDED', 'LEAVE_BALANCE_EDITED', 'WEEKLY_REST_EMPLOYEE_CHANGED',
+  'HR_EGYPT_RULES_SAVED', 'HR_PAYDAY_SAVED', 'HR_TRIAL_PERIOD_SAVED', 'EMPLOYEE_DATED_AMOUNT_SET', 'PAYROLL_RUN_RECALCULATED', 'PAYROLL_TRIAL_MONTH_CLOSED',
+  'ATTENDANCE_EGYPT_SHIFTS_ADDED', 'ATTENDANCE_SHIFT_SCHEDULE_CHANGED', 'ATTENDANCE_SHIFT_ASSIGNED', 'ATTENDANCE_DAY_SHIFT_SET', 'ATTENDANCE_SINGLE_PUNCH_CONFIRMED',
 ] as const;
 
 export interface HrAuditEntry {
@@ -87,9 +89,9 @@ export async function listHrAudit(pool: Pool, companyId: string, limit: number):
   const rows = (await pool.query<{ id: string; action: string; entity_type: string; entity_id: string | null; details: unknown; created_at: string; user_name: string | null }>(
     `SELECT al.id, al.action, al.entity_type, al.entity_id::text AS entity_id, al.details, al.created_at, COALESCE(NULLIF(u.full_name, ''), u.username) AS user_name
        FROM audit_logs al LEFT JOIN users u ON u.id = al.user_id
-      WHERE al.company_id=$1 AND al.entity_type = ANY($2::text[])
+      WHERE al.company_id=$1 AND (al.entity_type = ANY($2::text[]) OR (al.entity_type='hr_settings' AND al.action = ANY($4::text[])))
       ORDER BY al.created_at DESC LIMIT $3`,
-    [companyId, ENTITY_TYPES, limit],
+    [companyId, ENTITY_TYPES, limit, [...HR_AUDIT_ACTIONS]],
   )).rows;
   const employeeOf = (d: Details) => (typeof d.employeeId === 'string' && UUID.test(d.employeeId) ? d.employeeId : null);
   const ids = new Set<string>();
@@ -114,11 +116,11 @@ export async function listHrAudit(pool: Pool, companyId: string, limit: number):
       currency: str(d.currencyCode) ?? ref?.currency ?? employee?.currency ?? null,
       before: num(d.previousWage) ?? num(d.previousBaseSalary) ?? num(before.amount),
       after: num(d.newWage) ?? num(d.newBaseSalary) ?? num(after.amount),
-      amount: num(d.amount) ?? num(d.totalNet) ?? paid ?? refunded ?? num(d.remaining && r.action === 'ADVANCE_SCHEDULE_CHANGED' ? d.remaining : null),
+      amount: num(d.amount) ?? num(d.totalNet) ?? paid ?? refunded ?? (r.action === 'PAYROLL_TRIAL_MONTH_CLOSED' ? num(d.total) : null) ?? num(d.remaining && r.action === 'ADVANCE_SCHEDULE_CHANGED' ? d.remaining : null),
       days: leave ? num(d.days) ?? num(d.remaining) : null,
       daysBefore: leave ? num(d.before) : null,
       daysAfter: leave ? num(d.after) : null,
-      period: num(d.periodMonth) && num(d.periodYear) ? `${num(d.periodMonth)}/${num(d.periodYear)}` : ref?.period ?? (leave && num(d.year) ? String(num(d.year)) : null),
+      period: num(d.periodMonth) && num(d.periodYear) ? `${num(d.periodMonth)}/${num(d.periodYear)}` : ref?.period ?? (r.action === 'PAYROLL_TRIAL_MONTH_CLOSED' && num(d.year) ? `${num(d.month)}/${num(d.year)}` : null) ?? (leave && num(d.year) ? String(num(d.year)) : null),
       date: day(d.date) ?? ref?.date ?? null,
       from: day(d.from),
       to: day(d.to),

@@ -58,5 +58,7 @@
   "months.9": "Eylül",
   "months.10": "Ekim",
   "months.11": "Kasım",
-  "months.12": "Aralık"
+  "months.12": "Aralık",
+  "sections.payrollTrial.title": "Excel ve Clotex karşılaştırması",
+  "sections.payrollTrial.desc": "Deneme ayları: çalışan farkları ve ay kapanışı"
 }

@@ -24,7 +24,7 @@ const NOTE_REQUIRED = new Set<PayrollLineItemKind>(['SALARY_ADJUSTMENT', 'SETTLE
 
 type Row = { key: string; kind: PayrollLineItemKind; amount: string; note: string; installmentId?: string | null };
 
-const isAddition = (k: PayrollLineItemKind) => ADDITION_KINDS.includes(k);
+const isAddition = (k: PayrollLineItemKind) => ADDITION_KINDS.includes(k) || k === 'ATTENDANCE_OVERTIME';
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 let seq = 0;
 const nextKey = () => `r${++seq}`;
@@ -38,6 +38,8 @@ type Props = {
   periodMonth: number;
   periodYear: number;
   line: PayrollRunLineDto;
+  /** C-105: الخادم يحسب الحضور والسلف والتقريب؛ هنا يُضاف ما عداها فقط. */
+  serverComputed?: boolean;
   onClose: () => void;
   /** يُستدعى بعد حفظ ناجح ليعيد الأب تحميل المسير. */
   onSaved: () => void;
@@ -47,11 +49,11 @@ type Props = {
  * TASK 011 (بشير): تفصيل بنود راتب موظف داخل مسير مسودة. المبالغ الجديدة تُضاف/تُخصم
  * فوق المستورد؛ والخادم يطرح أثر البنود القديمة قبل إضافة الجديدة فلا تكرار احتساب.
  */
-export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, periodYear, line, onClose, onSaved }) => {
+export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, periodYear, line, serverComputed = false, onClose, onSaved }) => {
   const { t } = useTranslation('salaries');
   const { showToast } = useToast();
   const [rows, setRows] = useState<Row[]>(() =>
-    (line.items ?? []).map((it) => ({
+    (line.items ?? []).filter((it) => !it.is_auto).map((it) => ({
       key: nextKey(),
       kind: it.kind,
       amount: String(it.amount),
@@ -59,6 +61,7 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
       installmentId: it.installment_id ?? null,
     })),
   );
+  const autoItems = (line.items ?? []).filter((it) => it.is_auto);
   const [dueInst, setDueInst] = useState<DueInstallmentDto[] | null>(null);
   const [prorBusy, setProrBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -235,8 +238,13 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
       if (isAddition(r.kind)) add += a;
       else ded += a;
     }
+    for (const it of line.items ?? []) {
+      if (!it.is_auto) continue;
+      if (isAddition(it.kind)) add += Number(it.amount);
+      else ded += Number(it.amount);
+    }
     return { add, ded };
-  }, [rows]);
+  }, [rows, line.items]);
 
   // الصافي المعروض = الحالي بعد استبدال البنود القديمة بالجديدة (نفس معادلة الخادم).
   const previousTotals = useMemo(() => {
@@ -296,6 +304,16 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
               {t('lineItems.importedWarning')}
             </p>
           )}
+          {serverComputed && (
+            <div className="space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3 text-xs text-slate-700" data-testid="auto-items">
+              <p className="font-bold text-indigo-900">بنود حسبها البرنامج من الحضور والسلف. لا تُعدَّل من هنا، ويُعاد حسابها عند الحفظ.</p>
+              {autoItems.length === 0 && <p>لا بنود محسوبة.</p>}
+              {autoItems.map((it, i) => (
+                <div key={it.id ?? i} className="flex justify-between gap-3"><span>{t(`lineItems.kind.${it.kind}`)}{it.note ? <span className="text-slate-500"> ({it.note})</span> : null}</span><b dir="ltr" className={isAddition(it.kind) ? 'text-emerald-700' : 'text-rose-700'}>{isAddition(it.kind) ? '+' : '-'}{money(Number(it.amount))}</b></div>
+              ))}
+            </div>
+          )}
+          {!serverComputed && (<>
           <button
             type="button"
             onClick={() => void fillFromAttendance()}
@@ -334,6 +352,8 @@ export const PayrollLineItemsModal: React.FC<Props> = ({ runId, periodMonth, per
               </div>
             )}
           </div>
+
+          </>)}
 
           <div className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
             <span className="text-xs font-bold text-slate-700">{t('lineItems.overtimeTitle')}</span>

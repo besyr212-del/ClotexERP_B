@@ -77,7 +77,7 @@ export function registerEgyptAttendanceRoutes(app: FastifyInstance) {
     const r = await addEgyptShifts(c.client, c.companyId);
     if (r.added.length) {
       await recomputeLate(c.client, c.companyId, { from: '2000-01-01', to: todayYmd() });
-      await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_EGYPT_SHIFTS_ADDED', entityType: 'attendance_shift_type', entityId: null, details: r });
+      await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_EGYPT_SHIFTS_ADDED', entityType: 'hr_settings', entityId: null, details: r });
     }
     return r;
   }));
@@ -103,7 +103,7 @@ export function registerEgyptAttendanceRoutes(app: FastifyInstance) {
        VALUES ($1,$2,$3::date,$4::time,$5::time,$5::time < $4::time,$6)
        ON CONFLICT (shift_type_id, effective_from) DO UPDATE SET start_time=EXCLUDED.start_time, end_time=EXCLUDED.end_time, crosses_midnight=EXCLUDED.crosses_midnight, created_by_user_id=EXCLUDED.created_by_user_id, created_at=now()`,
       [c.companyId, id, d.effectiveFrom, d.startTime, d.endTime, c.userId]);
-    await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_SHIFT_SCHEDULE_CHANGED', entityType: 'attendance_shift_type', entityId: id, details: { name, ...d } });
+    await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_SHIFT_SCHEDULE_CHANGED', entityType: 'hr_settings', entityId: id, details: { name, ...d } });
     return { recomputed: await recomputeLate(c.client, c.companyId, { from: d.effectiveFrom, to: '2100-12-31' }) };
   }));
 
@@ -121,7 +121,7 @@ export function registerEgyptAttendanceRoutes(app: FastifyInstance) {
     await c.client.query(
       `INSERT INTO attendance_shift_assignments (company_id, employee_id, shift_type_id, date_from, date_to, created_by_user_id)
        SELECT $1, x, $3, $4::date, $5::date, $6 FROM unnest($2::uuid[]) AS x`, [c.companyId, [...new Set(d.employeeIds)], d.shiftTypeId, d.from, d.to, c.userId]);
-    await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_SHIFT_ASSIGNED', entityType: 'attendance_shift_type', entityId: d.shiftTypeId, details: { name, from: d.from, to: d.to, employees: d.employeeIds.length } });
+    await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'ATTENDANCE_SHIFT_ASSIGNED', entityType: 'hr_settings', entityId: d.shiftTypeId, details: { name, from: d.from, to: d.to, employees: d.employeeIds.length } });
     await recomputeLate(c.client, c.companyId, { from: d.from, to: d.to, employeeIds: d.employeeIds });
     return { assigned: new Set(d.employeeIds).size };
   }));

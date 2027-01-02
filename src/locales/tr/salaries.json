@@ -65,7 +65,18 @@
       "LEAVE_BALANCE_MANUAL_ADDED": "İzin bakiyesi eklendi",
       "LEAVE_BALANCE_EDITED": "İzin bakiyesi düzenlendi",
       "WEEKLY_REST_EMPLOYEE_CHANGED": "Haftalık izin günü değiştirildi",
-      "OTHER": "Diğer işlem"
+      "OTHER": "Diğer işlem",
+      "HR_EGYPT_RULES_SAVED": "Maaş hesaplama kuralları değişti",
+      "HR_PAYDAY_SAVED": "Maaş ödeme günü değişti",
+      "HR_TRIAL_PERIOD_SAVED": "Deneme dönemi belirlendi",
+      "EMPLOYEE_DATED_AMOUNT_SET": "Çalışana tarihli tutar girildi",
+      "PAYROLL_RUN_RECALCULATED": "Maaş bordrosu yeniden hesaplandı",
+      "PAYROLL_TRIAL_MONTH_CLOSED": "Deneme ayı kapatıldı: Excel'den ödendi",
+      "ATTENDANCE_EGYPT_SHIFTS_ADDED": "Mısır vardiyaları eklendi",
+      "ATTENDANCE_SHIFT_SCHEDULE_CHANGED": "Vardiya saatleri tarihli değişti",
+      "ATTENDANCE_SHIFT_ASSIGNED": "Gruba vardiya atandı",
+      "ATTENDANCE_DAY_SHIFT_SET": "Günün vardiyası belirlendi",
+      "ATTENDANCE_SINGLE_PUNCH_CONFIRMED": "Tek basımlı gün onaylandı"
     },
     "by": "İşlemi yapan: {{name}}, {{at}}",
     "parts": {
@@ -301,7 +312,12 @@
       "OVERTIME": "Fazla mesai",
       "ATTENDANCE_OVERTIME": "Fazla mesai (devamdan)",
       "ADVANCE_INSTALLMENT": "Avans taksiti",
-      "SERVICE_PRORATION_DEDUCTION": "Hizmet süresi düzeltmesi"
+      "SERVICE_PRORATION_DEDUCTION": "Hizmet süresi düzeltmesi",
+      "ATTENDANCE_LATE_DEDUCTION": "Geç kalma kesintisi",
+      "ATTENDANCE_PERMISSION_DEDUCTION": "İzin kesintisi",
+      "SOCIAL_INSURANCE": "Sosyal sigorta",
+      "INCOME_TAX": "Gelir vergisi",
+      "ROUNDING_DIFF": "Yuvarlama farkı"
     },
     "groupAdditions": "Hak edişler",
     "groupDeductions": "Kesintiler",

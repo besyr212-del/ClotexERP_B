@@ -11,6 +11,9 @@ import { PayrollLineItemsModal } from '../components/hr/PayrollLineItemsModal';
 import { RunDisbursementModal } from '../components/hr/RunDisbursementModal';
 import { AdvanceScheduleModal } from '../components/hr/AdvanceScheduleModal';
 import { HrReviewSetting } from '../components/hr/HrReviewSetting';
+import { EgyptPayrollSettings } from '../components/hr/EgyptPayrollSettings';
+import { useEgyptRules } from '../hooks/useEgyptRules';
+import { isTrialMonth, recalculateRun } from '../lib/api/egyptPayrollApi';
 import { AdvancesPanel } from '../components/hr/AdvancesPanel';
 import { LeaveBalancesModal } from '../components/hr/LeaveBalancesModal';
 import {
@@ -134,6 +137,7 @@ export const Salaries = () => {
   const [printRunLines, setPrintRunLines] = useState<PayrollRunLineDto[]>([]);
   const [itemsEditLine, setItemsEditLine] = useState<PayrollRunLineDto | null>(null);
   const [leaveBalancesOpen, setLeaveBalancesOpen] = useState(false);
+  const [printRunServer, setPrintRunServer] = useState(false);
   const [printRunLoading, setPrintRunLoading] = useState(false);
   const [groupByField, setGroupByField] = useState<'department' | 'factory' | 'category'>('department');
   const [compareOpen, setCompareOpen] = useState(false);
@@ -199,6 +203,7 @@ export const Salaries = () => {
     try {
       const res = await getPayrollRunDetail(run.id);
       setPrintRunLines(res.data.lines);
+      setPrintRunServer(Boolean(res.data.server_computed));
     } catch {
       setPrintRunLines([]);
     } finally {
@@ -223,6 +228,7 @@ export const Salaries = () => {
       currencyCode: run.currency_code,
       detail: line.excel_detail,
       items: (line.items ?? []).map((it) => ({ kind: it.kind, amount: Number(it.amount), note: it.note })),
+      trial: runIsTrial(run),
     });
     openDocumentPrintWindow(html, `كشف راتب - ${line.employee_name}`);
   }
@@ -437,6 +443,13 @@ export const Salaries = () => {
     }
   };
 
+  const { rules: egyptRules, reload: reloadEgyptRules } = useEgyptRules();
+  const runIsTrial = (run: PayrollRunDto) => isTrialMonth(egyptRules, run.period_year, run.period_month);
+  const handleRecalculate = async (run: PayrollRunDto) => {
+    try { await recalculateRun(run.id); setError(null); await load(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'تعذّرت إعادة الحساب'); }
+  };
+
   const [cancelRun, setCancelRun] = useState<PayrollRunDto | null>(null);
 
   const handleConfirmRun = useCallback(async (run: PayrollRunDto) => {
@@ -622,7 +635,10 @@ export const Salaries = () => {
   };
 
   // من لا يملك صلاحية «صرف السلف» يقدّم طلباً فقط (بلا صندوق ولا حركة نقدية)؛ المالك يعتمد ويصرف.
-  const advanceRequestOnly = Boolean(advanceEmployee) && !hasPermission('advances.disburse');
+  // C-106: سلفة في شهر تجريبي تُسجَّل للحساب فقط، بلا صندوق.
+  const advanceTrial = Boolean(advanceEmployee) && isTrialMonth(egyptRules, Number(payDate.slice(0, 4)), Number(payDate.slice(5, 7)));
+  const advanceRequestOnly = Boolean(advanceEmployee) && (advanceTrial || !hasPermission('advances.disburse'));
+  const payTrial = Boolean(payEmployee) && Boolean(paySummary?.egypt?.trial);
   const payTargetCurrency = advanceEmployee?.currency_code || payEmployee?.currency_code || payRun?.currency_code || 'USD';
   const payTargetAmount = payEmployee ? Number(payEmployee.base_salary) : Number(payRun?.total_net || 0);
   const payTargetTitle = advanceEmployee ? t('payModal.titleAdvance') : payEmployee ? t('payModal.titleDeliver') : t('payModal.titleRun');
@@ -717,6 +733,8 @@ export const Salaries = () => {
 
       {error && <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 px-4 py-3 text-sm">{error}</div>}
 
+      <EgyptPayrollSettings canEdit={hasPermission('payroll.approve')} onChanged={() => void reloadEgyptRules()} />
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {(Object.entries(totalsByCurrency) as Array<[string, number]>).map(([currency, total]) => (
           <div key={currency} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -784,7 +802,13 @@ export const Salaries = () => {
                       خصم أقساط السلف المستحقة
                     </button>
                   )}
-                  {run.status === 'DRAFT' && hasPermission('payroll.approve') && (
+                  {run.status === 'DRAFT' && egyptRules && hasPermission('payroll.manage') && (
+                    <button type="button" onClick={() => void handleRecalculate(run)} title="يعيد حساب الرواتب من الحضور والسلف الآن" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                      إعادة الحساب
+                    </button>
+                  )}
+                  {runIsTrial(run) && <span className="rounded bg-violet-100 px-2 py-1 text-xs font-bold text-violet-800">تجريبي، للمقارنة فقط</span>}
+                  {run.status === 'DRAFT' && !runIsTrial(run) && hasPermission('payroll.approve') && (
                     <button
                       type="button"
                       onClick={() => void handleConfirmRun(run)}
@@ -1092,11 +1116,17 @@ export const Salaries = () => {
                       <div>الشامل/الأساسي: <strong className="font-mono">{paySummary.baseOrComprehensive.toFixed(2)} {paySummary.currencyCode}</strong></div>
                       <div>الخصومات: <strong className="font-mono text-rose-700">{paySummary.totalDeductions.toFixed(2)}</strong></div>
                       <div>الإضافي: <strong className="font-mono text-emerald-700">{paySummary.overtimeAmount.toFixed(2)}</strong></div>
+                      {(paySummary.transportAmount ?? 0) > 0 && <div>بدل الانتقال: <strong className="font-mono text-emerald-700">{paySummary.transportAmount!.toFixed(2)}</strong></div>}
+                      {(paySummary.roundingDiff ?? 0) > 0 && <div>فرق التقريب: <strong className="font-mono">{paySummary.roundingDiff!.toFixed(2)}</strong></div>}
                       <div>السلف المستحقة: <strong className="font-mono text-amber-700">{paySummary.dueAdvancesTotal.toFixed(2)}</strong></div>
                       <div>المدفوع سابقاً: <strong className="font-mono">{paySummary.alreadyPaid.toFixed(2)}</strong></div>
                       <div>الصافي المتبقي: <strong className="font-mono text-indigo-900">{paySummary.remainingPayable.toFixed(2)} {paySummary.currencyCode}</strong></div>
                     </div>
                   ) : null}
+                  {payTrial && <p role="alert" className="font-bold text-violet-800">شهر تجريبي: الراتب يُدفع من الإكسل، ولا يُدفع من هنا.</p>}
+                  {paySummary?.egypt && paySummary.egypt.shiftDecisions.length + paySummary.egypt.transport.unconfirmedSinglePunch.length > 0 && (
+                    <p role="alert" className="font-bold text-amber-800">في هذا الشهر {paySummary.egypt.shiftDecisions.length + paySummary.egypt.transport.unconfirmedSinglePunch.length} يوم بده قرار من صفحة الحضور.</p>
+                  )}
                 </div>
               )}
               <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-sm">
@@ -1139,7 +1169,7 @@ export const Salaries = () => {
                 </Field>
               ) : null}
               {advanceRequestOnly ? (
-                <p className="rounded-lg border border-sky-200 bg-sky-50 p-2 text-xs font-bold text-sky-800">سيُسجَّل طلب سلفة فقط، ولن تُنفَّذ أي حركة صندوق. يراجعه المراقب ويعتمده المالك ثم يصرفه.</p>
+                <p className="rounded-lg border border-sky-200 bg-sky-50 p-2 text-xs font-bold text-sky-800">{advanceTrial ? 'شهر تجريبي: تُسجَّل السلفة للحساب فقط، بلا صندوق ولا قيد. سجّل دفعها من شاشة المصروفات.' : 'سيُسجَّل طلب سلفة فقط، ولن تُنفَّذ أي حركة صندوق. يراجعه المراقب ويعتمده المالك ثم يصرفه.'}</p>
               ) : (
               <Field label={t('payModal.cashboxLabel')}>
                 <select value={payCashboxId} onChange={(e) => setPayCashboxId(e.target.value)} disabled={payModalLoading} className="w-full border border-slate-200 rounded-lg px-3 py-2.5 bg-white text-sm">
@@ -1165,8 +1195,8 @@ export const Salaries = () => {
               </Field>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={closePayModal} disabled={payModalLoading} className="px-4 py-2 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">{t('payModal.cancel')}</button>
-                <button type="button" disabled={payModalLoading || (!advanceRequestOnly && !payCashboxId)} onClick={() => void submitCashOut()} className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50">
-                  {payModalLoading ? t('payModal.registering') : advanceEmployee ? (advanceRequestOnly ? 'تقديم طلب سلفة' : t('payModal.confirmAdvance')) : t('payModal.confirmDelivery')}
+                <button type="button" disabled={payModalLoading || payTrial || (!advanceRequestOnly && !payCashboxId)} onClick={() => void submitCashOut()} className="px-4 py-2 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 disabled:opacity-50">
+                  {payModalLoading ? t('payModal.registering') : advanceEmployee ? (advanceTrial ? 'تسجيل سلفة تجريبية' : advanceRequestOnly ? 'تقديم طلب سلفة' : t('payModal.confirmAdvance')) : t('payModal.confirmDelivery')}
                 </button>
               </div>
             </div>
@@ -1313,6 +1343,7 @@ export const Salaries = () => {
           runId={printRun.id}
           periodMonth={printRun.period_month}
           periodYear={printRun.period_year}
+          serverComputed={printRunServer}
           line={itemsEditLine}
           onClose={() => setItemsEditLine(null)}
           onSaved={() => {

@@ -65,7 +65,18 @@
       "LEAVE_BALANCE_MANUAL_ADDED": "إضافة رصيد إجازة",
       "LEAVE_BALANCE_EDITED": "تعديل رصيد إجازة",
       "WEEKLY_REST_EMPLOYEE_CHANGED": "تغيير يوم الراحة الأسبوعية",
-      "OTHER": "عملية أخرى"
+      "OTHER": "عملية أخرى",
+      "HR_EGYPT_RULES_SAVED": "تغيير قواعد حساب الرواتب",
+      "HR_PAYDAY_SAVED": "تغيير يوم صرف الرواتب",
+      "HR_TRIAL_PERIOD_SAVED": "تحديد الفترة التجريبية",
+      "EMPLOYEE_DATED_AMOUNT_SET": "تحديد مبلغ دوري للموظف",
+      "PAYROLL_RUN_RECALCULATED": "إعادة حساب مسير رواتب",
+      "PAYROLL_TRIAL_MONTH_CLOSED": "قفل شهر تجريبي: دُفع من الإكسل",
+      "ATTENDANCE_EGYPT_SHIFTS_ADDED": "إضافة ورديات مصر",
+      "ATTENDANCE_SHIFT_SCHEDULE_CHANGED": "تغيير دوام وردية من تاريخ",
+      "ATTENDANCE_SHIFT_ASSIGNED": "تعيين وردية لمجموعة",
+      "ATTENDANCE_DAY_SHIFT_SET": "تحديد وردية يوم",
+      "ATTENDANCE_SINGLE_PUNCH_CONFIRMED": "تأكيد حضور يوم ببصمة واحدة"
     },
     "by": "نفّذها {{name}}، {{at}}",
     "parts": {
@@ -301,7 +312,12 @@
       "OVERTIME": "إضافي",
       "ATTENDANCE_OVERTIME": "إضافي (من الحضور)",
       "ADVANCE_INSTALLMENT": "قسط سلفة",
-      "SERVICE_PRORATION_DEDUCTION": "تسوية مدة الخدمة"
+      "SERVICE_PRORATION_DEDUCTION": "تسوية مدة الخدمة",
+      "ATTENDANCE_LATE_DEDUCTION": "خصم تأخير",
+      "ATTENDANCE_PERMISSION_DEDUCTION": "خصم إذن",
+      "SOCIAL_INSURANCE": "تأمينات اجتماعية",
+      "INCOME_TAX": "ضريبة دخل",
+      "ROUNDING_DIFF": "فرق تقريب"
     },
     "groupAdditions": "استحقاقات",
     "groupDeductions": "استقطاعات",

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, BarChart3, CalendarCheck, ClipboardCheck, Clock, FileText, Loader2, UserX, Users, Wallet } from 'lucide-react';
 import { fetchDailyAlerts, type AlertEmployee, type DailyAlerts } from '../../lib/api/hrInsightsApi';
 import { todayYmd } from '../../lib/businessDate';
+import { useEgyptRules } from '../../hooks/useEgyptRules';
 
 const today = () => todayYmd();
 
@@ -18,6 +19,8 @@ const ALERT_STYLE: Record<AlertKey, { tone: string; icon: React.ElementType }> =
 
 export const HrHome: React.FC = () => {
   const { t } = useTranslation('hrHub');
+  const { rules } = useEgyptRules();
+  const reminder = rules?.reminder ?? null;
   const [date, setDate] = useState(today());
   const [data, setData] = useState<DailyAlerts | null>(null);
   const [loading, setLoading] = useState(false);
@@ -45,6 +48,7 @@ export const HrHome: React.FC = () => {
     { to: '/hr/annual-reports', icon: BarChart3, key: 'annualReports' },
     { to: '/salaries', icon: Wallet, key: 'payroll' },
     { to: '/salaries/log', icon: FileText, key: 'payrollLog' },
+    ...(rules?.trialFrom ? [{ to: '/hr/payroll-trial', icon: ClipboardCheck, key: 'payrollTrial' }] : []),
   ];
 
   const renderList = (rows: AlertEmployee[], kind: AlertKey) => (
@@ -76,6 +80,13 @@ export const HrHome: React.FC = () => {
         <h1 className="text-2xl font-bold text-slate-900">{t('title')}</h1>
         <p className="text-sm text-slate-500">{t('subtitle')}</p>
       </div>
+
+      {reminder && reminder.daysLeft >= 0 && reminder.daysLeft <= 5 && (
+        <Link to="/salaries" className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900" data-testid="payday-reminder">
+          <Wallet className="h-5 w-5 shrink-0" />
+          {reminder.daysLeft === 0 ? 'اليوم موعد صرف رواتب' : `موعد صرف الرواتب ${reminder.daysLeft === 1 ? 'بكرا' : `بعد ${reminder.daysLeft} أيام`}، رواتب`} شهر {reminder.period}
+        </Link>
+      )}
 
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {sections.map(({ to, icon: Icon, key }) => (

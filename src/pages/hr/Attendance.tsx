@@ -1,6 +1,7 @@
 import { ShiftTypeForm, useShiftHours } from '../../components/hr/ShiftTypeForm';
 import { DateInput } from '../../components/common/DateInput';
 import { fmtDate } from '../../lib/dateFormat';
+import { AttendanceDecisionsPanel, EgyptShiftTools } from '../../components/hr/EgyptShiftPanels';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AttendanceStatusPanel } from '../../components/hr/AttendanceStatusPanel';
 import { EmployeeAttendanceSummary } from '../../components/hr/EmployeeAttendanceSummary';
@@ -294,6 +295,7 @@ function EditModal({
   const [checkIn, setCheckIn] = useState('');
   const [checkOut, setCheckOut] = useState('');
   const [late, setLate] = useState('0');
+  const [lateAuto, setLateAuto] = useState(false);
   const [permission, setPermission] = useState('0');
   const [dayType, setDayType] = useState<'WORK' | 'REST' | 'HOLIDAY'>('WORK');
   const [otDay, setOtDay] = useState('0');
@@ -309,6 +311,7 @@ function EditModal({
     setCheckIn(record.check_in_time?.slice(0, 5) || '');
     setCheckOut(record.check_out_time?.slice(0, 5) || '');
     setLate(record.late_minutes || '0');
+    setLateAuto(false);
     setPermission(record.permission_minutes || '0');
     setDayType(record.day_type);
     setOtDay(String(Number(record.ot_day_hours) || 0));
@@ -328,7 +331,9 @@ function EditModal({
       await updateAttendanceRecord(record.id, {
         checkInTime: checkIn ? `${checkIn}:00` : null,
         checkOutTime: checkOut ? `${checkOut}:00` : null,
-        lateMinutes: Number(late) || 0,
+        clearCheckIn: !checkIn && Boolean(record.check_in_time),
+        clearCheckOut: !checkOut && Boolean(record.check_out_time),
+        lateMinutes: lateAuto ? null : Number(late) || 0,
         permissionMinutes: Number(permission) || 0,
         dayType,
         otDayHours: Number(otDay) || 0,
@@ -370,7 +375,9 @@ function EditModal({
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-600">{t('editModal.late')}</label>
-              <input type="number" min="0" value={late} onChange={(e) => setLate(e.target.value)} className={`mt-1 ${inputCls}`} dir="ltr" />
+              <input type="number" min="0" value={late} disabled={lateAuto} onChange={(e) => setLate(e.target.value)} className={`mt-1 ${inputCls} disabled:bg-slate-100`} dir="ltr" />
+              {record.late_source === 'AUTO' && <p className="mt-1 text-xs text-slate-500">محسوب من الوردية{record.shift_name ? ` (${record.shift_name})` : ''}. تغييره يحتاج سبباً.</p>}
+              {record.late_source === 'MANUAL' && <label className="mt-1 flex items-center gap-2 text-xs font-bold text-slate-600"><input type="checkbox" checked={lateAuto} onChange={(e) => setLateAuto(e.target.checked)} className="h-4 w-4 accent-indigo-600" />ارجع لحساب البرنامج</label>}
             </div>
             <div>
               <label className="block text-xs font-bold text-slate-600">{t('editModal.permission')}</label>
@@ -399,7 +406,7 @@ function EditModal({
                   <input type="number" min={0} max={24} step={0.25} value={otH2} onChange={(e) => setOtH2(e.target.value)} className={`mt-1 ${inputCls}`} dir="ltr" />
                 </label>
               </div>
-              <label className="block text-xs font-bold text-slate-600">سبب التعديل (اختياري)</label>
+              <label className="block text-xs font-bold text-slate-600">{(!checkIn && record.check_in_time) || (!checkOut && record.check_out_time) ? 'سبب مسح الوقت (إلزامي)' : 'سبب التعديل (اختياري)'}</label>
               <input value={reason} onChange={(e) => setReason(e.target.value)} className={`mt-1 ${inputCls}`} />
             </div>
           </div>
@@ -423,7 +430,7 @@ function EditModal({
   );
 }
 
-function ShiftTypesPanel() {
+function ShiftTypesPanel({ employees, onChanged }: { employees: PayrollEmployeeDto[]; onChanged: () => void }) {
   const { t } = useTranslation('hrAttendance');
   const [open, setOpen] = useState(false);
   const [shiftTypes, setShiftTypes] = useState<ShiftTypeDto[]>([]);
@@ -460,6 +467,7 @@ function ShiftTypesPanel() {
             {shiftTypes.length === 0 && <li className="text-xs text-slate-400">{t('shiftTypes.empty')}</li>}
           </ul>
           <ShiftTypeForm onCreated={() => void load()} />
+          <EgyptShiftTools shifts={shiftTypes} employees={employees} onChanged={async () => { await load(); onChanged(); }} />
         </div>
       )}
     </div>
@@ -500,6 +508,14 @@ export function Attendance() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [employeeId, dateFrom, dateTo]);
 
+  // القرارات والورديات تتغير معاً بعد تعديل يوم أو استيراد ملف.
+  const [shiftTypes, setShiftTypes] = useState<ShiftTypeDto[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  useEffect(() => {
+    if (canManage) void listShiftTypes().then((r) => setShiftTypes(r.data)).catch(() => setShiftTypes([]));
+  }, [canManage, refreshKey]);
+  const changed = () => { setRefreshKey((k) => k + 1); void load(); };
+
   const employeeOptions = useMemo(() => employees, [employees]);
 
   return (
@@ -521,7 +537,8 @@ export function Attendance() {
         )}
       </div>
 
-      {canManage && <ShiftTypesPanel />}
+      {canManage && <ShiftTypesPanel employees={employees} onChanged={changed} />}
+      {canManage && <AttendanceDecisionsPanel shifts={shiftTypes} refreshKey={refreshKey} onChanged={() => void load()} />}
 
       {canManage && <AttendanceStatusPanel onChanged={() => void load()} />}
       {canManage && <EmployeeAttendanceSummary />}
@@ -580,7 +597,7 @@ export function Attendance() {
                   <td className="p-3">{r.check_in_time?.slice(0, 5) || '—'}</td>
                   <td className="p-3">{r.check_out_time?.slice(0, 5) || '—'}</td>
                   <td className="p-3 text-end">{Number(r.total_hours).toFixed(2)}</td>
-                  <td className="p-3 text-end">{Number(r.late_minutes).toFixed(0)}</td>
+                  <td className="p-3 text-end">{r.needs_shift_decision ? <span className="text-xs font-bold text-amber-700">بده قرار</span> : <>{Number(r.late_minutes).toFixed(0)}{r.late_source === 'MANUAL' && <span className="ms-1 text-xs text-slate-400">يدوي</span>}</>}</td>
                   <td className="p-3 text-end">{Number(r.permission_minutes).toFixed(0)}</td>
                   <td className="p-3">{r.is_weekly_rest && !r.status_code ? ((r.check_in_time || r.check_out_time) ? <span className="font-bold text-amber-700">عمل في يوم راحة أسبوعية</span> : <span className="font-bold text-sky-700">راحة أسبوعية</span>) : t(`dayType.${r.day_type}`)}</td>
                   <td className="p-3 text-xs">{attendanceStatusLabel(r.status_code)}</td>
@@ -603,8 +620,8 @@ export function Attendance() {
         )}
       </div>
 
-      <ImportModal canCreateEmployees={hasPermission('payroll.manage')} open={importOpen} onClose={() => setImportOpen(false)} onImported={() => void load()} />
-      <EditModal record={editingRecord} onClose={() => setEditingRecord(null)} onSaved={() => void load()} />
+      <ImportModal canCreateEmployees={hasPermission('payroll.manage')} open={importOpen} onClose={() => setImportOpen(false)} onImported={changed} />
+      <EditModal record={editingRecord} onClose={() => setEditingRecord(null)} onSaved={changed} />
     </div>
   );
 }

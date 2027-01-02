@@ -28,7 +28,8 @@ import { resolveLayout, DASHBOARD_WIDGETS } from './dashboardWidgets';
 const cu = (matrix: string[]) => ({ role: 'viewer', permMode: 'CUSTOM', permMatrix: matrix } as unknown as import('./api/authApi').AuthUser);
 
 test('catalog covers every static app screen (except login/platform/redirects/detail pages)', () => {
-  const EXCLUDED = new Set(['/login', '/platform', '/treasury', '/samples/work', '/purchases/receiving/receive']);
+  // /hr/payroll-trial لفرع مصر وحده، ويُفتح من صفحة الموارد البشرية ما دامت الفترة التجريبية محددة.
+  const EXCLUDED = new Set(['/hr/payroll-trial', '/login', '/platform', '/treasury', '/samples/work', '/purchases/receiving/receive']);
   const catalogPaths = new Set([...SCREEN_CATALOG, ...FILTER_PRESETS].map((c) => pathOnly(c.path)));
   const statics = [...app.matchAll(/<Route path="([^"]+)" element=\{<(?!Navigate)/g)].map((m) => '/' + m[1].replace(/^\//, '')).filter((p) => !p.includes(':') && !p.includes('*') && !EXCLUDED.has(p));
   const missing = statics.filter((p) => p !== '/' && !catalogPaths.has(p));

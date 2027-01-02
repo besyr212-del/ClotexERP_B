@@ -1840,6 +1840,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       [id, companyId],
     );
 
+    const monthRules = await loadMonthRules(pool, companyId, Number(run.rows[0].period_year), Number(run.rows[0].period_month));
+
     // TASK 011: بنود تفصيل كل سطر (مكافأة، مشتريات، تسويات…) — تُرفَق بكل سطر.
     const lineIds = lines.rows.map((l: { id: string }) => l.id);
     const itemsByLine = new Map<string, unknown[]>();
@@ -1867,7 +1869,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       return { ...l, cash_amount_effective: sp.cash, bank_amount_effective: sp.bank, items: itemsByLine.get(l.id) ?? [] };
     });
 
-    return reply.send({ ok: true, data: { ...run.rows[0], lines: linesWithItems } });
+    return reply.send({ ok: true, data: { ...run.rows[0], server_computed: monthRules.server, is_trial: monthRules.trial, lines: linesWithItems } });
   });
 
   /**

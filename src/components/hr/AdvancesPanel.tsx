@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   advanceAction, disburseAdvance, listAdvances, reverseAdvanceDisbursement, type AdvanceRequestDto,
 } from '../../lib/api/payrollApi';
+import { cancelTrialAdvance } from '../../lib/api/egyptPayrollApi';
 import { listCashboxes, type CashboxDto } from '../../lib/api/cashboxesApi';
 import { payrollBoxes, payrollRateNeeded } from '../../lib/hr/payrollBoxes';
 import { useDefaultCurrency } from '../../hooks/useDefaultCurrency';
@@ -50,6 +51,13 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
     setBusyId(a.id);
     try { await advanceAction(a.id, action); await load(); onChanged?.(); }
     catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر تنفيذ الإجراء' }); }
+    finally { setBusyId(null); }
+  };
+  const cancelTrial = async (a: AdvanceRequestDto) => {
+    if (!window.confirm(`إلغاء سلفة التجربة ${a.advance_no} لـ ${a.full_name}؟`)) return;
+    setBusyId(a.id);
+    try { await cancelTrialAdvance(a.id); await load(); onChanged?.(); }
+    catch (e) { showToast({ type: 'error', message: e instanceof Error ? e.message : 'تعذّر الإلغاء' }); }
     finally { setBusyId(null); }
   };
   const openDisburse = async (a: AdvanceRequestDto) => {
@@ -121,6 +129,7 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
                     {a.installment_count ? ` — ${t('advancesPanel.installmentsCount', { count: a.installment_count })}` : ''}
                   </span>
                   <span className={`ms-2 rounded px-2 py-0.5 text-[11px] font-bold ${cls}`}>{stLabel}</span>
+                  {a.is_trial && <span className="ms-1 rounded bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-800">تجريبية، بلا صندوق</span>}
                   <div className="text-[11px] text-slate-400">
                     {t('advancesPanel.requestedBy', { name: a.requested_by ?? '—' })}
                     {a.reviewed_by ? ` · ${t('advancesPanel.reviewedBy', { name: a.reviewed_by })}` : ''}
@@ -138,7 +147,10 @@ export const AdvancesPanel: React.FC<{ onChanged?: () => void }> = ({ onChanged 
                   {a.status === 'APPROVED' && has('advances.disburse') && (
                     <button type="button" disabled={busyId === a.id} onClick={() => void openDisburse(a)} className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white disabled:opacity-60">{t('advancesPanel.actions.disburse')}</button>
                   )}
-                  {a.status === 'DISBURSED' && has('advances.disburse') && (
+                  {a.is_trial && a.status === 'DISBURSED' && has('advances.edit') && (
+                    <button type="button" disabled={busyId === a.id} onClick={() => void cancelTrial(a)} className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 disabled:opacity-60">إلغاء سلفة التجربة</button>
+                  )}
+                  {!a.is_trial && a.status === 'DISBURSED' && has('advances.disburse') && (
                     <button
                       type="button"
                       disabled={busyId === a.id}

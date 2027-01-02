@@ -24,6 +24,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { EmployeeFinanceFields, emptyFinance, type FinanceFormState } from '../../components/hr/EmployeeFinanceFields';
 import { EmployeeLeaveLedgerPanel } from '../../components/hr/EmployeeLeaveLedgerModal';
 import { EmployeeRestDay } from '../../components/hr/EmployeeRestDay';
+import { EmployeeDatedAmounts } from '../../components/hr/EmployeeDatedAmounts';
 import { ShiftTypeDialog, useShiftHours } from '../../components/hr/ShiftTypeForm';
 import { WageChangeModal } from '../../components/hr/WageChangeModal';
 
@@ -606,6 +607,7 @@ export function Employees() {
                       {t('modal.recordWageChange')}
                     </button>
                   )}
+                  {editingId && <EmployeeDatedAmounts employeeId={editingId} currency={formCurrency} />}
                 </div>
                 <div className="md:col-span-3">
                   <Field label={t('modal.fields.notes')}>

@@ -58,5 +58,7 @@
   "months.9": "أيلول",
   "months.10": "تشرين الأول",
   "months.11": "تشرين الثاني",
-  "months.12": "كانون الأول"
+  "months.12": "كانون الأول",
+  "sections.payrollTrial.title": "مقارنة الإكسل وكلوتكس",
+  "sections.payrollTrial.desc": "الأشهر التجريبية: فروق كل موظف وقفل الشهر"
 }

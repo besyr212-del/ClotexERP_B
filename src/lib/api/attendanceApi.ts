@@ -26,6 +26,11 @@ export interface AttendanceRecordDto {
   edited_at: string | null;
   edit_reason: string | null;
   edited_by: string | null;
+  /** فرع مصر: التأخير محسوب من الوردية (AUTO) أو مكتوب يدوياً (MANUAL). */
+  late_source?: 'AUTO' | 'MANUAL' | null;
+  needs_shift_decision?: boolean;
+  shift_name?: string | null;
+  suggested_shift_name?: string | null;
 }
 
 export interface AttendanceImportResultDto {
@@ -112,7 +117,11 @@ export async function updateAttendanceRecord(
   payload: {
     checkInTime?: string | null;
     checkOutTime?: string | null;
-    lateMinutes?: number;
+    /** مسح وقت مسجّل يحتاج سبباً. */
+    clearCheckIn?: boolean;
+    clearCheckOut?: boolean;
+    /** null = أعد التأخير إلى حساب البرنامج. */
+    lateMinutes?: number | null;
     permissionMinutes?: number;
     dayType?: 'WORK' | 'REST' | 'HOLIDAY';
     otDayHours?: number;
@@ -227,6 +236,11 @@ export interface MonthDetailDto {
   halfPay: { days: number; deduction: number };
   leaveBalance: { annualEntitlement: number | null; usedBefore: number; usedThisMonth: number; remainingBefore: number | null; remainingAfter: number | null };
   totals: { totalDeductions: number; additions: number; remainingComprehensive: number; netEntitlement: number };
+  /** فرع مصر في شهر له قاعدة فقط. */
+  egypt?: {
+    trial: boolean; late: { graceMinutes: number; countedMinutes: number; deduction: number }; permission: { countedMinutes: number; deduction: number };
+    shiftDecisions: string[]; transport: { days: number; amount: number; unconfirmedSinglePunch: string[] }; socialInsurance: number; incomeTax: number;
+  };
 }
 
 export async function getMonthDetail(employeeId: string, year: number, month: number) {

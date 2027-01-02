@@ -242,6 +242,7 @@ import { ApprovalSettings } from './pages/ApprovalSettings';
 import { AccountingPeriodLock } from './pages/AccountingPeriodLock';
 import { Permissions } from './pages/Permissions';
 import { HrAnnualReports } from './pages/hr/HrAnnualReports';
+import { PayrollTrial } from './pages/hr/PayrollTrial';
 import { PayrollSalaryLog } from './pages/PayrollSalaryLog';
 import { ReportsCenter } from './pages/reports/ReportsCenter';
 import { Customers } from './pages/Customers';
@@ -393,6 +394,7 @@ const screenRoutes = (
     <Route path="approvals-center" element={<ApprovalSettings />} />
     <Route path="accounting-period-lock" element={<AccountingPeriodLock />} />
     <Route path="hr/annual-reports" element={<HrAnnualReports />} />
+    <Route path="hr/payroll-trial" element={<PayrollTrial />} />
     <Route path="hr/employees" element={<Employees />} />
     <Route path="hr/attendance" element={<Attendance />} />
     <Route path="hr/monthly-review" element={<MonthlyAttendanceReview />} />

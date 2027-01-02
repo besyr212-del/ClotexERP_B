@@ -48,6 +48,9 @@ export const MonthDetailModal: React.FC<{ employeeId: string; year: number; mont
               {d.wage.allowancesSource && d.wage.allowancesSource !== 'RECORD' && (
                 <div className="rounded-lg bg-amber-50 p-3 text-xs font-bold text-amber-800">{t(`allowancesSource.${d.wage.allowancesSource}`)}</div>
               )}
+              {d.egypt && d.egypt.shiftDecisions.length + d.egypt.transport.unconfirmedSinglePunch.length > 0 && (
+                <div className="rounded-lg bg-amber-50 p-3 text-xs font-bold text-amber-800">في هذا الشهر {d.egypt.shiftDecisions.length + d.egypt.transport.unconfirmedSinglePunch.length} يوم بده قرار من صفحة الحضور، ولم يُحسب فيها التأخير أو بدل الانتقال.</div>
+              )}
               <table className="w-full">
                 <tbody>
                   <Row k="مدة الخدمة في الشهر" v={`${d.service.serviceDays} من ${d.service.daysInMonth} يوم${d.service.fullMonth ? '' : ' (شهر جزئي)'}`} />
@@ -68,9 +71,14 @@ export const MonthDetailModal: React.FC<{ employeeId: string; year: number; mont
                   <Row k="خصم أجر أيام الغياب" v={`${money(d.absence.wageDeduction)} ${cur}`} />
                   <Row k="الجزاءات" v={`${money(d.absence.penaltyDeduction)} ${cur}`} />
                   <Row k={`خصم نصف الأجر (${d.halfPay.days} يوم)`} v={`${money(d.halfPay.deduction)} ${cur}`} />
+                  {d.egypt && <Row k={`خصم التأخير (${d.egypt.late.countedMinutes} دقيقة بعد سماح ${d.egypt.late.graceMinutes})`} v={`${money(d.egypt.late.deduction)} ${cur}`} />}
+                  {d.egypt && <Row k={`خصم الإذن (${d.egypt.permission.countedMinutes} دقيقة)`} v={`${money(d.egypt.permission.deduction)} ${cur}`} />}
                   <Row k="إجمالي الخصومات" v={`${money(d.totals.totalDeductions)} ${cur}`} strong />
                   <Row k="الأجر الشامل المتبقي بعد الخصومات" v={`${money(d.totals.remainingComprehensive)} ${cur}`} strong />
-                  <Row k="صافي الاستحقاق (المتبقي + الإضافي)" v={`${money(d.totals.netEntitlement)} ${cur}`} strong />
+                  {d.egypt && d.egypt.transport.amount > 0 && <Row k={`بدل الانتقال لليوم (${d.egypt.transport.days} يوم)`} v={`${money(d.egypt.transport.amount)} ${cur}`} />}
+                  {d.egypt && d.egypt.socialInsurance > 0 && <Row k="التأمينات الاجتماعية" v={`${money(d.egypt.socialInsurance)} ${cur}`} />}
+                  {d.egypt && d.egypt.incomeTax > 0 && <Row k="ضريبة الدخل" v={`${money(d.egypt.incomeTax)} ${cur}`} />}
+                  <Row k={d.egypt ? 'صافي الاستحقاق قبل السلف والتقريب' : 'صافي الاستحقاق (المتبقي + الإضافي)'} v={`${money(d.totals.netEntitlement)} ${cur}`} strong />
                 </tbody>
               </table>
               <div>

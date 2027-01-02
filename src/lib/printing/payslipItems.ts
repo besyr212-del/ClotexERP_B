@@ -18,6 +18,11 @@ const ITEM_LABELS_AR: Record<string, { label: string; sign: 1 | -1 }> = {
   ATTENDANCE_HALF_PAY_DEDUCTION: { label: 'خصم نصف أجر (إجازة مرضية/زواج)', sign: -1 },
   ADVANCE_INSTALLMENT: { label: 'قسط سلفة', sign: -1 },
   SERVICE_PRORATION_DEDUCTION: { label: 'تسوية مدة الخدمة', sign: -1 },
+  ATTENDANCE_LATE_DEDUCTION: { label: 'خصم تأخير', sign: -1 },
+  ATTENDANCE_PERMISSION_DEDUCTION: { label: 'خصم إذن', sign: -1 },
+  SOCIAL_INSURANCE: { label: 'تأمينات اجتماعية', sign: -1 },
+  INCOME_TAX: { label: 'ضريبة دخل', sign: -1 },
+  ROUNDING_DIFF: { label: 'فرق تقريب', sign: -1 },
 };
 
 function esc(s: unknown): string {

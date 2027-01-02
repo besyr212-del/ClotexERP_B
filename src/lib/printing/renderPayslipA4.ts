@@ -25,6 +25,8 @@ export type PayslipData = {
   detail?: Record<string, unknown> | null;
   /** TASK 011: بنود تفصيل الراتب (مكافأة، مشتريات، تسويات…) — تُعرض بجدول مستقل إن وُجدت. */
   items?: PayslipItem[] | null;
+  /** C-106: شهر تجريبي: علامة «تجريبي» على الورقة كلها. */
+  trial?: boolean;
 };
 
 
@@ -95,12 +97,14 @@ export function renderPayslipA4Html(data: PayslipData): string {
   .sign-table { width:100%; border-collapse:separate; border-spacing:12px 0; margin:22px -12px 0; width:calc(100% + 24px); }
   .sign-table td { width:50%; border:1px solid #ddd5ee; padding:8px 12px 12px; font-size:11px; font-weight:900; color:${NAVY}; vertical-align:top; }
   .sign-line { margin-top:26px; border-bottom:1px solid ${NAVY}; opacity:.7; }
+  .trial-mark { position:fixed; top:42%; left:0; right:0; text-align:center; transform:rotate(-28deg); font-size:110px; font-weight:900; color:#b91c1c; opacity:.16; pointer-events:none; z-index:5; }
   ${documentFooterStyles(NAVY, GOLD)}
 /* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
 /* A4 print margins: every page keeps the same margin (not only the first) */@page{margin:8mm 10mm}@media print{html,body{width:auto!important;max-width:none!important;min-height:0!important;height:auto!important}.page{width:auto!important;min-height:0!important;height:auto!important;padding:0!important;margin:0!important}}
 </style>
 </head>
 <body>
+  ${data.trial ? '<div class="trial-mark">تجريبي</div>' : ''}
   <div class="page">
     <div class="page-body">
       <div class="header">
