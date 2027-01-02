@@ -460,8 +460,10 @@ export async function cancelConfirmedVoucher(
   }
   if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, input.companyId, input.voucherId);
 
-  if (row.status === 'CONFIRMED' && row.cashbox_id) {
-    const existingLines = await loadVoucherConfirmationLines(client, input.companyId, input.voucherId);
+  const existingLines = row.status === 'CONFIRMED'
+    ? await loadVoucherConfirmationLines(client, input.companyId, input.voucherId)
+    : [];
+  if (row.status === 'CONFIRMED' && (row.cashbox_id || existingLines.length > 0)) {
     await applyVoucherCancellation(client, {
       companyId: input.companyId,
       voucherId: input.voucherId,
