@@ -92,7 +92,7 @@ export function itemsFromDetail(detail: MonthDetail): AutoItem[] {
   deduct('ATTENDANCE_HALF_PAY_DEDUCTION', detail.halfPay.deduction, `نصف أجر: ${detail.halfPay.days} يوم`);
   if (e) {
     deduct('ATTENDANCE_LATE_DEDUCTION', e.late.deduction, `تأخير ${e.late.countedMinutes} دقيقة`);
-    deduct('ATTENDANCE_PERMISSION_DEDUCTION', e.permission.deduction, `إذن ${e.permission.countedMinutes} دقيقة`);
+    deduct('ATTENDANCE_PERMISSION_DEDUCTION', e.permission.deduction, `إذن ${e.permission.countedMinutes} دقيقة${e.permission.freeMinutes > 0 ? ` بعد ${e.permission.freeMinutes} بلا خصم` : ''}`);
   }
   if (detail.overtime.totalAmount > 0) { items.push({ kind: 'ATTENDANCE_OVERTIME', amount: r2(detail.overtime.totalAmount), note: 'إضافي الشهر من سجل الحضور' }); left = r2(left + detail.overtime.totalAmount); }
   if (e) {

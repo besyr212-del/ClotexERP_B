@@ -30,12 +30,14 @@ export function registerEgyptPayrollRoutes(app: FastifyInstance) {
   app.put('/egypt/rules', auth, inTransaction('payroll.approve', z.object({
     effectiveFrom: ymd, lateEnabled: z.boolean(), lateGraceMinutes: z.number().int().min(0).max(120), roundingStep: z.number().positive().max(1000).nullable(),
     advanceCapPercent: z.number().positive().max(100).nullable().optional(), minWageAmount: z.number().positive().nullable().optional(),
+    freePermissionMinutes: z.number().int().min(0).max(6000).nullable().optional(),
   }), async (c, d) => {
-    // حد السلف والحد الأدنى لا يُمسحان حين لا يُرسَلان: يبقى الساري قبلهما.
+    // حد السلف والحد الأدنى والإذن المجاني لا تُمسح حين لا يُرسَلان: يبقى الساري قبلهما.
     const prior = (await loadEgyptSettings(c.client, c.companyId))?.versions.filter((v) => v.effectiveFrom <= d.effectiveFrom).at(-1);
     await saveRuleVersion(c.client, c.companyId, c.userId, {
       ...d, advanceCapPercent: d.advanceCapPercent !== undefined ? d.advanceCapPercent : prior?.advanceCapPercent ?? null,
       minWageAmount: d.minWageAmount !== undefined ? d.minWageAmount : prior?.minWageAmount ?? null,
+      freePermissionMinutes: d.freePermissionMinutes !== undefined ? d.freePermissionMinutes : prior?.freePermissionMinutes ?? null,
     });
     await insertAuditLog(c.client, { companyId: c.companyId, userId: c.userId, action: 'HR_EGYPT_RULES_SAVED', entityType: 'hr_settings', entityId: null, details: { ...d } });
     return { recomputed: await recomputeLate(c.client, c.companyId, { from: d.effectiveFrom, to: '2100-12-31' }) };

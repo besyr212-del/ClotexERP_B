@@ -19,6 +19,7 @@ export const EgyptPayrollSettings: React.FC<{ canEdit: boolean; onChanged?: () =
   const [from, setFrom] = useState(todayYmd().slice(0, 7));
   const [late, setLate] = useState(false);
   const [grace, setGrace] = useState('15');
+  const [freePermission, setFreePermission] = useState('240');
   const [step, setStep] = useState('');
   const [payday, setPayday] = useState('');
   const [trialFrom, setTrialFrom] = useState('');
@@ -29,6 +30,7 @@ export const EgyptPayrollSettings: React.FC<{ canEdit: boolean; onChanged?: () =
     const last = rules.versions[rules.versions.length - 1];
     setLate(last?.lateEnabled ?? false);
     setGrace(String(last?.lateGraceMinutes ?? 15));
+    setFreePermission(last ? String(last.freePermissionMinutes ?? '') : '240');
     setStep(last?.roundingStep ? String(last.roundingStep) : '');
     setPayday(rules.paydayDay ? String(rules.paydayDay) : '');
     setTrialFrom(rules.trialFrom?.slice(0, 7) ?? '');
@@ -44,6 +46,7 @@ export const EgyptPayrollSettings: React.FC<{ canEdit: boolean; onChanged?: () =
   };
   const spin = (key: string) => busy === key && <Loader2 className="h-4 w-4 animate-spin" />;
   const graceOk = /^\d+$/.test(grace) && Number(grace) <= 120;
+  const freeOk = freePermission === '' || (/^\d+$/.test(freePermission) && Number(freePermission) <= 6000);
   const stepOk = step === '' || Number(step) > 0;
 
   return (
@@ -55,9 +58,10 @@ export const EgyptPayrollSettings: React.FC<{ canEdit: boolean; onChanged?: () =
         <div className="space-y-5 border-t border-slate-200 p-4">
           <section className="space-y-3">
             <h4 className="font-black text-slate-900">التأخير والتقريب</h4>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <label className={labelCls}>تبدأ من شهر<input type="month" dir="ltr" value={from} disabled={!canEdit} onChange={(e) => setFrom(e.target.value)} className={inputCls} /></label>
               <label className={labelCls}>سماح التأخير (دقيقة)<input type="number" min={0} max={120} dir="ltr" value={grace} disabled={!canEdit || !late} onChange={(e) => setGrace(e.target.value)} className={inputCls} /></label>
+              <label className={labelCls}>إذن بلا خصم في الشهر (دقيقة)<input type="number" min={0} max={6000} dir="ltr" value={freePermission} disabled={!canEdit || !late} onChange={(e) => setFreePermission(e.target.value)} data-testid="egypt-free-permission" className={inputCls} /></label>
               <label className={labelCls}>تقريب الصافي لأقل
                 <select value={step} disabled={!canEdit} onChange={(e) => setStep(e.target.value)} className={inputCls}>
                   <option value="">بلا تقريب</option>
@@ -69,15 +73,15 @@ export const EgyptPayrollSettings: React.FC<{ canEdit: boolean; onChanged?: () =
               <input type="checkbox" checked={late} disabled={!canEdit} onChange={(e) => setLate(e.target.checked)} className="h-4 w-4 accent-indigo-600" />
               احسب التأخير من الوردية واخصمه من الراتب
             </label>
-            <p className="text-xs text-slate-500">التأخير حتى السماح لا يُخصم، وإن زاد عنه يُخصم كله. الأشهر قبل شهر البداية تبقى كما هي.</p>
+            <p className="text-xs text-slate-500">التأخير حتى السماح لا يُخصم، وإن زاد عنه يُخصم كله. الإذن (تأخير أو انصراف) يُخصم منه ما زاد عن الدقائق المكتوبة في الشهر كله، و240 دقيقة تعني 4 ساعات. الأشهر قبل شهر البداية تبقى كما هي.</p>
             {rules.versions.length > 0 && (
               <ul className="space-y-1 text-xs text-slate-600">
                 {rules.versions.map((v) => (
-                  <li key={v.effectiveFrom}><b dir="ltr">{v.effectiveFrom.slice(0, 7)}</b>: {v.lateEnabled ? `التأخير يُخصم بعد ${v.lateGraceMinutes} دقيقة` : 'بلا خصم تأخير'}، {v.roundingStep ? `تقريب لأقل ${v.roundingStep}` : 'بلا تقريب'}</li>
+                  <li key={v.effectiveFrom}><b dir="ltr">{v.effectiveFrom.slice(0, 7)}</b>: {v.lateEnabled ? `التأخير يُخصم بعد ${v.lateGraceMinutes} دقيقة، والإذن بلا خصم ${v.freePermissionMinutes ?? 0} دقيقة في الشهر` : 'بلا خصم تأخير'}، {v.roundingStep ? `تقريب لأقل ${v.roundingStep}` : 'بلا تقريب'}</li>
                 ))}
               </ul>
             )}
-            {canEdit && <button type="button" disabled={busy !== null || !from || !graceOk || !stepOk} className={btnCls} onClick={() => void run('rules', () => saveEgyptRules({ effectiveFrom: `${from}-01`, lateEnabled: late, lateGraceMinutes: Number(grace), roundingStep: step ? Number(step) : null }))}>{spin('rules')}حفظ القاعدة</button>}
+            {canEdit && <button type="button" disabled={busy !== null || !from || !graceOk || !freeOk || !stepOk} className={btnCls} onClick={() => void run('rules', () => saveEgyptRules({ effectiveFrom: `${from}-01`, lateEnabled: late, lateGraceMinutes: Number(grace), roundingStep: step ? Number(step) : null, freePermissionMinutes: freePermission === '' ? null : Number(freePermission) }))}>{spin('rules')}حفظ القاعدة</button>}
           </section>
 
           <section className="space-y-3 border-t border-slate-100 pt-4">

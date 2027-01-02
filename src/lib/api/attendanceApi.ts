@@ -240,7 +240,7 @@ export interface MonthDetailDto {
   totals: { totalDeductions: number; additions: number; remainingComprehensive: number; netEntitlement: number };
   /** فرع مصر في شهر له قاعدة فقط. */
   egypt?: {
-    trial: boolean; late: { graceMinutes: number; countedMinutes: number; deduction: number }; permission: { countedMinutes: number; deduction: number };
+    trial: boolean; late: { graceMinutes: number; countedMinutes: number; deduction: number }; permission: { usedMinutes?: number; freeMinutes?: number; countedMinutes: number; deduction: number };
     shiftDecisions: string[]; transport: { days: number; amount: number; unconfirmedSinglePunch: string[] }; socialInsurance: number; incomeTax: number;
   };
 }

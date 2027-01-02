@@ -46,6 +46,8 @@
   "editModal.checkOut": "وقت الانصراف",
   "editModal.late": "دقائق التأخير",
   "editModal.permission": "دقائق الإذن",
+  "editModal.permissionLeft": "باقي له {{minutes}} دقيقة بلا خصم هذا الشهر، من {{free}}",
+  "editModal.permissionOver": "زاد عن إذن الشهر ({{free}}) بـ {{minutes}} دقيقة، والزيادة تُخصم",
   "editModal.dayType": "نوع اليوم",
   "editModal.reason": "سبب التعديل (إلزامي)",
   "editModal.save": "حفظ",
