@@ -2117,9 +2117,10 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; calc_weight_kg: string | null; act_weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean }>(
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; calc_weight_kg: string | null; act_weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean; has_cuts: boolean }>(
     `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.calculated_weight_kg::text AS calc_weight_kg, fr.actual_weight_kg::text AS act_weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
-            fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code
+            fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code,
+            EXISTS (SELECT 1 FROM fabric_rolls ch WHERE ch.cut_from_roll_id = fr.id AND ch.company_id = fr.company_id) AS has_cuts
        FROM fabric_rolls fr
        JOIN fabric_items fi ON fi.id = fr.item_id
        LEFT JOIN fabric_colors fc ON fc.id = fr.color_id
@@ -2170,27 +2171,46 @@ async function syncExistingPurchaseRoll(
   const keptCode = keepItem ? commercialItemCode(roll.internal_code, roll.supplier_code) : '';
   if (!keepItem || !keepColor) await ensureFabricCategoryChain(client, companyId, keptCode ? roll.item_name : materialName, keptCode || designCode, colorName, colorCode, stage);
 
-  const prevLen = parseFloat(String(cur.rows[0].length_m));
+  const prevLen = parseFloat(String(roll.length_m));
+  const isKgLine = String(ln.unit || '').trim().toLowerCase() === 'kg';
+  const lineLengthM = isKgLine
+    ? (roll.entry_basis === 'WEIGHT' ? Math.max(0, Number.isFinite(qty) ? qty : 0) : prevLen)
+    : lengthM;
+  const lineActualWeight = isKgLine
+    ? (actualWeight ?? cleanOptionalPositive(qty))
+    : actualWeight;
+  const lineCalcWt = isKgLine && roll.entry_basis === 'WEIGHT'
+    ? null
+    : calcWeight(lineLengthM, widthCm, gsm);
+
   const lineQtyUntouched = Boolean(savedLine)
     && savedLine!.quantity != null
     && Math.abs(Number(savedLine!.quantity) - qty) <= EPS
     && String(savedLine!.unit || 'meter').trim().toLowerCase() === String(ln.unit || 'meter').trim().toLowerCase();
   const preservePhysicalRoll = lineQtyUntouched && (
-    Math.abs(lengthM - prevLen) > EPS
+    roll.has_cuts
+    || Math.abs(lineLengthM - prevLen) > EPS
     || roll.status !== 'AVAILABLE'
-    || (inv.warehouse_id != null && roll.warehouse_id !== inv.warehouse_id)
   );
-  const effectiveLengthM = preservePhysicalRoll ? prevLen : lengthM;
-  const effectiveCalcWt = preservePhysicalRoll ? (roll.calc_weight_kg == null ? null : Number(roll.calc_weight_kg)) : calcWt;
-  const effectiveActualWt = preservePhysicalRoll ? (roll.act_weight_kg == null ? null : Number(roll.act_weight_kg)) : actualWeight;
-  const effectiveWarehouseId = preservePhysicalRoll ? (roll.warehouse_id ?? targetWarehouseId) : targetWarehouseId;
-  const delta = preservePhysicalRoll ? 0 : round2(lengthM - prevLen);
+  const preserveTransferredWarehouse =
+    preservePhysicalRoll
+    || (inv.warehouse_id != null && roll.warehouse_id != null && roll.warehouse_id !== inv.warehouse_id);
+
+  const effectiveLengthM = preservePhysicalRoll ? prevLen : lineLengthM;
+  const effectiveCalcWt = preservePhysicalRoll ? (roll.calc_weight_kg == null ? null : Number(roll.calc_weight_kg)) : lineCalcWt;
+  const effectiveActualWt = preservePhysicalRoll ? (roll.act_weight_kg == null ? null : Number(roll.act_weight_kg)) : lineActualWeight;
+  const effectiveWarehouseId = preserveTransferredWarehouse ? (roll.warehouse_id ?? targetWarehouseId) : targetWarehouseId;
+  const delta = preservePhysicalRoll ? 0 : round2(lineLengthM - prevLen);
+
+  const measureForNewCost = preservePhysicalRoll
+    ? roll
+    : { entry_basis: roll.entry_basis, length_m: effectiveLengthM, weight_kg: effectiveActualWt ?? effectiveCalcWt };
 
   // توب يحمل السعر العام: سعر الفاتورة يحل محله إن أُدخل، وإلا بقي السعر العام
   const generalPriced = roll.general_base != null;
   if (generalPriced) {
     const price = Number(ln.unitPrice ?? 0);
-    const now = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, String(ln.unit || 'meter'), price) ?? price;
+    const now = rollUnitCostFromLinePrice(measureForNewCost, String(ln.unit || 'meter'), price) ?? price;
     if (now > 0) await replaceGeneralBase(client, companyId, rollId, now, nextCurrency, userId);
     const fresh = (await client.query<{ unit_cost: string | null; currency_code: string | null }>('SELECT unit_cost::text, currency_code FROM fabric_rolls WHERE id=$1 AND company_id=$2', [rollId, companyId])).rows[0];
     roll.unit_cost = fresh.unit_cost; roll.currency_code = fresh.currency_code;
@@ -2200,12 +2220,12 @@ async function syncExistingPurchaseRoll(
   const syncedCost = (): number | null => {
     const lineUnit = String(ln.unit || 'meter');
     const price = Number(ln.unitPrice ?? 0);
-    const now = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, lineUnit, price) ?? price;
+    const now = rollUnitCostFromLinePrice(measureForNewCost, lineUnit, price) ?? price;
     const current = roll.unit_cost == null ? null : Number(roll.unit_cost);
     const sameCurrency = !roll.currency_code || roll.currency_code.trim().toUpperCase() === nextCurrency.trim().toUpperCase();
     if (!savedLine || !sameCurrency) return now || null;
     const oldPrice = Number(savedLine.unit_cost);
-    const editedFrom = rollUnitCostFromLinePrice({ entry_basis: roll.entry_basis, length_m: lengthM, weight_kg: actualWeight ?? calcWt }, savedLine.unit, oldPrice) ?? oldPrice;
+    const editedFrom = rollUnitCostFromLinePrice(roll, savedLine.unit, oldPrice) ?? oldPrice;
     return (nextRollCost({ current, now, editedFrom, missed: roll.loaded ? [] : legacyCosts(current, oldPrice, editedFrom) }) ?? current) || null;
   };
 
