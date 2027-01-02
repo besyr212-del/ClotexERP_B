@@ -1,5 +1,6 @@
 import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
+import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { useStatementVoucherLinks } from '../../components/vouchers/InvoiceVoucherLink';
@@ -810,6 +811,12 @@ const SupplierStatementInner = () => {
     setPayCashboxId(def?.id ?? '');
   };
 
+  const branchPricing = useBranchPricingCurrency();
+  const paymentFormCurrency =
+    cashboxes.find((x) => x.id === payCashboxId)?.currency_code ||
+    branchPricing.currency ||
+    'USD';
+
   const submitSupplierPaymentOut = async () => {
     if (!selectedSupplierId) {
       showToast({ type: 'warning', message: t('toast.chooseSupplierFirst') });
@@ -1145,7 +1152,7 @@ const SupplierStatementInner = () => {
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <label className="block text-sm font-medium text-slate-700">{t('paymentModal.amountPaidLabel')}</label>
+                  <label data-testid="supplier-payment-amount-label" className="block text-sm font-medium text-slate-700">{t('paymentModal.amountPaidLabel', { currency: paymentFormCurrency })}</label>
                   <input
                     type="number"
                     min={0}

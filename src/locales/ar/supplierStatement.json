@@ -72,7 +72,7 @@
   "paymentModal.title": "سند دفع لمورد",
   "paymentModal.description": "تسجيل مبلغ دفعناه للمورد لتسوية جزء من ذمتنا الدائنة.",
   "paymentModal.supplierLabel": "المورد",
-  "paymentModal.amountPaidLabel": "المبلغ المدفوع ($)",
+  "paymentModal.amountPaidLabel": "المبلغ المدفوع ({{currency}})",
   "paymentModal.entryDateLabel": "تاريخ القيد",
   "paymentModal.cashboxFromLabel": "الصندوق / البنك المصروف منه",
   "paymentModal.chooseCashbox": "— اختر صندوقاً —",

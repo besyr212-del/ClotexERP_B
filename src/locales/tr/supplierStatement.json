@@ -72,7 +72,7 @@
   "paymentModal.title": "Tedarikçiye Ödeme Makbuzu",
   "paymentModal.description": "Alacak bakiyemizin bir kısmını kapatmak için tedarikçiye ödediğimiz tutarı kaydedin.",
   "paymentModal.supplierLabel": "Tedarikçi",
-  "paymentModal.amountPaidLabel": "Ödenen Tutar ($)",
+  "paymentModal.amountPaidLabel": "Ödenen Tutar ({{currency}})",
   "paymentModal.entryDateLabel": "Kayıt Tarihi",
   "paymentModal.cashboxFromLabel": "Ödemenin Yapıldığı Kasa / Banka",
   "paymentModal.chooseCashbox": "— Bir kasa seçin —",
