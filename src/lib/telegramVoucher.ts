@@ -3,6 +3,7 @@ import type { VoucherRow } from './api/vouchersApi';
 import { sendTelegramDocument } from './api/telegramApi';
 import { buildVoucherFileName } from './printing/documentFileNames';
 import { buildTelegramVoucherHtml } from './printing/telegramDocumentHtml';
+import { voucherAccountsSummary, voucherPaymentMethodLabel } from './vouchers/voucherMethodDisplay';
 import i18n from '../i18n/config';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
@@ -17,6 +18,7 @@ export interface TelegramVoucherPayload {
   amount: number;
   currency?: string;
   cashboxName?: string;
+  paymentMethodLabel?: string;
   description?: string | null;
 }
 
@@ -30,6 +32,7 @@ export function formatTelegramVoucherMessage(payload: TelegramVoucherPayload): s
     t('telegramVoucher.dateLine', { date: payload.voucherDate }),
     t('telegramVoucher.partyLine', { party: payload.partyName }),
     t('telegramVoucher.amountLine', { amount: money(payload.amount, payload.currency) }),
+    ...(payload.paymentMethodLabel ? [t('telegramVoucher.methodLine', { method: payload.paymentMethodLabel })] : []),
     t('telegramVoucher.cashboxLine', { cashbox: payload.cashboxName || '-' }),
     t('telegramVoucher.statementLine', { statement: payload.description || '-' }),
     t('telegramVoucher.pdfAttachedFromBrand', { brand: BRAND.name }),
@@ -57,7 +60,8 @@ export async function sendTelegramVoucherFromRow(voucher: VoucherRow): Promise<v
     partyName: voucher.party_name,
     amount: Number(voucher.amount) || 0,
     currency: voucher.currency_code,
-    cashboxName: voucher.cashbox_name ?? undefined,
+    cashboxName: voucherAccountsSummary(voucher) || voucher.cashbox_name || undefined,
+    paymentMethodLabel: voucherPaymentMethodLabel(voucher),
     description: voucher.description,
   };
   const message = formatTelegramVoucherMessage(payload);
