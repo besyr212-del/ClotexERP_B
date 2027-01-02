@@ -37,7 +37,7 @@ export async function getWarehouseHome(db: Db, u: JwtPayload) {
   const waiting = {
     // بلا فلتر مستودع عن قصد. يُستعمل $2 شكلياً ليبقى ترقيم المعاملات واحداً.
     reservationRequests: can('inventory.reservations') ? await queue(
-      `SELECT r.id, r.qty::float AS qty, r.note, r.requested_at::text AS at, o.id AS "orderId", o.order_no AS "orderNo", c.name AS "customerName", l.id AS "lineId",
+      `SELECT r.id, r.qty::float AS qty, r.note, r.requested_at::text AS at, o.id AS "orderId", o.order_no AS "orderNo", c.id AS "customerId", c.name AS "customerName", l.id AS "lineId",
               l.material_name AS "materialName", l.color_name AS "colorName", l.unit_type AS unit, COALESCE(us.full_name, us.username) AS by
          FROM order_reservation_requests r JOIN customer_orders o ON o.id=r.order_id AND o.company_id=r.company_id JOIN customers c ON c.id=o.customer_id AND c.company_id=r.company_id
          JOIN customer_order_lines l ON l.id=r.line_id AND l.company_id=r.company_id LEFT JOIN users us ON us.id=r.requested_by
