@@ -6,12 +6,16 @@
   },
   "loading": "جاري التحميل...",
   "notFound": "السند غير موجود",
+  "multiMethods": "متعدد الوسائل",
+  "checksCount": "شيكات ({{count}})",
+  "accountsTwo": "حسابان",
+  "accountsCount": "{{count}} حسابات",
   "error": {
     "loadFailed": "تعذر تحميل السند"
   },
   "toast": {
-    "confirmSuccess": "تم ترحيل السند بنجاح",
-    "confirmError": "تعذر ترحيل السند",
+    "confirmSuccess": "تم تثبيت السند بنجاح",
+    "confirmError": "تعذر تثبيت السند",
     "cancelSuccess": "تم إلغاء السند بنجاح",
     "cancelError": "تعذر إلغاء السند",
     "telegramSent": "تم إرسال السند إلى تيليغرام.",
@@ -19,17 +23,19 @@
   },
   "header": {
     "voucherNoLabel": "رقم السند",
-    "print": "طباعة / PDF",
-    "sendTelegram": "إرسال تيليغرام",
-    "confirm": "ترحيل",
+    "print": "طباعة",
+    "export": "تصدير",
+    "sendTelegram": "تيليغرام",
+    "confirm": "تثبيت",
     "cancel": "إلغاء",
     "auditLog": "سجل العمليات",
     "edit": "تعديل",
-    "cancelDraft": "إلغاء المسودة"
+    "cancelDraft": "إلغاء المسودة",
+    "total": "إجمالي السند"
   },
   "type": {
-    "receipt": "قبض",
-    "payment": "صرف"
+    "receipt": "سند قبض",
+    "payment": "سند صرف"
   },
   "partyType": {
     "customer": "عميل",
@@ -47,8 +53,20 @@
   },
   "status": {
     "draft": "مسودة",
-    "confirmed": "مُرحل",
+    "confirmed": "مثبت",
     "cancelled": "ملغى"
+  },
+  "means": {
+    "title": "وسائل الدفع",
+    "colMethod": "الوسيلة",
+    "colAccountIn": "الحساب المستلم",
+    "colAccountOut": "الحساب الدافع",
+    "colAmount": "المبلغ والعملة",
+    "colRef": "المرجع",
+    "colDate": "تاريخ العملية",
+    "total": "الإجمالي",
+    "viewReceipt": "صورة الإيصال",
+    "checkRef": "شيك {{no}}"
   },
   "basic": {
     "title": "بيانات أساسية",
@@ -56,8 +74,10 @@
     "date": "التاريخ",
     "amount": "المبلغ",
     "exchangeRate": "سعر الصرف مقابل الدولار",
-    "amountUsd": "المبلغ بالدولار",
-    "paymentMethod": "طريقة الدفع"
+    "amountUsd": "المعادل بالدولار",
+    "paymentMethod": "وسيلة الدفع",
+    "convertedAmount": "تحويل العملة الاختياري",
+    "convertedRate": "بسعر {{rate}}"
   },
   "party": {
     "title": "الجهة والصندوق",
@@ -68,11 +88,26 @@
     "cashboxCode": "كود الصندوق",
     "checksPortfolio": "حافظة الشيكات"
   },
+  "balance": {
+    "recordedTitle": "رصيد الطرف وقت التسجيل",
+    "draftTitle": "رصيد الطرف المتوقع",
+    "before": "قبل السند",
+    "after": "بعد السند",
+    "nowTitle": "الرصيد الآن",
+    "draftNow": "الآن",
+    "afterConfirm": "بعد التثبيت",
+    "cancelledOn": "أُلغي بتاريخ {{date}}",
+    "cancelledNoDate": "سند ملغى",
+    "settled": "مسدَّد"
+  },
   "notes": {
-    "title": "البيان والملاحظات",
+    "title": "البيان والملاحظات والارتباط",
     "description": "البيان",
-    "notes": "ملاحظات",
-    "reference": "مرجع"
+    "notes": "الملاحظات",
+    "reference": "المستند المرتبط",
+    "attachments": "المرفقات",
+    "receiptAttachment": "إيصال البند {{index}}",
+    "openInvoice": "فتح الفاتورة"
   },
   "reference": {
     "SALE_INVOICE": "فاتورة بيع",
@@ -89,10 +124,15 @@
     "title": "الشيكات",
     "no": "رقم الشيك",
     "bank": "البنك",
+    "drawer": "الساحب",
+    "beneficiary": "المستفيد",
     "amount": "المبلغ",
     "due": "الاستحقاق",
-    "status": "الحالة",
-    "pending": "بانتظار ترحيل السند"
+    "status": "الحالة الحالية",
+    "pending": "يُستلم عند التثبيت",
+    "viewImage": "صورة الشيك",
+    "savedDraftImage": "صورة الشيك مرفقة",
+    "openInVault": "فتح في خزينة الشيكات"
   },
   "correction": {
     "correct": "تصحيح",
@@ -100,5 +140,8 @@
     "correctReceiptCheck": "سند القبض الذي فيه شيك لا يُصحَّح من هنا: الشيك الملغى يبقى رقمه محجوزاً. ألغِ السند وسجّل البديل يدوياً.",
     "correctsLink": "سند تصحيح للسند الملغى",
     "correctedByLink": "صُحِّح بالسند"
+  },
+  "imageModal": {
+    "close": "إغلاق"
   }
 }

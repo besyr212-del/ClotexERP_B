@@ -6,6 +6,10 @@
   },
   "loading": "Yükleniyor...",
   "notFound": "Fiş bulunamadı",
+  "multiMethods": "Çoklu yöntem",
+  "checksCount": "Çekler ({{count}})",
+  "accountsTwo": "2 hesap",
+  "accountsCount": "{{count}} hesap",
   "error": {
     "loadFailed": "Fiş yüklenemedi"
   },
@@ -19,17 +23,19 @@
   },
   "header": {
     "voucherNoLabel": "Fiş no",
-    "print": "Yazdır / PDF",
-    "sendTelegram": "Telegram'a gönder",
+    "print": "Yazdır",
+    "export": "Dışa aktar",
+    "sendTelegram": "Telegram",
     "confirm": "Onayla",
     "cancel": "İptal et",
     "auditLog": "İşlem Kaydı",
     "edit": "Düzenle",
-    "cancelDraft": "Taslağı iptal et"
+    "cancelDraft": "Taslağı iptal et",
+    "total": "Fiş toplamı"
   },
   "type": {
-    "receipt": "Tahsilat",
-    "payment": "Ödeme"
+    "receipt": "Tahsilat fişi",
+    "payment": "Ödeme fişi"
   },
   "partyType": {
     "customer": "Müşteri",
@@ -50,14 +56,28 @@
     "confirmed": "Onaylandı",
     "cancelled": "İptal edildi"
   },
+  "means": {
+    "title": "Ödeme yöntemleri",
+    "colMethod": "Yöntem",
+    "colAccountIn": "Alan hesap",
+    "colAccountOut": "Ödeyen hesap",
+    "colAmount": "Tutar ve para birimi",
+    "colRef": "Referans",
+    "colDate": "İşlem tarihi",
+    "total": "Toplam",
+    "viewReceipt": "Dekont resmi",
+    "checkRef": "Çek {{no}}"
+  },
   "basic": {
     "title": "Temel bilgiler",
     "type": "Tür",
     "date": "Tarih",
     "amount": "Tutar",
     "exchangeRate": "USD kuru",
-    "amountUsd": "USD tutarı",
-    "paymentMethod": "Ödeme yöntemi"
+    "amountUsd": "USD karşılığı",
+    "paymentMethod": "Ödeme yöntemi",
+    "convertedAmount": "İsteğe bağlı döviz çevrimi",
+    "convertedRate": "{{rate}} kuruyla"
   },
   "party": {
     "title": "Taraf ve kasa",
@@ -68,11 +88,26 @@
     "cashboxCode": "Kasa kodu",
     "checksPortfolio": "Çek Kasası"
   },
+  "balance": {
+    "recordedTitle": "Kayıt anındaki taraf bakiyesi",
+    "draftTitle": "Beklenen taraf bakiyesi",
+    "before": "Makbuzdan önce",
+    "after": "Makbuzdan sonra",
+    "nowTitle": "Güncel bakiye",
+    "draftNow": "Şu an",
+    "afterConfirm": "Onaydan sonra",
+    "cancelledOn": "{{date}} tarihinde iptal edildi",
+    "cancelledNoDate": "İptal edilen fiş",
+    "settled": "Kapalı"
+  },
   "notes": {
-    "title": "Açıklama ve notlar",
+    "title": "Açıklama, notlar ve bağlantılar",
     "description": "Açıklama",
     "notes": "Notlar",
-    "reference": "Referans"
+    "reference": "Bağlı belge",
+    "attachments": "Ekler",
+    "receiptAttachment": "Satır {{index}} dekontu",
+    "openInvoice": "Faturayı aç"
   },
   "reference": {
     "SALE_INVOICE": "Satış faturası",
@@ -89,10 +124,15 @@
     "title": "Çekler",
     "no": "Çek no",
     "bank": "Banka",
+    "drawer": "Keşideci",
+    "beneficiary": "Lehtar",
     "amount": "Tutar",
     "due": "Vade",
-    "status": "Durum",
-    "pending": "Fiş onayı bekleniyor"
+    "status": "Güncel durum",
+    "pending": "Onayda teslim alınır",
+    "viewImage": "Çek resmi",
+    "savedDraftImage": "Çek resmi ekli",
+    "openInVault": "Çek kasasında aç"
   },
   "correction": {
     "correct": "Düzelt",
@@ -100,5 +140,8 @@
     "correctReceiptCheck": "İçinde çek olan tahsilat makbuzu buradan düzeltilemez: iptal edilen çekin numarası ayrılmış kalır. Makbuzu iptal edip yenisini elle kaydedin.",
     "correctsLink": "Şu iptal edilen makbuzun düzeltmesi:",
     "correctedByLink": "Şu makbuzla düzeltildi:"
+  },
+  "imageModal": {
+    "close": "Kapat"
   }
 }

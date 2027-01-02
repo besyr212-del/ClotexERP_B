@@ -69,6 +69,7 @@ export interface VoucherRow {
   currency_code: string;
   exchange_rate_to_usd?: string;
   amount_usd?: string;
+  usd_converted?: boolean;
   convert_to_currency_code?: string | null;
   convert_rate?: string | null;
   converted_amount?: string | null;
