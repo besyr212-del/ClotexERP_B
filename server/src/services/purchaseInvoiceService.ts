@@ -2193,7 +2193,7 @@ async function syncExistingPurchaseRoll(
     : lengthM;
   // الشاشة تعرض وزن الاستلام وتعيد إرساله: توب خرج منه شيء لا يُكتب عليه ذلك الوزن، بل وزنه هو بنسبة الطول الجديد.
   const shownWeightUntouched = !isKgLine && roll.entry_basis !== 'WEIGHT' && Number(roll.consumed) > EPS && prevLen > 0 && actualWeight != null
-    && [roll.received_kg, roll.weight_kg].some((w) => w != null && Math.abs(Number(w) - actualWeight) < 0.006);
+    && [roll.received_kg, roll.weight_kg, saved.weightKg ?? saved.weight].some((w) => w != null && w !== '' && Math.abs(Number(w) - actualWeight) < 0.006);
   const ownWeight = roll.act_weight_kg == null ? null : cleanOptionalPositive(Math.round(Number(roll.act_weight_kg) * lineLengthM / prevLen * 1000) / 1000);
   const lineActualWeight = isKgLine
     ? (actualWeight ?? cleanOptionalPositive(qty))
