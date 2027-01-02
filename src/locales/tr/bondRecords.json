@@ -1,6 +1,6 @@
 {
   "title": "Fiş Kayıtları",
-  "subtitle": "Veritabanındaki tahsilat ve ödeme fişleri",
+  "subtitle": "Kasa, ödeme yöntemi ve çek numarasına göre filtrelenebilir tahsilat ve ödeme fişleri",
   "error": {
     "loadFailed": "Fişler yüklenemedi"
   },
@@ -18,11 +18,15 @@
     "cancelled": "İptal edildi"
   },
   "filters": {
-    "searchPlaceholder": "Fiş no, taraf veya açıklamaya göre ara...",
+    "searchPlaceholder": "Fiş no, taraf, çek no, referans veya açıklamaya göre ara...",
     "typeFilterTitle": "Fiş türüne göre filtrele",
     "allBonds": "Tüm fişler",
     "receiptOnly": "Yalnızca tahsilat fişleri",
     "paymentOnly": "Yalnızca ödeme fişleri",
+    "paymentMethodLabel": "Ödeme yöntemi",
+    "allMethods": "Tüm yöntemler",
+    "cashboxLabel": "Kasa / Hesap",
+    "allCashboxes": "Tüm kasalar",
     "advancedFilter": "Gelişmiş filtre",
     "statusLabel": "Durum",
     "purposeLabel": "Amaç",
@@ -31,6 +35,8 @@
     "partyCustomer": "Müşteri",
     "partySupplier": "Tedarikçi",
     "partyPartner": "Ortaklar ve Finansman",
+    "partyEmployee": "Çalışan",
+    "partyGlAccount": "Muhasebe Hesabı",
     "partyOther": "Diğer",
     "dateFrom": "Başlangıç tarihi",
     "dateTo": "Bitiş tarihi",
@@ -40,10 +46,11 @@
     "voucherNo": "Fiş no",
     "type": "Tür",
     "date": "Tarih",
-    "amount": "Tutar",
+    "amount": "Toplam",
     "party": "Taraf",
+    "paymentMethod": "Ödeme yöntemi",
     "purpose": "Amaç",
-    "cashbox": "Kasa",
+    "cashbox": "Hesap / Kasa",
     "description": "Açıklama",
     "status": "Durum",
     "actions": "İşlemler",
@@ -53,5 +60,11 @@
     "printBond": "Fişi yazdır",
     "print": "Yazdır",
     "telegram": "Telegram"
+  },
+  "pagination": {
+    "totalCount": "Toplam: {{count}} fiş",
+    "pageIndicator": "Sayfa {{page}} / {{totalPages}}",
+    "prev": "Önceki",
+    "next": "Sonraki"
   }
 }

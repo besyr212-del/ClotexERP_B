@@ -97,6 +97,7 @@ export async function listVouchers(params: {
   type?: VoucherType;
   status?: VoucherStatus;
   cashboxId?: string;
+  paymentMethod?: string;
   partyType?: string;
   partyId?: string;
   purpose?: VoucherPurpose | string;
@@ -110,6 +111,7 @@ export async function listVouchers(params: {
   if (params.type) q.set('type', params.type);
   if (params.status) q.set('status', params.status);
   if (params.cashboxId) q.set('cashboxId', params.cashboxId);
+  if (params.paymentMethod) q.set('paymentMethod', params.paymentMethod);
   if (params.partyType) q.set('partyType', params.partyType);
   if (params.partyId) q.set('partyId', params.partyId);
   if (params.purpose) q.set('purpose', params.purpose);
