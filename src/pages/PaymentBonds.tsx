@@ -1,5 +1,6 @@
 import { pickList, useFreshPickLists } from '../lib/pickLists';
-import { listPartnerAccounts, type PartnerAccount } from '../lib/api/partnerAccountsApi';
+import { listPartnerAccounts } from '../lib/api/partnerAccountsApi';
+import { usePartnerPickList } from '../lib/usePartnerPickList';
 import { fmtDate } from '../lib/dateFormat';
 import { DateInput } from '../components/common/DateInput';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -92,12 +93,8 @@ export const PaymentBonds = () => {
   const skipPartyResetRef = useRef(false);
   /** النوع الذي يخصّه الطرف المختار: يُفرَّغ الطرف فقط حين يتغيّر النوع. */
   const partyKindRef = useRef<PartyKind>('SUPPLIER');
-  const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccount[]>([]);
-  useEffect(() => {
-    // قد لا يملك المستخدم صلاحية الشركاء: يبقى الخيار فارغاً بلا إزعاج
-    void listPartnerAccounts({ active: 'true' }).then((r) => setPartnerAccounts(r.data)).catch(() => setPartnerAccounts([]));
-  }, []);
   const [partyId, setPartyId] = useState(presetSupplierId);
+  const [partnerAccounts, setPartnerAccounts] = usePartnerPickList(partyKind === 'PARTNER' ? partyId : '');
   const [glName, setGlName] = useState('');
   const [glType, setGlType] = useState('');
   const [glOp, setGlOp] = useState('');
@@ -247,10 +244,11 @@ export const PaymentBonds = () => {
     })();
   }, []);
   // صندوق أو طرف أو شيك أُضيف من تبويب أو جهاز آخر: تتجدد القوائم وحدها، وأسعار الصرف تبقى كما فُتح بها السند
-  useFreshPickLists(['treasury', 'customers', 'suppliers'], [
+  useFreshPickLists(['treasury', 'accounts', 'customers', 'suppliers'], [
     pickList({ rows: cashboxes, load: async () => (await listCashboxes({ active: true })).data, apply: setCashboxes, selected: [cashboxId, ...splitLines.map((l) => l.cashboxId)] }),
     pickList({ rows: suppliers, load: async () => (await listSuppliers({ pageSize: 500 })).data, apply: setSuppliers, selected: [partyId] }),
     pickList({ rows: customers, load: async () => (await listCustomers({ pageSize: 500 })).data, apply: setCustomers, selected: [partyId] }),
+    pickList({ rows: partnerAccounts, load: async () => (await listPartnerAccounts({ active: 'true' })).data, apply: setPartnerAccounts, selected: partyKind === 'PARTNER' ? [partyId] : [] }),
     pickList({
       rows: availableChecks, load: async () => (await listChecks({ status: 'RECEIVED', sortBy: 'dueDate', pageSize: 200 })).rows, apply: setAvailableChecks,
       selected: splitLines.map((l) => l.checkId), label: (c) => c.check_no,
