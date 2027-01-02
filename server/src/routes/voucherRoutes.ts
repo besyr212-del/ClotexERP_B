@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type { PoolClient } from 'pg';
 import { assertFreshVersion } from '../services/realtimeSync.js';
@@ -15,7 +16,6 @@ import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
   applyVoucherCancellation,
   applyVoucherConfirmation,
-  assertPaymentChecksStillOut,
   loadVoucherConfirmationLines,
 } from '../services/voucherCashboxService.js';
 import {
@@ -26,7 +26,9 @@ import {
   applySaleInvoiceReceiptOnVoucherConfirm,
   validateSaleInvoiceReceiptVoucher,
 } from '../services/salesInvoiceService.js';
-import { assertNoCheckOnInvoiceLink, listOpenPartyInvoices, releaseInvoicePaymentOnVoucherCancel } from '../services/voucherInvoiceLink.js';
+import { assertNoCheckOnInvoiceLink, listOpenPartyInvoices, lockInvoiceBeforeVoucher, releaseInvoicePaymentOnVoucherCancel } from '../services/voucherInvoiceLink.js';
+import { lockVoucherAccounts, lockVoucherParty, saveVoucherBalanceSnapshot, voucherPartyBalance } from '../services/voucherBalanceSnapshot.js';
+import { MIN_CANCEL_REASON, checkVoucherCancel, previewVoucherCancel } from '../services/voucherCancelService.js';
 import { getExchangeRateToUsdTx } from '../services/exchangeRateService.js';
 import { createCheck, resolveActualChecksCashboxId } from '../services/checksService.js';
 import {
@@ -53,6 +55,10 @@ function canUseDirectAccounts(user: { role?: string; customPerms?: boolean; matr
   if (user.customPerms) return (user.matrix ?? []).includes('p:finance.direct_accounts.create');
   return user.role === 'accountant' || user.role === 'manager';
 }
+/** مبالغ الطرف لمن يرى ماليته فقط؛ وما ليس عميلاً ولا مورداً لا رصيد له هنا. */
+function seesPartyMoney(user: Parameters<typeof canSeeCustomerFinance>[0], partyType: string | null | undefined): boolean {
+  return partyType === 'CUSTOMER' ? canSeeCustomerFinance(user) : partyType === 'SUPPLIER' ? canSeeFinance(user, 'suppliers') : false;
+}
 const paymentMethodSchema = z.enum(['CASH', 'BANK', 'TRANSFER', 'OTHER']);
 const purposeSchema = z.enum(VOUCHER_PURPOSES).default('INVOICE_PAYMENT');
 
@@ -66,6 +72,10 @@ const voucherLineSchema = z.object({
   transactionRef: z.string().optional().nullable(),
   transactionDate: z.string().optional().nullable(),
   attachmentImage: z.string().optional().nullable(),
+  /** قناة الدفع للعرض والبحث فقط: إنستا باي على حساب بنكي أو محفظة. */
+  channel: z.enum(['INSTAPAY']).optional().nullable(),
+  /** تعديل مسودة: البند القديم الذي تبقى صورة شيكه كما هي (GET لا يرسل الصورة). */
+  keepCheckImageFromLineId: z.string().uuid().optional().nullable(),
   /** الدفع بشيك مستلَم سابقاً من خزينة الشيكات — سند دفع فقط. cashboxId يبقى
    * خزينة الشيكات (account_kind='CHECKS') كأي بند آخر؛ هذا الحقل يربط الشيك
    * الفعلي المُصروف به لتحديث حالته لاحقاً عند التأكيد. */
@@ -104,6 +114,8 @@ const createBody = z.object({
   notes: z.string().optional().nullable(),
   referenceDocumentType: z.string().optional().nullable(),
   referenceDocumentNo: z.string().optional().nullable(),
+  /** السند الملغى الذي يصححه هذا السند (عند الإنشاء فقط). */
+  correctsVoucherId: z.string().uuid().optional().nullable(),
   lines: z.array(voucherLineSchema).optional(),
 });
 
@@ -192,6 +204,54 @@ async function ensureChecksCashbox(
   throw Object.assign(new Error('تعذّر إنشاء خزينة الشيكات تلقائياً'), { code: 'VALIDATION' });
 }
 
+/** C-076: خزينة الشيكات لا تُقبض ولا تُدفع بلا شيك. المنع عند الحفظ فقط، والسندات القديمة تبقى كما هي. */
+async function assertPaymentMeans(client: PoolClient, companyId: string, d: z.infer<typeof createBody>, currencyCode: string): Promise<void> {
+  const fail = (message: string): never => { throw Object.assign(new Error(message), { code: 'VALIDATION' }); };
+  const lines = d.lines ?? [];
+  const ids = [d.cashboxId, ...lines.map((l) => l.cashboxId)].filter((x): x is string => Boolean(x));
+  const kinds = new Map(ids.length ? (await client.query<{ id: string; account_kind: string }>(
+    `SELECT id, account_kind FROM cashboxes WHERE company_id=$1 AND id = ANY($2::uuid[])`, [companyId, ids])).rows.map((b) => [b.id, b.account_kind]) : []);
+  if (d.cashboxId && kinds.get(d.cashboxId) === 'CHECKS') fail('خزينة الشيكات لا تُختار صندوقاً للسند. أضف الشيك ببياناته كوسيلة دفع');
+  for (const l of lines) {
+    if (l.cashboxId && kinds.get(l.cashboxId) === 'CHECKS' && !l.checkId && !l.checkDetails) fail('بند على خزينة الشيكات بلا شيك. اختر الشيك أو أدخل بياناته');
+    if (!l.channel) continue;
+    if (currencyCode !== 'EGP') fail('إنستا باي متاح لسندات الجنيه المصري فقط');
+    if (l.checkId || l.checkDetails || !l.cashboxId || !['BANK', 'WALLET'].includes(kinds.get(l.cashboxId) ?? '')) fail('إنستا باي يدخل حساباً بنكياً أو محفظة');
+  }
+}
+
+/** C-078: التصحيح لسند ملغى من الفرع نفسه، وليس له تصحيح قائم. القفل يمنع طلبين معاً. */
+async function assertCorrectableVoucher(client: PoolClient, companyId: string, correctsVoucherId: string, voucherType: string): Promise<void> {
+  const fail = (message: string): never => { throw Object.assign(new Error(message), { code: 'VALIDATION' }); };
+  const old = (await client.query(`SELECT status, voucher_type, reference_document_type FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`, [correctsVoucherId, companyId])).rows[0];
+  if (!old) return fail('السند المطلوب تصحيحه غير موجود');
+  if (old.status !== 'CANCELLED') fail('يُلغى السند أولاً ثم يُنشأ سند التصحيح');
+  if (old.voucher_type !== voucherType) fail('سند التصحيح من نوع السند الملغى نفسه');
+  if (old.reference_document_type === 'CUSTODY' || old.reference_document_type === 'EMPLOYEE_ADVANCE') fail('سند العهدة أو السلفة يُصحَّح من شاشته');
+  const other = (await client.query(`SELECT voucher_no FROM vouchers WHERE company_id=$1 AND corrects_voucher_id=$2 AND status<>'CANCELLED' LIMIT 1`, [companyId, correctsVoucherId])).rows[0];
+  if (other) fail(`للسند الملغى سند تصحيح قائم: ${other.voucher_no}`);
+}
+
+/** C-081: وسائل الدفع كما كُتبت، للسجل قبل التعديل وبعده. بلا صور. */
+async function paymentLinesForAudit(client: PoolClient, companyId: string, voucherId: string) {
+  const r = await client.query(
+    `SELECT vl.payment_method, vl.channel, c.name AS cashbox, vl.amount::float8 AS amount, vl.currency_code, vl.transaction_ref, vl.transaction_date::text AS transaction_date,
+            COALESCE(chk.check_no, vl.check_details->>'checkNo') AS check_no
+       FROM voucher_lines vl LEFT JOIN cashboxes c ON c.id = vl.cashbox_id LEFT JOIN checks chk ON chk.id = vl.check_id
+      WHERE vl.company_id=$1 AND vl.voucher_id=$2
+     UNION ALL
+     SELECT CASE WHEN c.account_kind IN ('BANK','WALLET') THEN c.account_kind ELSE 'CASH' END, NULL, c.name, v.amount::float8, v.currency_code, NULL, NULL, NULL
+       FROM vouchers v LEFT JOIN cashboxes c ON c.id = v.cashbox_id
+      WHERE v.company_id=$1 AND v.id=$2 AND NOT EXISTS (SELECT 1 FROM voucher_lines x WHERE x.voucher_id = v.id)`, [companyId, voucherId]);
+  return r.rows.map((x) => ({
+    method: x.payment_method as string, channel: x.channel ?? null, cashbox: x.cashbox ?? null, amount: Number(x.amount), currencyCode: x.currency_code as string,
+    reference: x.transaction_ref ?? null, date: x.transaction_date ? String(x.transaction_date).slice(0, 10) : null, checkNo: x.check_no ?? null,
+  }));
+}
+
+/** بصمة قصيرة لمحتوى صورة: تغيير الصورة يغيّر بصمة الطلب دون تخزينها فيها. */
+const imageFingerprint = (data: string | null | undefined): string | null => (data ? createHash('sha256').update(data).digest('hex').slice(0, 16) : null);
+
 /** يشتق طريقة الدفع الفعلية من نوع الصندوق المختار عند تركها CASH افتراضياً. */
 async function resolveEffectivePaymentMethod(
   client: import('pg').PoolClient,
@@ -229,6 +289,10 @@ async function replaceVoucherLines(
   userId: string | null = null,
   usdConverted = true,
 ): Promise<void> {
+  // الصور تُقرأ قبل الحذف، ومن بنود هذا السند وحده
+  const keptImages = new Map((await client.query<{ id: string; image: string }>(
+    `SELECT id, check_details->>'imageData' AS image FROM voucher_lines WHERE company_id=$1 AND voucher_id=$2 AND check_details->>'imageData' IS NOT NULL`,
+    [companyId, voucherId])).rows.map((x) => [x.id, x.image]));
   await client.query(`DELETE FROM voucher_lines WHERE company_id=$1 AND voucher_id=$2`, [companyId, voucherId]);
   let sortOrder = 0;
   const seenNewChecks = new Set<string>();
@@ -302,8 +366,8 @@ async function replaceVoucherLines(
     await client.query(
       `INSERT INTO voucher_lines (
          company_id, voucher_id, cashbox_id, payment_method, amount, currency_code,
-         exchange_rate_to_usd, amount_usd, transaction_ref, transaction_date, attachment_image, check_id, sort_order, check_details
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)`,
+         exchange_rate_to_usd, amount_usd, transaction_ref, transaction_date, attachment_image, check_id, sort_order, check_details, channel
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15)`,
       [
         companyId,
         voucherId,
@@ -318,7 +382,8 @@ async function replaceVoucherLines(
         line.attachmentImage || null,
         line.checkId ?? null,
         sortOrder++,
-        line.checkDetails ? JSON.stringify(line.checkDetails) : null,
+        line.checkDetails ? JSON.stringify({ ...line.checkDetails, imageData: line.checkDetails.imageData || (line.keepCheckImageFromLineId ? keptImages.get(line.keepCheckImageFromLineId) : null) || null }) : null,
+        line.channel ?? null,
       ],
     );
   }
@@ -411,8 +476,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
                 v.party_name, v.amount, v.currency_code, v.payment_method, v.status,
                 v.purpose, v.description,
                 v.reference_document_type, v.reference_document_no,
-                v.confirmed_at, v.cancelled_at, v.created_at,
-                c.code AS cashbox_code, c.name AS cashbox_name
+                v.confirmed_at, v.cancelled_at, v.created_at, v.corrects_voucher_id,
+                c.code AS cashbox_code, c.name AS cashbox_name, c.account_kind AS cashbox_kind
          FROM vouchers v
          LEFT JOIN cashboxes c ON c.id = v.cashbox_id AND c.company_id = v.company_id
          WHERE ${where}
@@ -427,7 +492,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const linesByVoucher = new Map<string, Array<Record<string, unknown>>>();
     if (voucherIds.length) {
       const listLines = await pool.query(
-        `SELECT vl.voucher_id, vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+        `SELECT vl.voucher_id, vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.channel, vl.amount,
                 vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
                 vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date, chk.status AS check_status,
                 (vl.check_details - 'imageData') AS check_details
@@ -464,19 +529,22 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const { id } = req.params as { id: string };
     const pool = getPool();
     const row = await pool.query(
-      `SELECT v.*, c.code AS cashbox_code, c.name AS cashbox_name
+      `SELECT v.*, c.code AS cashbox_code, c.name AS cashbox_name, c.account_kind AS cashbox_kind,
+              old.voucher_no AS corrects_voucher_no, fix.id AS corrected_by_voucher_id, fix.voucher_no AS corrected_by_voucher_no
        FROM vouchers v
        LEFT JOIN cashboxes c ON c.id = v.cashbox_id AND c.company_id = v.company_id
+       LEFT JOIN vouchers old ON old.id = v.corrects_voucher_id AND old.company_id = v.company_id
+       LEFT JOIN vouchers fix ON fix.corrects_voucher_id = v.id AND fix.company_id = v.company_id AND fix.status <> 'CANCELLED'
        WHERE v.id=$1 AND v.company_id=$2`,
       [id, companyId],
     );
     if (!row.rows.length) return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
 
     const lines = await pool.query(
-      `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+      `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.channel, vl.amount,
               vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.attachment_image, vl.sort_order,
               vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date, chk.status AS check_status,
-              (vl.check_details - 'imageData') AS check_details
+              (vl.check_details - 'imageData') AS check_details, (vl.check_details->>'imageData') IS NOT NULL AS check_has_image
        FROM voucher_lines vl
        LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
        LEFT JOIN checks chk ON chk.id = vl.check_id AND chk.company_id = vl.company_id
@@ -485,7 +553,21 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       [companyId, id],
     );
 
-    return reply.send({ ok: true, data: { ...row.rows[0], lines: lines.rows } });
+    // الرصيد المحفوظ لا يخرج خاماً: شكل واحد للمحفوظ والمحسوب، ولمن يرى مالية الطرف فقط
+    const { party_balance_snapshot: _saved, request_hash: _hash, ...voucher } = row.rows[0];
+    const partyBalance = seesPartyMoney(req.user, voucher.party_type) ? await voucherPartyBalance(pool, companyId, row.rows[0]) : null;
+    return reply.send({ ok: true, data: { ...voucher, party_balance: partyBalance, lines: lines.rows } });
+  });
+
+  /** C-078: أثر الإلغاء قبل تنفيذه. قراءة فقط. */
+  app.get('/:id/cancel-preview', { preHandler: authenticateRequest }, async (req, reply) => {
+    const { companyId } = req.user!;
+    const { id } = req.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) return sendError(reply, 400, 'معرّف السند غير صالح', 'VALIDATION');
+    const pool = getPool();
+    const row = (await pool.query(`SELECT * FROM vouchers WHERE id=$1 AND company_id=$2`, [id, companyId])).rows[0];
+    if (!row) return sendError(reply, 404, 'السند غير موجود', 'NOT_FOUND');
+    return reply.send({ ok: true, data: await previewVoucherCancel(pool, companyId, row, seesPartyMoney(req.user, row.party_type)) });
   });
 
   app.post('/', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -527,7 +609,11 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           notes: d.notes?.trim() || null,
           referenceDocumentType: d.referenceDocumentType?.trim() || null,
           referenceDocumentNo: d.referenceDocumentNo?.trim() || null,
+          ...(d.correctsVoucherId ? { correctsVoucherId: d.correctsVoucherId } : {}),
           lines: (d.lines ?? []).map((l) => ({
+            ...(l.channel ? { channel: l.channel } : {}),
+            ...(l.attachmentImage ? { attachmentFingerprint: imageFingerprint(l.attachmentImage) } : {}),
+            ...(l.checkDetails?.imageData ? { checkImageFingerprint: imageFingerprint(l.checkDetails.imageData) } : {}),
             cashboxId: l.cashboxId ?? null,
             paymentMethod: l.paymentMethod ?? 'CASH',
             amount: round2(l.amount),
@@ -568,7 +654,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
             'استُخدم معرّف الطلب مع بيانات مختلفة عن السند المحفوظ',
           );
           const existingLines = await client.query(
-            `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+            `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.channel, vl.amount,
                     vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
                     vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
                     (vl.check_details - 'imageData') AS check_details
@@ -596,12 +682,14 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         d.partyName = `${acc.code} — ${acc.name}`;
         d.referenceDocumentType = null; d.referenceDocumentNo = null;
       }
+      if (d.correctsVoucherId) await assertCorrectableVoucher(client, companyId, d.correctsVoucherId, d.voucherType);
       const voucherNo = await generateSequentialDocumentNo(
         client,
         companyId,
         d.voucherType === 'RECEIPT' ? 'RECEIPT_VOUCHER' : 'PAYMENT_VOUCHER',
       );
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
+      await assertPaymentMeans(client, companyId, d, currencyCode);
       const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
 
       await validateInvoiceLink(client, companyId, d, currencyCode, exchangeRateToUsd, usdConverted);
@@ -616,8 +704,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
            payment_method, status, purpose, description, notes,
            reference_document_type, reference_document_no,
            created_by_user_id, convert_to_currency_code, convert_rate, converted_amount, usd_converted,
-           client_request_id, request_hash
-         ) VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11,$12,$13,'DRAFT',$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+           client_request_id, request_hash, corrects_voucher_id
+         ) VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11,$12,$13,'DRAFT',$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
          RETURNING id, voucher_no, voucher_type, voucher_date, cashbox_id, party_type, party_id, party_name,
                    amount, currency_code, exchange_rate_to_usd, amount_usd, payment_method, status, purpose,
                    description, notes, reference_document_type, reference_document_no, created_at`,
@@ -645,6 +733,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           usdConverted,
           clientRequestId,
           reqHash,
+          d.correctsVoucherId ?? null,
         ],
       );
 
@@ -652,7 +741,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       if (d.lines && d.lines.length > 0) {
         await replaceVoucherLines(client, companyId, ins.rows[0].id, d.lines, currencyCode, exchangeRateToUsd, d.voucherType, userId, usdConverted);
         const linesRes = await client.query(
-          `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.amount,
+          `SELECT vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.channel, vl.amount,
                   vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
                   vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date,
                   (vl.check_details - 'imageData') AS check_details
@@ -782,6 +871,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           });
         }
       }
+      await lockVoucherParty(client, companyId, d.partyType, d.partyId);
       const chkRes = await client.query<{
         id: string; check_no: string; bank_name: string; amount: string; currency_code: string;
         status: string; check_kind: string; used_in_voucher_line_id: string | null;
@@ -917,6 +1007,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       }
 
       await client.query(`UPDATE vouchers SET status='CONFIRMED', confirmed_at=now(), updated_at=now() WHERE id=$1 AND company_id=$2`, [voucherId, companyId]);
+      await saveVoucherBalanceSnapshot(client, companyId, voucherId);
       await insertAuditLog(client, {
         companyId, userId, action: 'VOUCHER_CONFIRMED', entityType: 'voucher', entityId: voucherId,
         details: { voucherNo, voucherType: 'PAYMENT', amount, currencyCode, checkId: chk.id, checkNo: chk.check_no, cashboxId: actualChecksBox, endorsedAtomic: true },
@@ -960,6 +1051,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await lockInvoiceBeforeVoucher(client, companyId, id);
       const cur = await client.query<{
         status: string;
         row_version?: number;
@@ -999,6 +1091,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       }
       const vd = d.voucherDate ? d.voucherDate : todayYmd();
       const currencyCode = String(d.currencyCode || 'USD').trim().toUpperCase();
+      await assertPaymentMeans(client, companyId, d, currencyCode);
+      const linesBefore = await paymentLinesForAudit(client, companyId, id);
 
       const { rate: exchangeRateToUsd, usdConverted } = await resolveVoucherRate(client, companyId, currencyCode, d);
       await validateInvoiceLink(client, companyId, d, currencyCode, exchangeRateToUsd, usdConverted);
@@ -1012,8 +1106,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
            amount=$9, currency_code=$10, exchange_rate_to_usd=$11, amount_usd=$12,
            payment_method=$13, purpose=$14, description=$15, notes=$16,
            reference_document_type=$17, reference_document_no=$18,
-           updated_at=now(), created_by_user_id=$19,
-           convert_to_currency_code=$20, convert_rate=$21, converted_amount=$22, usd_converted=$23
+           updated_at=now(),
+           convert_to_currency_code=$19, convert_rate=$20, converted_amount=$21, usd_converted=$22
          WHERE id=$1 AND company_id=$2
          RETURNING id, voucher_no, status, purpose, updated_at`,
         [
@@ -1035,7 +1129,6 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           d.notes ?? null,
           d.referenceDocumentType?.trim() || null,
           d.referenceDocumentNo?.trim() || null,
-          userId,
           ...(() => { const c = conversionOf({ amount: d.amount, currencyCode, convertToCurrencyCode: d.convertToCurrencyCode, convertRate: d.convertRate }); return [c.code, c.rate, c.amount]; })(),
           usdConverted,
         ],
@@ -1046,6 +1139,12 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       await replaceVoucherLines(client, companyId, id, d.lines ?? [], currencyCode, exchangeRateToUsd, d.voucherType, userId, usdConverted);
 
       const prev = cur.rows[0];
+      const linesAfter = await paymentLinesForAudit(client, companyId, id);
+      const before = {
+        voucherType: prev.voucher_type, partyName: prev.party_name, amount: Number(prev.amount), currencyCode: prev.currency_code,
+        paymentMethod: prev.payment_method, purpose: prev.purpose, description: prev.description, paymentLines: linesBefore,
+      };
+      const after = { voucherType: d.voucherType, partyName: d.partyName.trim(), amount: d.amount, currencyCode, paymentMethod: d.paymentMethod, purpose, description, paymentLines: linesAfter };
       const nextPartyType = d.partyType === 'CUSTOMER' || d.partyType === 'SUPPLIER' ? d.partyType : null;
       const prevPartyType = prev.party_type === 'CUSTOMER' || prev.party_type === 'SUPPLIER' ? prev.party_type : null;
       const targetPartyType = nextPartyType ?? prevPartyType;
@@ -1069,24 +1168,13 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           amount: d.amount,
           currencyCode,
           description: `تعديل مسودة سند ${d.voucherType === 'RECEIPT' ? 'قبض' : 'صرف'} رقم ${prev.voucher_no} (${d.amount} ${currencyCode})`,
-          before: {
-            voucherType: prev.voucher_type,
-            partyName: prev.party_name,
-            amount: Number(prev.amount),
-            currencyCode: prev.currency_code,
-            paymentMethod: prev.payment_method,
-            purpose: prev.purpose,
-            description: prev.description,
-          },
-          after: {
-            voucherType: d.voucherType,
-            partyName: d.partyName.trim(),
-            amount: d.amount,
-            currencyCode,
-            paymentMethod: d.paymentMethod,
-            purpose,
-            description,
-          },
+          before,
+          after,
+        });
+      } else {
+        await insertAuditLog(client, {
+          companyId, userId, action: 'VOUCHER_UPDATED', entityType: 'voucher', entityId: id,
+          details: { voucherNo: prev.voucher_no, amount: d.amount, currencyCode, before, after },
         });
       }
 
@@ -1132,6 +1220,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await lockInvoiceBeforeVoucher(client, companyId, id);
 
       const v = await client.query(
         `SELECT * FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
@@ -1189,6 +1278,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         exchangeRateToUsd: voucherExchangeRateToUsd,
         usdConverted: row.usd_converted !== false,
       });
+      await lockVoucherParty(client, companyId, row.party_type, row.party_id);
+      await lockVoucherAccounts(client, companyId, confirmationLines.map((l) => l.checkId), [row.cashbox_id, ...confirmationLines.map((l) => l.cashboxId)]);
 
       await applyVoucherConfirmation(client, {
         companyId,
@@ -1323,6 +1414,8 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
         usdConverted: row.usd_converted !== false,
       });
 
+      await saveVoucherBalanceSnapshot(client, companyId, id);
+
       if (row.party_type !== 'CUSTOMER' && row.party_type !== 'SUPPLIER') {
         await insertAuditLog(client, {
           companyId,
@@ -1362,10 +1455,14 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       return sendError(reply, 400, 'معرّف السند غير صالح', 'VALIDATION');
     }
 
+    const reason = String((req.body as { reason?: unknown } | null)?.reason ?? '').trim().slice(0, 500);
+    if (reason.length < MIN_CANCEL_REASON) return sendError(reply, 400, 'اكتب سبب إلغاء السند', 'VALIDATION');
+
     const pool = getPool();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      await lockInvoiceBeforeVoucher(client, companyId, id);
 
       const v = await client.query(
         `SELECT * FROM vouchers WHERE id=$1 AND company_id=$2 FOR UPDATE`,
@@ -1377,44 +1474,16 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
       }
       try { await assertFreshVersion(client, 'vouchers', companyId, id, v.rows[0].row_version); } catch (e) { await client.query('ROLLBACK'); throw e; }
       const row = v.rows[0];
-      if (row.status === 'CANCELLED') {
+      await lockVoucherParty(client, companyId, row.party_type, row.party_id);
+      const { block, receivedChecks } = await checkVoucherCancel(client, companyId, row, true);
+      if (block) {
         await client.query('ROLLBACK');
-        return sendError(reply, 400, 'السند ملغى مسبقاً', 'INVALID_STATE');
+        return sendError(reply, block.statusCode, block.message, 'INVALID_STATE');
       }
-      if (row.reference_document_type === 'CUSTODY') {
-        await client.query('ROLLBACK');
-        return sendError(reply, 409, 'هذا سند عهدة: يُعكس من شاشة «العهد والتسويات» حتى تبقى أرصدة العهدة مطابقة', 'INVALID_STATE');
-      }
-      if (row.reference_document_type === 'EMPLOYEE_ADVANCE') {
-        await client.query('ROLLBACK');
-        return sendError(reply, 409, 'هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف', 'INVALID_STATE');
-      }
-
-      // شيكات استُلمت بهذا السند: لا إلغاء إن تحرّك أحدها (أُودع/حُصّل/صُرف)، وإلا تُعلَّم «مرتجع» مع الإلغاء.
-      let receivedChecks: { id: string; status: string; check_no: string; amount: string; currency_code: string; party_type: string | null; party_id: string | null; party_name: string | null }[] = [];
-      if (row.status === 'CONFIRMED' && row.voucher_type === 'RECEIPT') {
-        const made = await client.query<{ id: string; status: string; check_no: string; amount: string; currency_code: string; party_type: string | null; party_id: string | null; party_name: string | null }>(
-          `SELECT c.id, c.status, c.check_no, c.amount::text, c.currency_code, c.party_type, c.party_id, c.party_name
-             FROM checks c JOIN voucher_lines vl ON vl.id = c.source_voucher_line_id
-            WHERE vl.company_id=$1 AND vl.voucher_id=$2 FOR UPDATE OF c`,
-          [companyId, id],
-        );
-        receivedChecks = made.rows;
-        const moved = made.rows.find((c) => c.status !== 'RECEIVED');
-        if (moved) {
-          await client.query('ROLLBACK');
-          return sendError(
-            reply, 400,
-            `لا يمكن إلغاء السند: الشيك ${moved.check_no} لم يعد «مستلماً» (أُودع أو حُصّل أو صُرف) — عالجه من خزينة الشيكات أولاً`,
-            'INVALID_STATE',
-          );
-        }
-      }
-
-      if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, companyId, id);
 
       const cancellationLines = await loadVoucherConfirmationLines(client, companyId, id);
       if (row.status === 'CONFIRMED' && (row.cashbox_id || cancellationLines.length > 0)) {
+        await lockVoucherAccounts(client, companyId, [], [row.cashbox_id, ...cancellationLines.map((l) => l.cashboxId)]);
         await applyVoucherCancellation(client, {
           companyId,
           voucherId: id,
@@ -1486,6 +1555,7 @@ export const voucherRoutes: FastifyPluginAsync = async (app) => {
           voucherNo: row.voucher_no,
           amount: Number(row.amount),
           wasStatus: row.status,
+          reason,
           ...(row.party_type === 'CUSTOMER' || row.party_type === 'SUPPLIER'
             ? {
                 _partyAudit: true,

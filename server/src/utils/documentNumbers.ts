@@ -111,13 +111,19 @@ export async function generateSupplierOrderNo(
   return Number(result.rows[0]?.next_no ?? 1);
 }
 
+/** قفل عدّاد النوع حتى نهاية المعاملة. يُؤخذ وحده مبكراً عندما يلزم ترتيب ثابت مع أقفال أخرى. */
+export async function lockDocumentSequence(client: PoolClient, companyId: string, kind: SequentialDocumentKind): Promise<void> {
+  const cfg = SEQUENTIAL_DOCUMENTS[kind];
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [companyId, cfg.lockKey ?? cfg.prefix]);
+}
+
 export async function generateSequentialDocumentNo(
   client: PoolClient,
   companyId: string,
   kind: SequentialDocumentKind,
 ): Promise<string> {
   const cfg = SEQUENTIAL_DOCUMENTS[kind];
-  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, [companyId, cfg.lockKey ?? cfg.prefix]);
+  await lockDocumentSequence(client, companyId, kind);
 
   const params: unknown[] = [companyId];
   let typeFilter = '';

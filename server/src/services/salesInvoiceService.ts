@@ -16,6 +16,7 @@ import { postSalesInvoiceToGl, reverseSalesInvoiceGl } from './glPostingService.
 import { isProductionCostPending } from './uncostedProductionService.js';
 import { confirmedReturnsOf } from './voucherInvoiceLink.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
+import { lockInvoicePayment, lockVoucherForParentCancel, saveVoucherBalanceSnapshot } from './voucherBalanceSnapshot.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { snapshotAdminCostForInvoice } from './adminCostService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
@@ -2575,6 +2576,7 @@ export async function confirmSalesInvoice(
   const totalUsd = Number(inv.total_amount_usd ?? 0) || computeUsd(totalAmt, exchangeRateToUsd);
   const paidUsd = Number(inv.paid_amount_usd ?? 0) || computeUsd(paidAmt, exchangeRateToUsd);
 
+  if (paidAmt > EPS) await lockInvoicePayment(client, companyId, 'CUSTOMER', String(inv.customer_id), opts.cashboxId);
   if (totalAmt > 0) {
     await postSalesInvoiceToGl(client, {
       companyId,
@@ -2662,6 +2664,8 @@ export async function confirmSalesInvoice(
      WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, pay.remaining, pay.paymentStatus, voucherIdOut, userId, remainingUsd, totalUsd, paidUsd],
   );
+  // الفاتورة وسندها صارا مثبّتين: «قبل السند» يشمل الفاتورة نفسها
+  if (voucherIdOut) await saveVoucherBalanceSnapshot(client, companyId, voucherIdOut);
 
   // لقطة التكلفة الإدارية السرّية (للمالك فقط): خارج المحاسبة والمخزون، ولا يُعطَّل البيع إن فشلت.
   try {
@@ -3034,6 +3038,7 @@ export async function voidSalesInvoice(
     });
   }
 
+  await lockVoucherForParentCancel(client, companyId, inv.payment_voucher_id as string | null);
   await reverseSalesInvoiceGl(client, {
     companyId,
     salesInvoiceId: invoiceId,
@@ -3047,6 +3052,7 @@ export async function voidSalesInvoice(
       companyId,
       voucherId: paymentVoucherId,
       userId,
+      reason: `إلغاء فاتورة البيع ${inv.invoice_no}`,
     });
   }
 

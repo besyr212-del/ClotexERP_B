@@ -451,14 +451,14 @@ test('Batch 15: مصفوفة حالات الإلغاء الـ 12 ومطابقة 
       })
     ).data;
     await sy.call('PATCH', `/api/vouchers/${vSplit.id}/confirm`);
-    await sy.call('PATCH', `/api/vouchers/${vSplit.id}/cancel`);
+    await sy.call('PATCH', `/api/vouchers/${vSplit.id}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await snapshotState(sy, syCust.id, sySupp.id, 'USD'), afterBuySnap, 'Case 6a: إلغاء سند مقسم');
 
     const vChkIn = (
       await sy.call('POST', '/api/vouchers', {
         voucherType: 'RECEIPT',
         voucherDate: '2026-12-06',
-        cashboxId: syChecks,
+        cashboxId: null,
         partyType: 'CUSTOMER',
         partyId: syCust.id,
         partyName: syCust.name,
@@ -486,8 +486,8 @@ test('Batch 15: مصفوفة حالات الإلغاء الـ 12 ومطابقة 
         purpose: 'INVOICE_PAYMENT',
       })
     ).data;
-    await sy.call('PATCH', `/api/vouchers/${vChkOut.id}/cancel`);
-    await sy.call('PATCH', `/api/vouchers/${vChkIn.id}/cancel`);
+    await sy.call('PATCH', `/api/vouchers/${vChkOut.id}/cancel`, { reason: 'سبب الإلغاء' });
+    await sy.call('PATCH', `/api/vouchers/${vChkIn.id}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await snapshotState(sy, syCust.id, sySupp.id, 'USD'), afterBuySnap, 'Case 6b: إلغاء سند شيك مظهر ومقبوض');
 
     // الحالة 7: حسم عميل (بعد إنشاء ذمة ثم إلغاء الحسم والذمة)
@@ -515,7 +515,7 @@ test('Batch 15: مصفوفة حالات الإلغاء الـ 12 ومطابقة 
       })
     ).data;
     await sy.call('POST', `/api/customer-discounts/${disc.id}/cancel`, { reason: 'إلغاء الحسم' });
-    await sy.call('PATCH', `/api/vouchers/${vDebit.id}/cancel`);
+    await sy.call('PATCH', `/api/vouchers/${vDebit.id}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await snapshotState(sy, syCust.id, sySupp.id, 'USD'), afterBuySnap, 'Case 7: إلغاء حسم العميل');
 
     // الحالة 8: مناقلة بين الصناديق (نفس النوع + بين النقد والبنك C-087) ثم إلغاؤها
@@ -584,7 +584,7 @@ test('Batch 15: مصفوفة حالات الإلغاء الـ 12 ومطابقة 
         advanceDate: '2026-12-11',
       })
     ).data;
-    const blockedBondCancel = await sy.raw('PATCH', `/api/vouchers/${syAdv.voucher_id}/cancel`);
+    const blockedBondCancel = await sy.raw('PATCH', `/api/vouchers/${syAdv.voucher_id}/cancel`, { reason: 'سبب الإلغاء' });
     assert.equal(blockedBondCancel.statusCode, 409, 'سند السلفة يُرفض إلغاؤه من السندات');
     await sy.call('POST', `/api/payroll/advances/${syAdv.id}/reverse-disbursement`, { reason: 'إلغاء صرف السلفة' });
     assert.deepEqual(await snapshotState(sy, syCust.id, sySupp.id, 'USD'), afterBuySnap, 'Case 11: إلغاء صرف السلفة');

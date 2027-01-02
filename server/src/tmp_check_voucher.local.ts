@@ -85,7 +85,7 @@ async function main() {
     await call('POST', '/vouchers/', nodet, 400);
 
     // 9) إلغاء سند بشيك «مستلم»: يُعلَّم مرتجعاً ويعود الرصيد
-    await call('PATCH', `/vouchers/${v1.id}/cancel`);
+    await call('PATCH', `/vouchers/${v1.id}/cancel`, { reason: 'سبب الإلغاء' });
     assert.equal((await admin.query('SELECT status FROM checks')).rows[0].status, 'RETURNED');
     assert.equal(await balance(checksBox), 0);
     const hist = (await admin.query('SELECT to_status, note FROM check_status_history ORDER BY changed_at')).rows;

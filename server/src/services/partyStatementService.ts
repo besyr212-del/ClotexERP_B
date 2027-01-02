@@ -529,6 +529,41 @@ export async function getPartyStatementRanges(kind: PartyKind, companyId: string
   return out;
 }
 
+/**
+ * C-075: أرصدة الطرف من صفوف الكشف نفسها، بلا أي حد تاريخ (سند تاريخه لاحق يُحسب)، وباتصال المستدعي حتى يرى معاملته.
+ * «now» كل ما سُجّل. «after» مثله، أو ما سُجّل حتى لحظة تثبيت السند نفسه (upToVoucher). «before» = «after» بلا أثر السند.
+ */
+export async function getPartyVoucherBalances(
+  db: { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> },
+  kind: PartyKind,
+  companyId: string,
+  partyId: string,
+  opts: { voucherId: string; upToVoucher?: boolean },
+): Promise<Array<{ currency: string; before: number; after: number; now: number }>> {
+  const q = (kind === 'CUSTOMER' ? customerRowsQuery : supplierRowsQuery)('period', {});
+  const v = `$${q.params.length + 3}::uuid`;
+  const upTo = `$${q.params.length + 4}::boolean`;
+  const effect = kind === 'CUSTOMER' ? 'ROUND(src.debit, 2) - ROUND(src.credit, 2)' : 'ROUND(src.credit, 2) - ROUND(src.debit, 2)';
+  const r = await db.query(
+    `WITH target AS (SELECT confirmed_at, voucher_no FROM vouchers WHERE id=${v} AND company_id=$1),
+     moves AS (
+       SELECT UPPER(src.currency_code) AS currency, ${effect} AS effect,
+              (src.source_type = 'VOUCHER' AND src.source_id = ${v}) AS own,
+              -- الوقت نفسه = معاملة واحدة: الفاتورة قبل سندها، والسندات برقمها
+              (NOT ${upTo} OR COALESCE(vv.confirmed_at, src.created_at) < t.confirmed_at
+                OR (COALESCE(vv.confirmed_at, src.created_at) = t.confirmed_at AND (vv.id IS NULL OR vv.voucher_no <= t.voucher_no))) AS counted
+         FROM (${q.sql}) src
+         CROSS JOIN target t
+         LEFT JOIN vouchers vv ON src.source_type = 'VOUCHER' AND vv.id = src.source_id AND vv.company_id = $1)
+     SELECT currency, COALESCE(SUM(effect), 0)::text AS now,
+            COALESCE(SUM(effect) FILTER (WHERE counted), 0)::text AS after,
+            COALESCE(SUM(effect) FILTER (WHERE counted AND NOT own), 0)::text AS before
+       FROM moves WHERE currency IS NOT NULL GROUP BY currency ORDER BY currency`,
+    [companyId, partyId, ...q.params, opts.voucherId, Boolean(opts.upToVoucher)],
+  );
+  return r.rows.map((x) => ({ currency: String(x.currency), before: roundMoney2(Number(x.before)), after: roundMoney2(Number(x.after)), now: roundMoney2(Number(x.now)) }));
+}
+
 async function buildStatement(kind: PartyKind, companyId: string, partyId: string, filtersIn: PartyStatementFilters) {
   const party = kind === 'CUSTOMER' ? await loadCustomer(companyId, partyId) : await loadSupplier(companyId, partyId);
   if (!party) throw Object.assign(new Error(kind === 'CUSTOMER' ? 'العميل غير موجود' : 'المورد غير موجود'), { code: 'NOT_FOUND' });

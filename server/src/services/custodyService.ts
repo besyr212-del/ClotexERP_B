@@ -308,7 +308,7 @@ export async function reverseMovement(client: PoolClient, companyId: string, use
   const bal = await custodyBalance(client, companyId, custodyId);
   if (mv.kind === 'DISBURSEMENT' && bal.balance - Number(mv.amount) < -EPS) throw err('عكس هذا الصرف يجعل رصيد العهدة سالباً (سُوِّيت أو أُعيدت مبالغ منه): اعكس التسويات/الإعادة أولاً');
   // يعكس حركة الصندوق والقيد معاً (آلية إلغاء السند المعتمدة)
-  await cancelConfirmedVoucher(client, { companyId, voucherId: mv.voucher_id, userId });
+  await cancelConfirmedVoucher(client, { companyId, voucherId: mv.voucher_id, userId, reason: `عكس حركة العهدة ${c.custody_no}: ${reason.trim()}` });
   await client.query(`UPDATE custody_movements SET status='REVERSED', reversed_at=now(), reversed_by_user_id=$2, reversal_reason=$3 WHERE id=$1`, [movementId, userId, reason]);
   await insertAuditLog(client, { companyId, userId, action: 'CUSTODY_MOVEMENT_REVERSED', entityType: 'custody', entityId: custodyId, details: { movementId, kind: mv.kind, amount: mv.amount, reason } });
 }

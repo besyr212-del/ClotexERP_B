@@ -249,7 +249,7 @@ test('N-0239 customer advances & GL reconciliation across EG/SY/TR, edits, voids
     const v2Id = v2Res.json().data.id as string;
     assert.equal((await call(tokEg, 'PATCH', `/api/vouchers/${v2Id}/confirm`, {})).statusCode, 200);
     await assertCustomerReconciled(eg, custEg, 'EGP', -1300, 0, 'EG Step 1j voucher 2 confirm 1500');
-    assert.equal((await call(tokEg, 'PATCH', `/api/vouchers/${v2Id}/cancel`, {})).statusCode, 200);
+    assert.equal((await call(tokEg, 'PATCH', `/api/vouchers/${v2Id}/cancel`, { reason: 'سبب الإلغاء' })).statusCode, 200);
     await assertCustomerReconciled(eg, custEg, 'EGP', 200, 0, 'EG Step 1j voucher 2 cancel');
     assert.equal((await call(tokEg, 'POST', `/api/sales-invoices/${si3Id}/void`, { reason: 'تنظيف' })).statusCode, 200);
     await assertCustomerReconciled(eg, custEg, 'EGP', -1000, 0, 'EG Step 1j void SI-3 restores -1000');

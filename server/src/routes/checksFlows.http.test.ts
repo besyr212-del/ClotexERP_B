@@ -117,7 +117,7 @@ test('cheque flows: bank-only collection, deposited-return, endorse/recover/coll
     const c3 = await mkC('XC3'); const s3 = await mkS('XS3'); const r3 = await recv(c3, 'N3', 500); await dump('استلام شيك 500');
     const pv3 = await endorse(r3.chk, s3, 500); await dump('تظهير شيك 500 للمورد');
     assert.equal(await st(r3.chk), 'PAID_OUT'); assert.equal(await sys('GL_CHECKS_ENDORSED'), -500); assert.equal(await snet(s3), 500);
-    const cancelPv = await call('PATCH', `/api/vouchers/${pv3}/cancel`, {}); assert.equal(cancelPv.statusCode, 200, cancelPv.body);
+    const cancelPv = await call('PATCH', `/api/vouchers/${pv3}/cancel`, { reason: 'سبب الإلغاء' }); assert.equal(cancelPv.statusCode, 200, cancelPv.body);
     assert.equal(await st(r3.chk), 'RECEIVED', 'استُرد الشيك من المورد'); assert.equal(await sys('GL_CHECKS_ENDORSED'), 0, '1105 صفر بعد الاسترداد'); assert.equal(await snet(s3), 0, 'ذمة المورد عادت');
     assert.equal(await cnet(c3), -500, 'العميل لم يتأثر بالاسترداد');
     await dump('استرداد الشيك من المورد قبل التحصيل (إلغاء سند الدفع)');
@@ -132,7 +132,7 @@ test('cheque flows: bank-only collection, deposited-return, endorse/recover/coll
     // 5) إلغاء سند القبض: الشيك «ملغى» والقيود تُعكس
     const c5 = await mkC('XC5'); const r5 = await recv(c5, 'N5', 300);
     assert.equal(await cnet(c5), -300);
-    const cx = await call('PATCH', `/api/vouchers/${r5.voucher}/cancel`, {}); assert.equal(cx.statusCode, 200, cx.body);
+    const cx = await call('PATCH', `/api/vouchers/${r5.voucher}/cancel`, { reason: 'سبب الإلغاء' }); assert.equal(cx.statusCode, 200, cx.body);
     assert.equal(await st(r5.chk), 'CANCELLED'); assert.equal(await cnet(c5), 0, 'عُكس خصم العميل');
     const sumC = (await q("SELECT COALESCE(SUM(jl.debit-jl.credit),0) n FROM journal_lines jl JOIN gl_accounts ga ON ga.id=jl.gl_account_id WHERE jl.company_id=$1 AND ga.system_key IN ('GL_CHECKS_RECEIVABLE') AND jl.party_id IS NULL", [co]))[0].n;
     void sumC;

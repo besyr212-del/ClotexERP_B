@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { postPurchaseInvoiceToGl, reversePurchaseInvoiceGl } from './glPostingService.js';
 import { confirmedReturnsOf } from './voucherInvoiceLink.js';
 import { applyVoucherConfirmation, cancelConfirmedVoucher, insertDraftVoucher } from './voucherCashboxService.js';
+import { lockInvoicePayment, lockVoucherForParentCancel, saveVoucherBalanceSnapshot } from './voucherBalanceSnapshot.js';
 import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRate } from './salesInvoiceService.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
@@ -1739,6 +1740,7 @@ export async function confirmPurchaseInvoice(
   const totalUsd = Number(inv.total_amount_usd ?? 0) || computeUsd(totalAmt, exchangeRateToUsd);
   const paidUsd = Number(inv.paid_amount_usd ?? 0) || computeUsd(paidAmt, exchangeRateToUsd);
 
+  if (paidAmt > EPS) await lockInvoicePayment(client, companyId, 'SUPPLIER', String(inv.supplier_id), opts.cashboxId);
   if (totalAmt > 0) {
     await postPurchaseInvoiceToGl(client, {
       companyId,
@@ -1824,6 +1826,8 @@ export async function confirmPurchaseInvoice(
      WHERE id=$1 AND company_id=$2`,
     [invoiceId, companyId, pay.remaining, pay.paymentStatus, voucherIdOut, userId, remainingUsd, totalUsd, paidUsd],
   );
+  // الفاتورة وسندها صارا مثبّتين: «قبل السند» يشمل الفاتورة نفسها
+  if (voucherIdOut) await saveVoucherBalanceSnapshot(client, companyId, voucherIdOut);
 
   await recordPartyAuditEvent(client, {
     companyId,
@@ -3238,6 +3242,7 @@ export async function voidPurchaseInvoice(
     [companyId, invoiceId],
   );
 
+  await lockVoucherForParentCancel(client, companyId, inv.payment_voucher_id as string | null);
   await reversePurchaseInvoiceGl(client, {
     companyId,
     purchaseInvoiceId: invoiceId,
@@ -3246,7 +3251,7 @@ export async function voidPurchaseInvoice(
   });
 
   // سند الدفعة الذي أنشأته الفاتورة نفسها فقط؛ ما دفعه المحاسب بسند مستقل يبقى على حساب المورد
-  if (inv.payment_voucher_id) await cancelConfirmedVoucher(client, { companyId, voucherId: inv.payment_voucher_id as string, userId });
+  if (inv.payment_voucher_id) await cancelConfirmedVoucher(client, { companyId, voucherId: inv.payment_voucher_id as string, userId, reason: `إلغاء فاتورة الشراء ${invoiceNo}` });
 
   await client.query(
     `UPDATE purchase_invoices SET document_status='VOIDED', voided_at=now(), updated_by_user_id=$3, updated_at=now()

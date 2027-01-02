@@ -85,7 +85,7 @@ test('C-082: سند سلفة الموظف لا يُلغى من السندات، 
     assert.equal(await glBal('2990'), 1200);
 
     // 1) الإلغاء من شاشة السندات مرفوض 409 بلا أي أثر
-    const cancelFromBonds = await call('PATCH', `/api/vouchers/${firstVoucherId}/cancel`, adminToken, {});
+    const cancelFromBonds = await call('PATCH', `/api/vouchers/${firstVoucherId}/cancel`, adminToken, { reason: 'سبب الإلغاء' });
     assert.equal(cancelFromBonds.statusCode, 409, cancelFromBonds.body);
     assert.equal(cancelFromBonds.json().message, 'هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف');
     assert.equal(await balance(), 48800, 'الصندوق لم يتغير');
@@ -98,7 +98,7 @@ test('C-082: سند سلفة الموظف لا يُلغى من السندات، 
     const conn = await pool.connect();
     try {
       await assert.rejects(
-        cancelConfirmedVoucher(conn, { companyId: co, voucherId: firstVoucherId, userId: adm }),
+        cancelConfirmedVoucher(conn, { companyId: co, voucherId: firstVoucherId, userId: adm, reason: 'سبب الإلغاء' }),
         { message: 'هذا سند سلفة موظف: ألغِ صرفه من شاشة السلف' },
       );
     } finally {

@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { getCustomerStatement } from './partyStatementService.js';
 import { voidSalesInvoice, deleteSalesInvoiceDraft } from './salesInvoiceService.js';
 import { cancelConfirmedVoucher } from './voucherCashboxService.js';
+import { lockVoucherParty } from './voucherBalanceSnapshot.js';
 import { reverseReturnInvoiceGl } from './glPostingService.js';
 import { reverseReturnCashRefundCashbox } from './returnInvoiceCashboxService.js';
 import { reverseReturnInvoiceInventory } from './returnInvoiceStockService.js';
@@ -242,6 +243,9 @@ export async function purgeCustomerAccount(
       customerId,
       companyId,
     ]);
+    // سنداته ثم قفل الطرف قبل أي عكس، بترتيب السندات نفسه
+    await client.query(`SELECT id FROM vouchers WHERE company_id=$1 AND party_type='CUSTOMER' AND party_id=$2 ORDER BY id FOR UPDATE`, [companyId, customerId]);
+    await lockVoucherParty(client, companyId, 'CUSTOMER', customerId);
 
     // الأحدث أولاً: يُلغى المرتجع قبل فاتورته، والبيع اللاحق للتوب نفسه قبل المرتجع الذي أعاده
     const confirmed = await client.query<{ id: string; kind: 'SALE' | 'RETURN' }>(
@@ -285,7 +289,7 @@ export async function purgeCustomerAccount(
     );
     for (const row of vouchers.rows) {
       if (row.status === 'CONFIRMED') {
-        await cancelConfirmedVoucher(client, { companyId, voucherId: row.id, userId });
+        await cancelConfirmedVoucher(client, { companyId, voucherId: row.id, userId, reason: 'حذف العميل وكل حركاته' });
         summary.cancelledVouchers += 1;
       }
     }

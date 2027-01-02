@@ -172,7 +172,7 @@ test('accounts tree management + direct-account vouchers + custody lifecycle (se
     assert.equal(detail.custody.balance.balance, 0); assert.equal(detail.custody.status, 'CLOSED'); assert.ok(detail.audit.length >= 6);
     assert.equal((await q('SELECT status FROM custodies WHERE id=$1', [id2]))[0].status, 'OPEN', 'عهدة مقفلة وأخرى مفتوحة للشخص نفسه');
     const dv = (await q('SELECT voucher_id FROM custody_movements WHERE custody_id=$1 LIMIT 1', [id2]))[0].voucher_id;
-    assert.equal((await adm('PATCH', `/api/vouchers/${dv}/cancel`, {})).statusCode, 409, 'سند العهدة لا يُلغى من السندات');
+    assert.equal((await adm('PATCH', `/api/vouchers/${dv}/cancel`, { reason: 'سبب الإلغاء' })).statusCode, 409, 'سند العهدة لا يُلغى من السندات');
     const sum = (await adm('GET', '/api/custody/summary')).json().data;
     assert.equal(sum.byCurrency.EGP.overdueCount, 2); assert.equal(sum.byCurrency.EGP.openBalance, 5500);
     const mvId = (await q("SELECT id FROM custody_movements WHERE custody_id=$1 AND kind='DISBURSEMENT' ORDER BY created_at LIMIT 1", [id1]))[0].id;

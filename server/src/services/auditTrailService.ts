@@ -19,14 +19,20 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   INSPECTION_RECEIPT_EDITED: 'تعديل مسودة الاستلام من الفحص', INSPECTION_RECEIPT_SUBMITTED: 'إرسال مسودة الاستلام إلى مسؤول المخزون', INSPECTION_RECEIPT_RETURNED: 'إعادة الإرسالية للتصحيح',
   INSPECTION_RECEIPT_VERIFIED: 'التحقق من الأتواب بالمسح', INSPECTION_RECEIPT_APPROVED: 'اعتماد الاستلام من الفحص', INSPECTION_PIECE_DECIDED: 'قرار بشأن جزء معيب', INSPECTION_SCRAP_APPROVED: 'اعتماد الإعدام',
   STICKER_PRINTED: 'طباعة الستيكرات', STICKER_REPRINTED: 'إعادة طباعة الستيكرات',
-  VOUCHER_CREATED: 'إنشاء السند', VOUCHER_CONFIRMED: 'اعتماد السند', VOUCHER_CANCELLED: 'إلغاء السند',
+  VOUCHER_CREATED: 'إنشاء السند', VOUCHER_UPDATED: 'تعديل المسودة', VOUCHER_CONFIRMED: 'اعتماد السند', VOUCHER_CANCELLED: 'إلغاء السند',
 };
 
 const FIELD_LABELS: Record<string, string> = {
   code: 'رقم الحساب', name: 'الاسم', parentId: 'الحساب الأب', type: 'النوع', isPosting: 'يقبل الترحيل', voucherUsable: 'متاح للسندات', description: 'الوصف',
   phone: 'الهاتف', isActive: 'فعّال', purpose: 'الغرض', department: 'القسم', expected: 'تاريخ التسوية المتوقع', notes: 'ملاحظات', relationType: 'الصلة بالشركة',
   movementDate: 'تاريخ الحركة', cutReason: 'سبب القص', supplier: 'المورد', warehouse: 'المستودع', purchaseInvoiceNo: 'فاتورة الشراء',
+  partyName: 'الجهة', amount: 'المبلغ', currencyCode: 'العملة', paymentLines: 'وسائل الدفع',
 };
+const PAYMENT_TEXT: Record<string, string> = { CASH: 'نقدي', BANK: 'حوالة بنكية', WALLET: 'محفظة', CHECK: 'شيك', INSTAPAY: 'إنستا باي' };
+/** وسائل دفع السند قبل التعديل وبعده، سطر لكل وسيلة. الشكل الخام يُرسل معه ليترجمه العرض. */
+const paymentLinesText = (v: unknown): string => (!Array.isArray(v) || !v.length ? '—' : (v as Array<Record<string, any>>).map((l) => [
+  PAYMENT_TEXT[l.channel ?? l.method] ?? l.method, l.cashbox, `${Number(l.amount).toFixed(2)} ${l.currencyCode ?? ''}`.trim(), l.checkNo ? `شيك ${l.checkNo}` : null, l.reference, l.date,
+].filter(Boolean).join(' · ')).join(' | '));
 const DETAIL_LABELS: Record<string, string> = {
   custodyNo: 'العهدة', settlementNo: 'التسوية', voucherNo: 'السند', total: 'الإجمالي', amount: 'المبلغ', excess: 'المستحق للموظف', currencyCode: 'العملة', code: 'الرقم', name: 'الاسم', reason: 'السبب',
 };
@@ -40,7 +46,7 @@ const fmtVal = (v: unknown): string => {
 
 export interface AuditEntry {
   id: string; at: string; action: string; label: string; userId: string | null; userName: string | null; entityType: string; reason: string | null;
-  summary: string; changes: Array<{ field: string; label: string; before: string; after: string }>;
+  summary: string; changes: Array<{ field: string; label: string; before: string; after: string; raw?: { before: unknown; after: unknown } }>;
 }
 
 /** سجل العمليات لمستند/كيان (وكيانات مرتبطة به): من فعل ماذا ومتى، مع القيم السابقة والجديدة والسبب. */
@@ -60,6 +66,10 @@ export async function getAuditTrail(db: Db, companyId: string, refs: Array<{ typ
     if (before && after) {
       for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
         if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+        if (k === 'paymentLines') {
+          changes.push({ field: k, label: FIELD_LABELS[k], before: paymentLinesText(before[k]), after: paymentLinesText(after[k]), raw: { before: before[k] ?? [], after: after[k] ?? [] } });
+          continue;
+        }
         changes.push({ field: k, label: k.startsWith('roll:') ? `التوب ${k.slice(5).replace('|', ' — ')}` : (FIELD_LABELS[k] ?? k), before: fmtVal(before[k]), after: fmtVal(after[k]) });
       }
     }

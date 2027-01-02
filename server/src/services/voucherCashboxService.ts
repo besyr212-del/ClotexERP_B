@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import { assertFreshVersion } from './realtimeSync.js';
+import { insertAuditLog } from './auditLogService.js';
+import { lockVoucherAccounts, lockVoucherParty } from './voucherBalanceSnapshot.js';
 import { generateDocumentNo, generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import { insertPartyActivityLog } from './partyActivityLogService.js';
 import { recordPartyAuditEvent } from './partyAuditLogService.js';
@@ -419,20 +421,20 @@ const CHECK_STATUS_TEXT: Record<string, string> = {
  * C-074: سند دفع بشيك لا يُلغى إلا والشيك ما زال مسلّماً بهذا السند نفسه. بعد ارتجاعه أو تحصيله
  * عُكس أثره من خزينة الشيكات، فالإلغاء يعيده إلى الخزينة ويدفع ذمة المورد مرة ثانية.
  */
-export async function assertPaymentChecksStillOut(client: PoolClient, companyId: string, voucherId: string): Promise<void> {
-  const checks = await client.query<{ check_no: string; status: string; ours: boolean }>(
-    `SELECT k.check_no, k.status, (k.used_in_voucher_line_id IS NOT DISTINCT FROM vl.id) AS ours
+export async function findMovedPaymentCheck(client: Pick<PoolClient, 'query'>, companyId: string, voucherId: string, lock: boolean): Promise<{ checkId: string; message: string } | null> {
+  const checks = await client.query<{ id: string; check_no: string; status: string; ours: boolean }>(
+    `SELECT k.id, k.check_no, k.status, (k.used_in_voucher_line_id IS NOT DISTINCT FROM vl.id) AS ours
        FROM voucher_lines vl JOIN checks k ON k.id = vl.check_id AND k.company_id = vl.company_id
-      WHERE vl.company_id=$1 AND vl.voucher_id=$2 ORDER BY k.id FOR UPDATE OF k`,
+      WHERE vl.company_id=$1 AND vl.voucher_id=$2 ORDER BY k.id${lock ? ' FOR UPDATE OF k' : ''}`,
     [companyId, voucherId],
   );
   const moved = checks.rows.find((c) => c.status !== 'PAID_OUT' || !c.ours);
-  if (moved) {
-    throw Object.assign(
-      new Error(`لا يمكن إلغاء السند: الشيك ${moved.check_no} حالته ${CHECK_STATUS_TEXT[moved.status] ?? moved.status}. عالجه من خزينة الشيكات`),
-      { code: 'INVALID_STATE' },
-    );
-  }
+  return moved ? { checkId: moved.id, message: `لا يمكن إلغاء السند: الشيك ${moved.check_no} حالته ${CHECK_STATUS_TEXT[moved.status] ?? moved.status}. عالجه من خزينة الشيكات` } : null;
+}
+
+export async function assertPaymentChecksStillOut(client: PoolClient, companyId: string, voucherId: string): Promise<void> {
+  const moved = await findMovedPaymentCheck(client, companyId, voucherId, true);
+  if (moved) throw Object.assign(new Error(moved.message), { code: 'INVALID_STATE' });
 }
 
 export async function cancelConfirmedVoucher(
@@ -441,6 +443,8 @@ export async function cancelConfirmedVoucher(
     companyId: string;
     voucherId: string;
     userId: string | null;
+    /** سبب الإلغاء في السجل: المستند الأصلي الذي أُلغي (C-078). */
+    reason: string;
     allowEmployeeAdvance?: boolean;
   },
 ): Promise<void> {
@@ -458,12 +462,14 @@ export async function cancelConfirmedVoucher(
       statusCode: 409,
     });
   }
+  await lockVoucherParty(client, input.companyId, row.party_type, row.party_id);
   if (row.status === 'CONFIRMED' && row.voucher_type === 'PAYMENT') await assertPaymentChecksStillOut(client, input.companyId, input.voucherId);
 
   const existingLines = row.status === 'CONFIRMED'
     ? await loadVoucherConfirmationLines(client, input.companyId, input.voucherId)
     : [];
   if (row.status === 'CONFIRMED' && (row.cashbox_id || existingLines.length > 0)) {
+    await lockVoucherAccounts(client, input.companyId, [], [row.cashbox_id, ...existingLines.map((l) => l.cashboxId)]);
     await applyVoucherCancellation(client, {
       companyId: input.companyId,
       voucherId: input.voucherId,
@@ -503,9 +509,15 @@ export async function cancelConfirmedVoucher(
       amount: Number(row.amount),
       currencyCode: String(row.currency_code || 'USD').trim().toUpperCase(),
       description: `إلغاء سند ${row.voucher_type === 'RECEIPT' ? 'قبض' : 'صرف'} رقم ${row.voucher_no}`,
+      reason: input.reason,
       before: { status: row.status, amount: Number(row.amount), currencyCode: row.currency_code },
       after: { status: 'CANCELLED' },
       eventKey: `VC_CA:${input.voucherId}`,
+    });
+  } else {
+    await insertAuditLog(client, {
+      companyId: input.companyId, userId: input.userId, action: 'VOUCHER_CANCELLED', entityType: 'voucher', entityId: input.voucherId,
+      details: { voucherNo: row.voucher_no, amount: Number(row.amount), currencyCode: String(row.currency_code || 'USD').trim().toUpperCase(), wasStatus: row.status, reason: input.reason },
     });
   }
 }

@@ -1519,6 +1519,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         companyId,
         voucherId: a.voucher_id,
         userId,
+        reason: 'إلغاء صرف سلفة الموظف',
         allowEmployeeAdvance: true,
       });
 

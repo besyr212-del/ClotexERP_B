@@ -48,17 +48,35 @@ export function assertNoCheckOnInvoiceLink(d: { referenceDocumentType?: string |
   throw Object.assign(new Error('سند الشيك يُسجَّل على الحساب ولا يُربط بفاتورة'), { code: 'VALIDATION' });
 }
 
+/** الفاتورة التي يسدّدها السند: القبض فاتورة بيع، والدفع فاتورة شراء. */
+export function linkedInvoiceOf(voucherType: string, referenceDocumentType: string | null | undefined, referenceDocumentNo: string | null | undefined): { type: InvoiceRefType; no: string } | null {
+  const ref = String(referenceDocumentType ?? '').trim();
+  const no = String(referenceDocumentNo ?? '').trim();
+  if (!no || !((ref === 'SALE_INVOICE' && voucherType === 'RECEIPT') || (ref === 'PURCHASE_INVOICE' && voucherType === 'PAYMENT'))) return null;
+  return { type: ref as InvoiceRefType, no };
+}
+
+export async function loadLinkedInvoice(db: Db, companyId: string, ref: { type: InvoiceRefType; no: string }, lock: boolean) {
+  return (await db.query(
+    `SELECT id, total_amount, paid_amount, currency_code, exchange_rate_to_usd, usd_converted FROM ${SIDES[ref.type].table}
+      WHERE company_id=$1 AND invoice_no=$2 AND document_status='CONFIRMED'${lock ? ' FOR UPDATE' : ''}`, [companyId, ref.no])).rows[0] ?? null;
+}
+
+/** قفل فاتورة السند قبل السند نفسه: إلغاء الفاتورة يقفلها ثم يقفل سندها، فالترتيب واحد. */
+export async function lockInvoiceBeforeVoucher(client: PoolClient, companyId: string, voucherId: string): Promise<void> {
+  const v = (await client.query(`SELECT voucher_type, reference_document_type, reference_document_no FROM vouchers WHERE id=$1 AND company_id=$2`, [voucherId, companyId])).rows[0];
+  const ref = v ? linkedInvoiceOf(v.voucher_type, v.reference_document_type, v.reference_document_no) : null;
+  if (ref) await client.query(`SELECT id FROM ${SIDES[ref.type].table} WHERE company_id=$1 AND invoice_no=$2 FOR UPDATE`, [companyId, ref.no]);
+}
+
 /** إلغاء سند مثبّت مربوط بفاتورة يعيد مبلغه إلى المتبقي عليها. */
 export async function releaseInvoicePaymentOnVoucherCancel(client: PoolClient, companyId: string, userId: string | null, v: {
   voucherType: string; amount: number; currencyCode: string; exchangeRateToUsd: number; referenceDocumentType: string | null; referenceDocumentNo: string | null;
 }): Promise<void> {
-  const ref = String(v.referenceDocumentType ?? '').trim();
-  const no = String(v.referenceDocumentNo ?? '').trim();
-  if (!no || !((ref === 'SALE_INVOICE' && v.voucherType === 'RECEIPT') || (ref === 'PURCHASE_INVOICE' && v.voucherType === 'PAYMENT'))) return;
-  const { table } = SIDES[ref as InvoiceRefType];
-  const inv = (await client.query(
-    `SELECT id, total_amount, paid_amount, currency_code, exchange_rate_to_usd, usd_converted FROM ${table}
-      WHERE company_id=$1 AND invoice_no=$2 AND document_status='CONFIRMED' FOR UPDATE`, [companyId, no])).rows[0];
+  const ref = linkedInvoiceOf(v.voucherType, v.referenceDocumentType, v.referenceDocumentNo);
+  if (!ref) return;
+  const { table } = SIDES[ref.type];
+  const inv = await loadLinkedInvoice(client, companyId, ref, true);
   if (!inv) return;
   const amount = convertAmountToInvoiceCurrency({
     amount: v.amount, fromCurrency: v.currencyCode, fromExchangeRateToUsd: v.exchangeRateToUsd,

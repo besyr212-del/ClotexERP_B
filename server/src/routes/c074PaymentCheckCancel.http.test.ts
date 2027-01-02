@@ -73,13 +73,13 @@ test('C-074: سند دفع تغيّرت حالة شيكه لا يُلغى، ول
     ]);
     const refused = async (voucher: string, checks: string[], message: string) => {
       const before = await state(voucher, checks);
-      const r = await raw('PATCH', `/api/vouchers/${voucher}/cancel`, {});
+      const r = await raw('PATCH', `/api/vouchers/${voucher}/cancel`, { reason: 'سبب الإلغاء' });
       assert.equal(r.statusCode, 400, r.body);
       assert.equal(r.json().message, message);
       assert.equal(await state(voucher, checks), before, 'الرفض بلا أي أثر');
       // المسار الثاني (يصله سند عميل عند حذف العميل) يرفض كذلك
       const { cancelConfirmedVoucher } = await import('../services/voucherCashboxService.js');
-      await assert.rejects(cancelConfirmedVoucher(fakeClient as never, { companyId: co, voucherId: voucher, userId: user }), { message });
+      await assert.rejects(cancelConfirmedVoucher(fakeClient as never, { companyId: co, voucherId: voucher, userId: user, reason: 'سبب الإلغاء' }), { message });
       assert.equal(await state(voucher, checks), before);
     };
 
@@ -101,12 +101,12 @@ test('C-074: سند دفع تغيّرت حالة شيكه لا يُلغى، ول
     const before = await money();
     const vo = await pay([out]);
     assert.notEqual(await money(), before);
-    await call('PATCH', `/api/vouchers/${vo}/cancel`, {});
+    await call('PATCH', `/api/vouchers/${vo}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await q('SELECT status, used_in_voucher_line_id u FROM checks WHERE id=$1', [out]), [{ status: 'RECEIVED', u: null }]);
     assert.equal(await money(), before);
     // ويُدفع به من جديد، فلا يُلغى السند القديم مرتين
     await pay([out]);
-    assert.equal((await raw('PATCH', `/api/vouchers/${vo}/cancel`, {})).statusCode, 400);
+    assert.equal((await raw('PATCH', `/api/vouchers/${vo}/cancel`, { reason: 'سبب الإلغاء' })).statusCode, 400);
     await app.close(); setPoolOverrideForTests(null as never);
     await db.query('ROLLBACK');
   } finally { await db.end(); }

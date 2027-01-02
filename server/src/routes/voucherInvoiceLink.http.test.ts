@@ -88,7 +88,7 @@ test('voucher settles a chosen open invoice: partial, full, over-payment, cheque
     assert.deepEqual(await inv('sales_invoices', 'SI1'), [0, 1000, 'unpaid', null], 'على الحساب لا يلمس أي فاتورة');
 
     // الإلغاء يعيد مبلغ السند وحده
-    await call('PATCH', `/api/vouchers/${first}/cancel`);
+    await call('PATCH', `/api/vouchers/${first}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await inv('sales_invoices', 'SI2'), [100, 64, 'partial', null]);
     // المرتجع المؤكد ينقص المتبقي القابل للقبض
     await q(`INSERT INTO return_invoices(company_id,return_no,return_type,status,customer_id,original_sales_invoice_id,return_date,currency_code,subtotal,total_amount) VALUES ($1,'R1','SALES_RETURN','CONFIRMED',$2,$3,'2026-11-21','USD',24,24)`, [co, cust, si2]);
@@ -100,7 +100,7 @@ test('voucher settles a chosen open invoice: partial, full, over-payment, cheque
     const p1 = await saved(pay(50));
     assert.deepEqual(await inv('purchase_invoices', 'PI1'), [50, 530, 'partial', null]);
     assert.deepEqual(await open('SUPPLIER', sup), ['PI1 530 USD']);
-    await call('PATCH', `/api/vouchers/${p1}/cancel`);
+    await call('PATCH', `/api/vouchers/${p1}/cancel`, { reason: 'سبب الإلغاء' });
     assert.deepEqual(await inv('purchase_invoices', 'PI1'), [0, 580, 'unpaid', null]);
 
     // إلغاء الفاتورة لا يلغي ما قبضه المحاسب بسند مستقل
