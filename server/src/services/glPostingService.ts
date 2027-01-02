@@ -4,7 +4,7 @@ import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { ensureCompanyGlCoa, ensureChequePolicyAccounts, ensureChecksPendingCustomerAccount, ensureCompanyOpeningBalanceGlAccount, ensureCompanyInvoiceGlAccounts, ensureCompanyOperatingExpenseCoa, ensureCompanyExternalJobCoa, ensureCompanyInventoryWasteGlAccount, getGlAccountIdByKey, resolveCashboxGlAccountId, GL_KEYS } from './glCoaService.js';
 import { todayYmd } from '../utils/businessDate.js';
 import { assertPeriodOpen } from './accountingPeriodLockService.js';
-import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
+import { effectiveConvertToUsd, nativeLedgerCurrency } from './nativeLedgerPolicy.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -896,20 +896,24 @@ export async function postPayrollPaymentToGl(
   );
   if (dup.rows.length) return;
 
-  const accrualCurRow = await client.query<{ currency_code: string }>(
-    `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
-       FROM journal_entries je
-       JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
-      WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
-      ORDER BY jl.line_no ASC
-      LIMIT 1`,
-    [input.companyId, input.payrollRunId],
-  );
-  const accrualCurrency = accrualCurRow.rows[0]?.currency_code?.toUpperCase() ?? null;
   const ccyIn = String(input.currencyCode || 'USD').trim().toUpperCase();
-  const nativeUnconverted = accrualCurrency
-    ? accrualCurrency !== 'USD'
-    : (ccyIn !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, ccyIn, undefined)) === false);
+  let accrualCurrency: string | null = null;
+  let nativeUnconverted = false;
+  if (await nativeLedgerCurrency(client, input.companyId)) {
+    const accrualCurRow = await client.query<{ currency_code: string }>(
+      `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
+         FROM journal_entries je
+         JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
+        WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
+        ORDER BY jl.line_no ASC
+        LIMIT 1`,
+      [input.companyId, input.payrollRunId],
+    );
+    accrualCurrency = accrualCurRow.rows[0]?.currency_code?.toUpperCase() ?? null;
+    nativeUnconverted = accrualCurrency
+      ? accrualCurrency !== 'USD'
+      : (ccyIn !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, ccyIn, undefined)) === false);
+  }
 
   const rate = nativeUnconverted
     ? 1

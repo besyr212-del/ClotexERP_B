@@ -2362,20 +2362,28 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       }
       const r = head.rows[0];
       const totalNet = Number(r.total_net);
-      const accCurRes = await client.query<{ currency_code: string }>(
-        `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
-           FROM journal_entries je
-           JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
-          WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
-          ORDER BY jl.line_no ASC LIMIT 1`,
-        [companyId, id],
-      );
-      const runCcy = String(r.currency_code || 'USD').trim().toUpperCase();
-      const legacyAccrualIsUsd = runCcy !== 'USD' && (accCurRes.rows[0]?.currency_code || '').toUpperCase() === 'USD';
-      const savedRunRate = Number(r.exchange_rate_to_usd ?? 0);
-      const payRate = legacyAccrualIsUsd
-        ? (parsed.data.exchangeRateToUsd ?? (savedRunRate > 0 && savedRunRate !== 1 ? savedRunRate : await resolvePaymentRateToUsd(client, companyId, r.currency_code)))
-        : await resolvePayrollRateIfNeeded(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
+      const isEgyptNativeBranch = Boolean(await nativeLedgerCurrency(client, companyId));
+      let legacyAccrualIsUsd = false;
+      let payRate: number;
+      if (!isEgyptNativeBranch) {
+        // C-065: سعر واحد لحركة الصندوق والقيد: المُرسَل، وإلا سعر الفرع.
+        payRate = await resolvePaymentRateToUsd(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
+      } else {
+        const accCurRes = await client.query<{ currency_code: string }>(
+          `SELECT COALESCE(NULLIF(trim(jl.currency_code), ''), 'USD') AS currency_code
+             FROM journal_entries je
+             JOIN journal_lines jl ON jl.entry_id = je.id AND jl.company_id = je.company_id
+            WHERE je.company_id=$1 AND je.source_type='PAYROLL_ACCRUAL' AND je.source_id=$2
+            ORDER BY jl.line_no ASC LIMIT 1`,
+          [companyId, id],
+        );
+        const runCcy = String(r.currency_code || 'USD').trim().toUpperCase();
+        legacyAccrualIsUsd = runCcy !== 'USD' && (accCurRes.rows[0]?.currency_code || '').toUpperCase() === 'USD';
+        const savedRunRate = Number(r.exchange_rate_to_usd ?? 0);
+        payRate = legacyAccrualIsUsd
+          ? (parsed.data.exchangeRateToUsd ?? (savedRunRate > 0 && savedRunRate !== 1 ? savedRunRate : await resolvePaymentRateToUsd(client, companyId, r.currency_code)))
+          : await resolvePayrollRateIfNeeded(client, companyId, r.currency_code, parsed.data.exchangeRateToUsd);
+      }
 
       // تقسيم الصرف بين النقد والتحويل البنكي من إعداد كل موظف (أو من مبالغ السطر الصريحة).
       const lineRows = await client.query<{ id: string; net_salary: string; cash_amount: string | null; bank_amount: string | null; pay_mode: string | null; split_bank_amount: string | null }>(
