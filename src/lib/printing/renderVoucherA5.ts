@@ -284,7 +284,7 @@ function resolvePrintPaymentLines(data: VoucherPrintData): Array<{
   const ref = firstCheck?.checkNo
     ? `${t('voucher.checkMethod')} ${firstCheck.checkNo} (${formatAmountDisplay(String(amt), defaultCurrency)})`
     : '—';
-  const dt = firstCheck?.dueDate ? normalizeVoucherDate(firstCheck.dueDate) : normalizeVoucherDate(data.voucherDate);
+  const dt = normalizeVoucherDate(data.voucherDate);
   return [
     {
       methodLabel: payMethodLabel(headerMethod),
@@ -786,7 +786,8 @@ export function voucherRowToPrintData(voucher: {
     currencyCode: ln.currencyCode,
     reference: ln.transactionRef,
     checkNo: ln.checkNo,
-    transactionDate: ln.transactionDate ?? ln.checkDueDate,
+    // تاريخ العملية فقط: استحقاق الشيك يُطبع مع بيانات الشيك نفسه
+    transactionDate: ln.transactionDate,
   }));
 
   const lineMethods = rawLines

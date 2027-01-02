@@ -193,6 +193,9 @@ test('C-079: الطباعة وPDF وExcel وتيليغرام للسند المخ
     assert.ok(mixedHtml.includes('صندوق القاهرة'));
     assert.ok(mixedHtml.includes('البنك التجاري'));
     assert.ok(mixedHtml.includes('حافظة الشيكات'));
+    const checkLine = mixedPrintData.paymentLines?.find((l) => l.checkNo === 'CHK-21');
+    assert.equal(checkLine?.transactionDate, null, 'الاستحقاق لا يُطبع تحت «تاريخ العملية»');
+    assert.match(mixedHtml, /2027-04-01/, 'الاستحقاق مطبوع مع بيانات الشيك');
     assert.match(mixedHtml, /CHK-21<\/b> \(<b class="ltr">EGP 300<\/b>\)/, 'مبلغ الشيك مكتوب بجانب رقمه');
 
     // النص السردي يذكر المبلغ لكل وسيلة ولا يكرر اسم وسيلة حتى لو تكرر النقدي بسطرين (40 + 60 = 100)

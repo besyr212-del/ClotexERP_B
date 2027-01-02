@@ -440,8 +440,13 @@ export const BondRecords = () => {
                       <td className="whitespace-nowrap px-4 py-3.5 font-medium text-[#68657A]">
                         <bdi dir="ltr">{fmtDate(bond.voucher_date)}</bdi>
                       </td>
-                      <td className="max-w-[200px] truncate px-4 py-3.5 font-bold text-[#242333]" title={bond.party_name || ''}>
+                      <td className="max-w-[200px] truncate px-4 py-3.5 font-bold text-[#242333]" title={[bond.party_name, voucherPurposeAr(bond.purpose), bond.description].filter(Boolean).join(' · ')}>
                         {bond.party_name || '—'}
+                        {(bond.purpose || bond.description) && (
+                          <span className="block truncate text-xs font-medium text-[#68657A]" data-testid="bond-row-note">
+                            {[bond.purpose ? voucherPurposeAr(bond.purpose) : '', bond.description].filter(Boolean).join(' · ')}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-3.5" data-testid="bond-row-method">
                         <Tag kind="BANK">{methodText}</Tag>
@@ -545,6 +550,11 @@ export const BondRecords = () => {
                   {bond.party_name?.trim() ? (
                     <div className="break-words text-sm font-bold text-[#242333]">{bond.party_name}</div>
                   ) : null}
+                  {(bond.purpose || bond.description) && (
+                    <div className="line-clamp-2 break-words text-xs font-medium text-[#68657A]">
+                      {[bond.purpose ? voucherPurposeAr(bond.purpose) : '', bond.description].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
 
                   <div className="flex flex-wrap items-center gap-1.5 text-xs">
                     <Tag kind="BANK">{methodText}</Tag>
