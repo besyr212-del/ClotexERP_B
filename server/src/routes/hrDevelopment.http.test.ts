@@ -175,9 +175,9 @@ test('hr development: wage structure, dated wage change, leave approval, month d
     assert.equal(Number(runRow.paid_cash_amount) + Number(runRow.paid_bank_amount), Number((await q('SELECT total_net FROM payroll_runs WHERE id=$1', [runId]))[0].total_net));
     assert.equal(Number((await q('SELECT current_balance FROM cashboxes WHERE id=$1', [bank]))[0].current_balance), 100000 - 4000);
     assert.equal((await q('SELECT status FROM advance_installments WHERE id=$1', [dues[0].id]))[0].status, 'PAID', 'القسط المخصوم يُعلَّم مدفوعاً');
-    // قيد الدفع متوازن ويحمل سطرين نقداً وبنكاً
+    // قيد الدفع متوازن ويحمل ثلاثة أسطر دائنة: نقداً وبنكاً وتسوية قسط السلفة (2990)
     const je = await q("SELECT count(*)::int AS n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.entry_id WHERE je.source_type='PAYROLL_PAYMENT' AND je.source_id=$1 AND jl.credit>0", [runId]);
-    assert.equal(je[0].n, 2);
+    assert.equal(je[0].n, 3);
 
     // ───── سجل التدقيق + أرصدة الإجازات ─────
     const adj = await call('POST', '/api/payroll/leave-adjustments', { employeeId: emp1.id, year: 2026, days: 2, reason: 'تسوية' });

@@ -2290,6 +2290,15 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'لا يمكن التأكيد', 'INVALID_STATE');
       }
       const r = row.rows[0];
+      const instAdvRes = await client.query<{ s: string }>(
+        `SELECT COALESCE(SUM(ai.amount), 0)::text AS s
+           FROM advance_installments ai
+          WHERE ai.company_id=$2 AND ai.status='PENDING' AND ai.id IN (
+            SELECT i.installment_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
+             WHERE l.payroll_run_id=$1 AND i.installment_id IS NOT NULL)`,
+        [id, companyId],
+      );
+      const runAdvAmt = round2(Number(instAdvRes.rows[0]?.s ?? 0));
       const periodDate = `${r.period_year}-${String(r.period_month).padStart(2, '0')}-01`;
       await postPayrollAccrualToGl(client, {
         companyId,
@@ -2297,7 +2306,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         payrollNo: r.payroll_no,
         exchangeRateToUsd: Number(r.exchange_rate_to_usd) || 1,
         periodDate,
-        totalNet: Number(r.total_net),
+        totalNet: round2(Number(r.total_net) + runAdvAmt),
         currencyCode: r.currency_code,
         userId,
       });
