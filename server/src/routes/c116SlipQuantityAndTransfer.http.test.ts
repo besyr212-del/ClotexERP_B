@@ -313,7 +313,8 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     assert.deepEqual(await save(30, 9), [30, 7.5, 9]);
     assert.deepEqual(await save(30, 9), [30, 7.5, 9], 'إعادة الحفظ لا تزيد الوزن');
     assert.deepEqual(await save(28, 9), [28, 7, 8.5], 'وزن التوب بنسبة طوله الجديد');
-    assert.equal((await save(27, 6))[1], 6, 'وزن كتبه المستخدم يُحفظ');
+    assert.equal((await save(27, 9))[1], 6.75, 'الوزن المحفوظ على السطر ليس وزناً كتبه المستخدم');
+    assert.equal((await save(26, 6))[1], 6, 'وزن كتبه المستخدم يُحفظ');
 
     // توب لم يُنقل: الإلغاء يعمل
     const h = await receive(8, 2);
