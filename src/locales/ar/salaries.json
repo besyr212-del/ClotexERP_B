@@ -43,6 +43,7 @@
       "PAYROLL_RUN_PAID": "صرف مسير رواتب",
       "PAYROLL_RUN_REVERSED": "عكس دفعة راتب",
       "PAYROLL_RUN_REVIEWED": "مراجعة مسير رواتب",
+      "PAYROLL_RUN_CANCELLED": "إلغاء مسير رواتب",
       "PAYROLL_ADVANCE_CREATED": "صرف سلفة",
       "PAYROLL_ADVANCES_IMPORTED": "استيراد سلف من ملف",
       "PAYROLL_INSTALLMENT_MARKED_PAID": "تحديد قسط كمدفوع",
@@ -143,7 +144,10 @@
     "compareStatusADDED": "جديد",
     "compareStatusREMOVED": "غير موجود بالمسير الثاني",
     "compareStatusCHANGED": "تغيّر",
-    "compareStatusSAME": "بلا تغيير"
+    "compareStatusSAME": "بلا تغيير",
+    "cancel": "إلغاء المسير",
+    "cancelTitle": "إلغاء مسير {{payrollNo}}",
+    "cancelEffect": "المسير لم يُدفع. يُعكس قيد الاستحقاق إن كان معتمداً، وتبقى أقساط السلف غير مدفوعة، ويظهر المسير «ملغى»."
   },
   "buttons.importExcel": "استيراد كشف رواتب Excel",
   "payrollImport": {

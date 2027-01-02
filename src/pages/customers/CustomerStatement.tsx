@@ -6,7 +6,7 @@ import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
 import { useStatementVoucherLinks } from '../../components/vouchers/InvoiceVoucherLink';
-import { canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
+import { canDeleteUser, canPriceUser, canSeeFinanceUser } from '../../lib/priceAccess';
 import { InvoicePriceEditModal } from '../../components/statements/InvoicePriceEditModal';
 import React, { useLayoutEffect, useState, useMemo, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -58,7 +58,8 @@ import {
   statementRowTintClass,
 } from '../../lib/customerStatementInvoiceDetails';
 import { listCustomers, type ApiCustomer } from '../../lib/api/customersApi';
-import { createCustomerDiscount } from '../../lib/api/customerDiscountsApi';
+import { ReasonDialog } from '../../components/hr/ReasonDialog';
+import { cancelCustomerDiscount, createCustomerDiscount } from '../../lib/api/customerDiscountsApi';
 import { listExchangeRates, type ExchangeRateDto } from '../../lib/api/exchangeRatesApi';
 import { ExchangeRatePopupButton } from '../../components/treasury/ExchangeRatePopupButton';
 import { QuantitiesLine, StatementSection, StatementSummary, useOpenSections } from '../../components/statements/StatementSummary';
@@ -300,6 +301,7 @@ const CustomerStatementInner = () => {
   const isUuid = (value: string) =>
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
+  const [cancelDiscount, setCancelDiscount] = useState<{ id: string; no: string; amount: string } | null>(null);
   const [openSource, setOpenSource] = useState<StatementSource | null>(null);
 
   useEffect(() => {
@@ -1077,6 +1079,17 @@ const CustomerStatementInner = () => {
         onPrinted={() => setPrintPreviewOpen(false)}
         onExported={() => setPrintPreviewOpen(false)}
       />
+      {cancelDiscount && (
+        <ReasonDialog danger title={t('discountCancel.title')} confirmLabel={t('discountCancel.confirm')} onClose={() => setCancelDiscount(null)}
+          onConfirm={async (reason) => {
+            await cancelCustomerDiscount(cancelDiscount.id, reason);
+            showToast({ type: 'success', message: t('discountCancel.done', { discountNo: cancelDiscount.no }) });
+            setCancelDiscount(null);
+            setVoucherRefreshTick((n) => n + 1);
+          }}>
+          <p className="text-slate-600">{t('discountCancel.effect', { discountNo: cancelDiscount.no, amount: cancelDiscount.amount })}</p>
+        </ReasonDialog>
+      )}
       {openSource && <StatementDocumentDrawer source={openSource} amountsHidden={hideFinancialColumns} onClose={() => setOpenSource(null)} />}
       <StatementHeader
         kind="customer"
@@ -1265,6 +1278,11 @@ const CustomerStatementInner = () => {
           onOpen={setOpenSource}
           onEditPrices={canEditPrices ? setPriceEditInvoiceId : undefined}
           voucherPath={voucherPath}
+          rowActions={(row) => (row.type === 'CUSTOMER_DISCOUNT' && row.sourceId && !hideFinancialColumns && canDeleteUser(priceMe, 'customers') ? (
+            <button type="button" data-testid="customer-discount-cancel" onClick={() => setCancelDiscount({ id: row.sourceId!, no: row.documentNo, amount: `${qty(row.creditOriginal ?? row.credit)} ${row.currency}` })} className="ms-2 inline-flex min-h-9 items-center rounded-lg bg-rose-50 px-2.5 font-sans text-xs font-bold text-rose-700 hover:bg-rose-100">
+              {t('discountCancel.button')}
+            </button>
+          ) : null)}
         />
 
         {selectedCustomer && fabricItems.length > 0 && (

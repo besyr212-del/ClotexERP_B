@@ -6,6 +6,7 @@ import { DateInput } from '../components/common/DateInput';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { ReasonDialog } from '../components/hr/ReasonDialog';
 import { PayrollLineItemsModal } from '../components/hr/PayrollLineItemsModal';
 import { RunDisbursementModal } from '../components/hr/RunDisbursementModal';
 import { AdvanceScheduleModal } from '../components/hr/AdvanceScheduleModal';
@@ -34,6 +35,7 @@ import { applyDueInstallmentsToRun,
   listPayrollRuns,
   markPayrollRunPaid,
   confirmPayrollRun,
+  cancelPayrollRun,
   reviewPayrollRun,
   payEmployeeSalary,
   getEmployeePayrollSummary,
@@ -435,6 +437,8 @@ export const Salaries = () => {
     }
   };
 
+  const [cancelRun, setCancelRun] = useState<PayrollRunDto | null>(null);
+
   const handleConfirmRun = useCallback(async (run: PayrollRunDto) => {
     setConfirmingRunId(run.id);
     try {
@@ -789,6 +793,11 @@ export const Salaries = () => {
                     >
                       {confirmingRunId === run.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                       {t('runs.confirm')}
+                    </button>
+                  )}
+                  {(run.status === 'DRAFT' || run.status === 'CONFIRMED') && hasPermission('payroll.approve') && (
+                    <button type="button" data-testid="payroll-run-cancel" onClick={() => setCancelRun(run)} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100">
+                      {t('runs.cancel')}
                     </button>
                   )}
                   {(run.status === 'CONFIRMED' || run.status === 'PAID') && (
@@ -1280,6 +1289,14 @@ export const Salaries = () => {
           onClose={() => setScheduleFor(null)}
           onSaved={() => { setScheduleFor(null); void loadPendingInstallments(); }}
         />
+      )}
+
+      {cancelRun && (
+        <ReasonDialog danger title={t('runs.cancelTitle', { payrollNo: cancelRun.payroll_no })} confirmLabel={t('runs.cancel')} onClose={() => setCancelRun(null)}
+          onConfirm={async (reason) => { await cancelPayrollRun(cancelRun.id, reason); setCancelRun(null); await load(); }}>
+          <p className="font-bold">{cancelRun.period_month}/{cancelRun.period_year} · {money(cancelRun.total_net, cancelRun.currency_code)}</p>
+          <p className="text-slate-600">{t('runs.cancelEffect')}</p>
+        </ReasonDialog>
       )}
 
       {disbRun && (

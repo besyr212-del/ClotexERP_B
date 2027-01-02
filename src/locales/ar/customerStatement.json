@@ -170,5 +170,10 @@
   "fileName.comprehensiveSuffix": "شامل",
   "fileName.customerDuesPrefix": "ذمم_العملاء",
   "toast.duesExportedWithFailures": "تم التصدير لكن تعذّر جلب كشف {{count}} عميل — ظهروا بسطر «تعذّر جلب الكشف»، يُرجى إعادة المحاولة.",
-  "statementTable.openDocumentTitle": "فتح المستند"
+  "statementTable.openDocumentTitle": "فتح المستند",
+  "discountCancel.button": "إلغاء الحسم",
+  "discountCancel.title": "إلغاء حسم العميل",
+  "discountCancel.confirm": "إلغاء الحسم",
+  "discountCancel.done": "أُلغي الحسم {{discountNo}} وعاد المبلغ إلى رصيد العميل.",
+  "discountCancel.effect": "يُلغى الحسم {{discountNo}} بمبلغ {{amount}}، ويعود المبلغ إلى ذمة العميل بقيد عكسي."
 }

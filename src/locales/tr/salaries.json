@@ -43,6 +43,7 @@
       "PAYROLL_RUN_PAID": "Maaş bordrosu ödendi",
       "PAYROLL_RUN_REVERSED": "Maaş ödemesi geri alındı",
       "PAYROLL_RUN_REVIEWED": "Maaş bordrosu incelendi",
+      "PAYROLL_RUN_CANCELLED": "Maaş bordrosu iptal edildi",
       "PAYROLL_ADVANCE_CREATED": "Avans ödendi",
       "PAYROLL_ADVANCES_IMPORTED": "Avanslar dosyadan aktarıldı",
       "PAYROLL_INSTALLMENT_MARKED_PAID": "Taksit ödendi olarak işaretlendi",
@@ -143,7 +144,10 @@
     "compareStatusADDED": "Yeni",
     "compareStatusREMOVED": "İkinci Dönemde Yok",
     "compareStatusCHANGED": "Değişti",
-    "compareStatusSAME": "Değişmedi"
+    "compareStatusSAME": "Değişmedi",
+    "cancel": "Bordroyu iptal et",
+    "cancelTitle": "{{payrollNo}} bordrosunu iptal et",
+    "cancelEffect": "Bordro ödenmedi. Onaylandıysa tahakkuk kaydı ters çevrilir, avans taksitleri ödenmemiş kalır ve bordro «iptal» görünür."
   },
   "buttons.importExcel": "Excel Maaş Bordrosu İçe Aktar",
   "payrollImport": {

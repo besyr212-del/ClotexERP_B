@@ -178,6 +178,7 @@
   "serverDraft.keepMineReplaceServer": "الاحتفاظ بنسختي واستبدال نسخة الخادم",
   "serverDraft.loadServerCopy": "تحميل نسخة الخادم",
   "reasonDialog": {
+    "back": "رجوع",
     "reason": "السبب (إلزامي، 3 أحرف على الأقل)",
     "failed": "تعذّر التنفيذ"
   },

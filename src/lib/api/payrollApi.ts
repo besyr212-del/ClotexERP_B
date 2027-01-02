@@ -187,6 +187,14 @@ export async function getEmployeePayrollSummary(employeeId: string, year: number
   );
 }
 
+/** إلغاء مسير لم يُدفع: يعكس قيد الاستحقاق إن كان معتمداً. */
+export async function cancelPayrollRun(runId: string, reason: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; status: string } }>(
+    `/api/payroll/runs/${encodeURIComponent(runId)}/cancel`,
+    { method: 'PATCH', body: JSON.stringify({ reason }) },
+  );
+}
+
 export async function reversePayrollRun(runId: string, reason: string) {
   return apiFetch<{ ok: boolean; data: { id: string; status: string; reversed: boolean } }>(
     `/api/payroll/runs/${encodeURIComponent(runId)}/reverse`,

@@ -91,7 +91,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     if (!bond) return;
     if (
       !window.confirm(
-        t('confirmDialog.cancelMessage', { voucherNo: bond.voucher_no }),
+        t(bond.status === 'DRAFT' ? 'confirmDialog.cancelDraftMessage' : 'confirmDialog.cancelMessage', { voucherNo: bond.voucher_no }),
       )
     ) {
       return;
@@ -216,14 +216,14 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                   {t('header.confirm')}
                 </button>
               )}
-              {bond.status === 'CONFIRMED' && (
+              {(bond.status === 'CONFIRMED' || bond.status === 'DRAFT') && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void doCancel()}
                   className="px-3 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
                 >
-                  {t('header.cancel')}
+                  {t(bond.status === 'DRAFT' ? 'header.cancelDraft' : 'header.cancel')}
                 </button>
               )}
             </div>

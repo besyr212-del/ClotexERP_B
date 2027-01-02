@@ -178,6 +178,7 @@
   "serverDraft.keepMineReplaceServer": "Kendi sürümümü koru ve sunucudakini değiştir",
   "serverDraft.loadServerCopy": "Sunucu sürümünü yükle",
   "reasonDialog": {
+    "back": "Geri",
     "reason": "Neden (zorunlu, en az 3 karakter)",
     "failed": "İşlem yapılamadı"
   },

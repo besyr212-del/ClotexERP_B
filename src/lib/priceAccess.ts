@@ -23,6 +23,14 @@ export function canApproveUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permM
   return user.role === 'accountant' || user.role === 'manager';
 }
 
+/** إلغاء/حذف ضمن قسم: مسارات الإلغاء على الخادم تُفحص بإجراء delete. */
+export function canDeleteUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permMatrix'> | null | undefined, module: string): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (user.permMode === 'CUSTOM') return (user.permMatrix ?? []).includes(`p:${module}.delete`);
+  return user.role === 'accountant' || user.role === 'manager';
+}
+
 /** تعديل مباشر بلا إذن (يطابق canEditDirect بالخادم): مدير/محاسب/مدير تشغيلي بالدور؛ وبالمصفوفة من مُنح «تعديل». */
 export function canEditDirectUser(user: Pick<AuthUser, 'role' | 'permMode' | 'permMatrix'> | null | undefined, module: string): boolean {
   if (!user) return false;

@@ -53,7 +53,8 @@ test('C-098: تأكيد المسير الجماعي يقيّد الاستحقا�
       assert.equal(await glNet(br.co, '6101'), 1000, `[${code}] مصروف الرواتب عند الاعتماد = 1,000`);
       assert.equal(await glNet(br.co, '2210'), -1000, `[${code}] رواتب مستحقة 2210 دائنة بـ 1,000`);
 
-      await br.admin.call('PATCH', `/api/payroll/runs/${runCancel.id}/cancel`, {});
+      await br.admin.call('PATCH', `/api/payroll/runs/${runCancel.id}/cancel`, { reason: 'تجربة إلغاء' });
+      assert.equal((await q("SELECT details->>'reason' AS r FROM audit_logs WHERE action='PAYROLL_RUN_CANCELLED' AND entity_id=$1", [runCancel.id]))[0]?.r, 'تجربة إلغاء');
       assert.equal(await glNet(br.co, '6101'), 0);
       assert.equal(await glNet(br.co, '2210'), 0);
       assert.equal(await glNet(br.co, '2990'), 200);

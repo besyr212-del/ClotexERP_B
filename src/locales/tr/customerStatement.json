@@ -170,5 +170,10 @@
   "fileName.comprehensiveSuffix": "Kapsamli",
   "fileName.customerDuesPrefix": "Musteri_Alacaklari",
   "toast.duesExportedWithFailures": "Dışa aktarıldı ancak {{count}} müşterinin ekstresi alınamadı — \"Ekstre alınamadı\" satırıyla gösterildi, tekrar deneyin.",
-  "statementTable.openDocumentTitle": "Belgeyi Aç"
+  "statementTable.openDocumentTitle": "Belgeyi Aç",
+  "discountCancel.button": "İskontoyu iptal et",
+  "discountCancel.title": "Müşteri iskontosunu iptal et",
+  "discountCancel.confirm": "İskontoyu iptal et",
+  "discountCancel.done": "{{discountNo}} iskontosu iptal edildi; tutar müşteri bakiyesine geri eklendi.",
+  "discountCancel.effect": "{{amount}} tutarındaki {{discountNo}} iskontosu iptal edilir ve tutar ters kayıtla müşterinin borcuna geri eklenir."
 }

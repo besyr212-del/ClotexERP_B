@@ -54,7 +54,7 @@ export const ReasonDialog: React.FC<{
           <button type="button" data-testid="reason-confirm" disabled={!ready || busy} onClick={() => void run()} className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-4 font-bold text-white disabled:opacity-50 ${danger ? 'bg-rose-600 hover:bg-rose-700' : 'bg-indigo-600 hover:bg-indigo-700'}`}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}{confirmLabel}
           </button>
-          <button type="button" disabled={busy} onClick={onClose} className="min-h-11 flex-1 rounded-lg border border-slate-200 px-4 font-bold text-slate-600 hover:bg-slate-50">{t('cancel')}</button>
+          <button type="button" disabled={busy} onClick={onClose} className="min-h-11 flex-1 rounded-lg border border-slate-200 px-4 font-bold text-slate-600 hover:bg-slate-50">{t('reasonDialog.back')}</button>
         </div>
       </div>
     </div>,

@@ -2570,6 +2570,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
             )`,
         [id, companyId],
       );
+      const reason = String((req.body as { reason?: unknown } | null)?.reason ?? '').trim().slice(0, 500);
+      await insertAuditLog(client, { companyId, userId, action: 'PAYROLL_RUN_CANCELLED', entityType: 'payroll_run', entityId: id, details: { payrollNo: cur.rows[0].payroll_no, previousStatus: st, reason: reason || null } });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: upd.rows[0] });
     } catch (e) {
