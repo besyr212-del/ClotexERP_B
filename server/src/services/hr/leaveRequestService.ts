@@ -7,7 +7,7 @@ import { computeAnnualLeaveBalance } from './leaveBalance.js';
 import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
 import { LEAVE_REQUIRING_APPROVAL, leaveNeedsApproval } from './leaveApproval.js';
 import { isWithinService } from './servicePeriod.js';
-import { isSalaryPaid, recomputeLate } from './shiftRules.js';
+import { recomputeLate, sqlSalaryPaid } from './shiftRules.js';
 import { sqlIsWeeklyRest } from './weeklyRest.js';
 
 /** C-108: طلب الإجازة وموافقة المدير من حسابه. فرع مصر فقط. */
@@ -99,7 +99,9 @@ async function assertMonthsOpen(db: Db, companyId: string, employeeId: string, d
       `SELECT 1 FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='APPROVED'`,
       [companyId, employeeId, Number(month.slice(0, 4)), Number(month.slice(5))]);
     if (approved.rows.length) fail(`يوم ${dmy(day)}: شهره معتمد. أعد فتح الشهر أولاً`);
-    if (await isSalaryPaid(db, companyId, employeeId, day)) fail(`يوم ${dmy(day)}: راتب شهره مؤكد أو مدفوع. اعكس المسير أولاً`);
+    // بلا isSalaryPaid: هي تتجاوز الأشهر التي قبل قواعد مصر، والطلب بأثر رجعي قد يصل إليها.
+    const paid = await db.query(`SELECT 1 FROM (SELECT $1::uuid AS company_id, $2::uuid AS employee_id, $3::date AS attendance_date) d WHERE ${sqlSalaryPaid()}`, [companyId, employeeId, day]);
+    if (paid.rows.length) fail(`يوم ${dmy(day)}: راتب شهره مؤكد أو مدفوع. اعكس المسير أولاً`);
   }
 }
 

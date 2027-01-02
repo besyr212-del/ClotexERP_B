@@ -157,6 +157,12 @@ test('C-108: طلب الإجازة وموافقة المدير وإلغاؤها'
     assert.match(await boss.refused('POST', `${API}/${m.id}/approve`, {}), /معتمد/);
     assert.equal(await day(sat, e2.id), null);
 
+    // راتب الشهر الماضي خرج بلا اعتماد الدوام، والفرع بلا قواعد مؤرخة: مرفوض أيضاً
+    const e4 = await eg.employee({ hireDate: '2020-01-01' });
+    const run = await eg.admin.call('POST', '/api/payroll/runs', { periodMonth: Number(prev.slice(5)), periodYear: Number(prev.slice(0, 4)), lines: [{ employeeId: e4.id, baseSalary: 6000, allowances: 0, deductions: 0 }] });
+    await q("UPDATE payroll_runs SET status='PAID', paid_at=now() WHERE id=$1", [run.id]);
+    assert.match(await clerk.refused('POST', API, { ...body, employeeId: e4.id, from: abs1, to: abs1 }), /مؤكد أو مدفوع/);
+
     // سنوية قبل الإتاحة
     const fresh = await eg.employee({ hireDate: todayYmd() });
     const early = await clerk.call('POST', API, { ...body, employeeId: fresh.id, from: sat, to: sat });
