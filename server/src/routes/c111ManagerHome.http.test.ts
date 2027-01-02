@@ -44,7 +44,7 @@ test('C-111: لوحة المدير: كل رقم وقرار لمن يملكه، �
     assert.equal((await eg.admin.call('GET', `${HOME}?limit=500`)).decisions.items.length, 124);
     assert.deepEqual(a.salesToday, [{ currency: 'EGP', total: 100, count: 1 }, { currency: 'USD', total: 7, count: 1 }]);
     assert.deepEqual(a.receiptsToday, [{ currency: 'EGP', total: 40, count: 1 }]);
-    assert.deepEqual(a.absentToday, { absent: 0, notRecorded: 1, activeEmployees: 1 });
+    assert.deepEqual(a.absentToday, { absent: 0, onLeave: 0, notRecorded: 1, activeEmployees: 1 });
     assert.equal(a.late.ORDER_LATE.total, 1);
     assert.equal(a.late.DRAFT_STALE.total, 1);
     assert.equal(a.late.EXTERNAL_LATE.total, 0);

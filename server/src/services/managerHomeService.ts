@@ -138,7 +138,7 @@ export interface ManagerHome {
   /** غائب عن الرد لمن لا يملك dashboard.cash_totals. */
   receiptsToday?: Money;
   /** فرع مصر، لمن يقرأ الدوام. */
-  absentToday?: { absent: number; notRecorded: number; activeEmployees: number };
+  absentToday?: { absent: number; onLeave: number; notRecorded: number; activeEmployees: number };
   late: LateWork;
 }
 
@@ -159,7 +159,7 @@ export async function getManagerHome(db: Db, u: JwtPayload, opts: { cashTotals: 
   }
   if (canReadAttendance(u) && (await leaveRequestsEnabled(db, u.companyId))) {
     const a = await computeDailyAlerts(u.companyId, date, db as never);
-    home.absentToday = { absent: a.absent.length, notRecorded: a.notRecorded.length, activeEmployees: a.activeEmployees };
+    home.absentToday = { absent: a.absent.length, onLeave: a.onLeave.length, notRecorded: a.notRecorded.length, activeEmployees: a.activeEmployees };
   }
   return home;
 }
