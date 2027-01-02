@@ -108,7 +108,7 @@ export async function getHrHome(db: Db, u: JwtPayload) {
     }
     attendance = {
       activeEmployees: a.activeEmployees, ...Object.fromEntries(COUNTED.map((k) => [k, a[k].length])), late: a.late.length,
-      absentEmployees: a.absent, leaveEmployees: a.onLeave,
+      absentEmployees: a.absent, leaveEmployees: a.onLeave, notRecordedEmployees: a.notRecorded,
       // '' = بلا قسم
       departments: [...departments].map(([name, c]) => ({ name, ...c })).sort((x, y) => x.name.localeCompare(y.name, 'ar')),
     };

@@ -41,6 +41,7 @@ test('C-109: لوحة الموارد: الحضور مجموعه كامل، وك�
     const { present, absent, onLeave, rest, notRecorded, activeEmployees } = h.attendance;
     assert.deepEqual({ present, absent, onLeave, rest, notRecorded, activeEmployees }, { present: 3, absent: 1, onLeave: 1, rest: 3, notRecorded: 1, activeEmployees: 9 });
     assert.deepEqual(h.attendance.absentEmployees.map((x: any) => x.fullName), ['غايب']);
+    assert.deepEqual(h.attendance.notRecordedEmployees.map((x: any) => x.fullName), ['بلا سجل']);
     assert.deepEqual(h.attendance.departments.find((d: any) => d.name === 'تغليف'), { name: 'تغليف', present: 0, absent: 1, onLeave: 1, rest: 0, notRecorded: 0 });
     assert.equal(h.attendance.departments.reduce((n: number, d: any) => n + d.present + d.absent + d.onLeave + d.rest + d.notRecorded, 0), 9);
     // الحقول القديمة كما كانت

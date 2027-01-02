@@ -16,7 +16,7 @@ type Summary = {
   baseOrComprehensive: number; netEntitlement: number; dueAdvancesTotal: number; alreadySettledAdvances: number; alreadyPaid: number; remainingPayable: number;
 } | null;
 export type PayrollHomeRow = {
-  employeeId: string; employeeCode: string; fullName: string; currency: string;
+  employeeId: string; employeeCode: string; fullName: string; department: string | null; currency: string;
   salary: number; netEntitlement: number;
   /** سلف هذا الشهر: المستحق خصمه الآن، وما خُصم بدفعة سابقة. */
   advancesDue: number; advancesSettled: number;
@@ -29,21 +29,22 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 /** C-110: صف لكل موظف فعّال. لا معادلة هنا: كل الأرقام من ملخص الراتب نفسه. */
 export async function payrollHomeTable(
   db: Db, companyId: string, period: Period, summarize: (db: never, companyId: string, employeeId: string, year: number, month: number) => Promise<Summary>,
-): Promise<{ year: number; month: number; rows: PayrollHomeRow[]; totals: Array<{ currency: string; salary: number; paid: number; remaining: number }> }> {
-  const ids = (await db.query<{ id: string }>(`SELECT id FROM payroll_employees WHERE company_id=$1 AND is_active=true ORDER BY full_name, employee_code`, [companyId])).rows.map((r) => r.id);
+): Promise<{ year: number; month: number; rows: PayrollHomeRow[]; totals: Array<{ currency: string; salary: number; advances: number; paid: number; remaining: number }> }> {
+  const emps = (await db.query<{ id: string; department: string | null }>(`SELECT id, department FROM payroll_employees WHERE company_id=$1 AND is_active=true ORDER BY full_name, employee_code`, [companyId])).rows;
+  const department = new Map(emps.map((r) => [r.id, r.department?.trim() || null]));
   const rows: PayrollHomeRow[] = [];
-  for (let i = 0; i < ids.length; i += PARALLEL) {
-    for (const s of await Promise.all(ids.slice(i, i + PARALLEL).map((id) => summarize(db as never, companyId, id, period.year, period.month)))) {
+  for (let i = 0; i < emps.length; i += PARALLEL) {
+    for (const s of await Promise.all(emps.slice(i, i + PARALLEL).map((r) => summarize(db as never, companyId, r.id, period.year, period.month)))) {
       if (!s) continue;
       rows.push({
-        employeeId: s.employee.id, employeeCode: s.employee.employee_code, fullName: s.employee.full_name, currency: s.currencyCode,
+        employeeId: s.employee.id, employeeCode: s.employee.employee_code, fullName: s.employee.full_name, department: department.get(s.employee.id) ?? null, currency: s.currencyCode,
         salary: s.baseOrComprehensive, netEntitlement: s.netEntitlement, advancesDue: s.dueAdvancesTotal, advancesSettled: s.alreadySettledAdvances, paid: s.alreadyPaid, remaining: s.remainingPayable,
       });
     }
   }
   const totals = [...new Set(rows.map((r) => r.currency))].sort().map((currency) => {
-    const mine = rows.filter((r) => r.currency === currency), sum = (k: 'salary' | 'paid' | 'remaining') => r2(mine.reduce((n, r) => n + r[k], 0));
-    return { currency, salary: sum('salary'), paid: sum('paid'), remaining: sum('remaining') };
+    const mine = rows.filter((r) => r.currency === currency), sum = (k: 'salary' | 'advancesDue' | 'advancesSettled' | 'paid' | 'remaining') => r2(mine.reduce((n, r) => n + r[k], 0));
+    return { currency, salary: sum('salary'), advances: r2(sum('advancesDue') + sum('advancesSettled')), paid: sum('paid'), remaining: sum('remaining') };
   });
   return { ...period, rows, totals };
 }

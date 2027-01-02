@@ -38,6 +38,7 @@ test('C-110: جدول الرواتب في صفحة واحدة يطابق ملخ�
       assert.deepEqual([row(ids.USD).advancesDue, row(ids.USD).remaining], [150, 850]);
       assert.deepEqual(t.totals.map((x: any) => x.currency), ['SYP', 'TRY', 'USD']);
       assert.equal(t.totals.find((x: any) => x.currency === 'SYP').remaining, 1000);
+      assert.equal(t.totals.find((x: any) => x.currency === main).advances, main === 'USD' ? 250 : 100);
 
       await br.admin.refused('GET', `${TABLE}?year=2026&month=13`, undefined);
       await (await br.as(`no_${code}`, 'custom', ['attendance.manage'])).refused('GET', TABLE, undefined, 403);
