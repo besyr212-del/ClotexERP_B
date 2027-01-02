@@ -2,7 +2,7 @@ import { apiFetch } from './client';
 
 /** C-099 إلى C-106: قواعد رواتب فرع مصر. لبقية الفروع يرجع الخادم egypt=false فلا تظهر أي شاشة. */
 export type EgyptRuleVersion = {
-  effectiveFrom: string; lateEnabled: boolean; lateGraceMinutes: number; roundingStep: number | null; advanceCapPercent: number | null; minWageAmount: number | null;
+  effectiveFrom: string; lateEnabled: boolean; lateGraceMinutes: number; roundingStep: number | null; advanceCapPercent: number | null; minWageAmount: number | null; freePermissionMinutes: number | null;
 };
 export type EgyptRules = {
   egypt: boolean; versions: EgyptRuleVersion[]; paydayDay: number | null; trialFrom: string | null; trialTo: string | null;
@@ -15,7 +15,7 @@ type Ok<T> = Promise<{ ok: boolean; data: T }>;
 const send = <T>(method: 'POST' | 'PUT', url: string, body: unknown): Ok<T> => apiFetch(url, { method, body: JSON.stringify(body) });
 
 export const getEgyptRules = (): Ok<EgyptRules> => apiFetch('/api/payroll/egypt/rules');
-export const saveEgyptRules = (b: { effectiveFrom: string; lateEnabled: boolean; lateGraceMinutes: number; roundingStep: number | null }) => send<{ recomputed: number }>('PUT', '/api/payroll/egypt/rules', b);
+export const saveEgyptRules = (b: { effectiveFrom: string; lateEnabled: boolean; lateGraceMinutes: number; roundingStep: number | null; freePermissionMinutes: number | null }) => send<{ recomputed: number }>('PUT', '/api/payroll/egypt/rules', b);
 export const savePayday = (day: number | null) => send('PUT', '/api/payroll/egypt/payday', { day });
 export const saveTrialPeriod = (from: string | null, to: string | null) => send('PUT', '/api/payroll/egypt/trial', { from, to });
 

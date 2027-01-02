@@ -6,10 +6,14 @@ export type VoucherNarrativeCheck = {
   checkNo?: string | null;
   bankName?: string | null;
   dueDate?: string | null;
+  amount?: number | string | null;
 };
 
 export type VoucherNarrativeLineMethod = {
   paymentMethod?: string | null;
+  channel?: string | null;
+  accountKind?: string | null;
+  amount?: number | string | null;
 };
 
 export type VoucherNarrativeInput = {
@@ -25,6 +29,20 @@ export type VoucherNarrativeInput = {
   checks?: VoucherNarrativeCheck[] | null;
   lineMethods?: VoucherNarrativeLineMethod[] | null;
 };
+
+type CanonicalMethod = 'CASH' | 'BANK' | 'INSTAPAY' | 'WALLET' | 'CHECK';
+
+function canonicalLineMethod(l: VoucherNarrativeLineMethod): CanonicalMethod | '' {
+  const pm = String(l.paymentMethod ?? '').trim().toUpperCase();
+  const ch = String(l.channel ?? '').trim().toUpperCase();
+  const kind = String(l.accountKind ?? '').trim().toUpperCase();
+  if (!pm && !ch && !kind) return '';
+  if (pm === 'CHECK' || pm === 'CHEQUE' || kind === 'CHECKS') return 'CHECK';
+  if (ch === 'INSTAPAY' || pm === 'INSTAPAY') return 'INSTAPAY';
+  if (pm === 'WALLET' || kind === 'WALLET') return 'WALLET';
+  if (pm === 'BANK' || pm === 'TRANSFER' || pm === 'BANK_TRANSFER' || kind === 'BANK') return 'BANK';
+  return 'CASH';
+}
 
 function formatCheckLabel(checks: VoucherNarrativeCheck[], isAr: boolean): string {
   const valid = checks.filter((c) => String(c.checkNo ?? '').trim());
@@ -48,59 +66,77 @@ function formatCheckLabel(checks: VoucherNarrativeCheck[], isAr: boolean): strin
   return `${parts.join(', ')} numaralı çek ile`;
 }
 
-function paymentMethodLabel(input: Pick<VoucherNarrativeInput, 'paymentMethod' | 'checks' | 'lineMethods'>): { label: string; isCashOnly: boolean } {
+function methodPhrase(method: CanonicalMethod, checks: VoucherNarrativeCheck[], isAr: boolean): string {
+  if (method === 'CASH') return t('voucherNarrative.cashOnly');
+  if (method === 'BANK') return t('voucherNarrative.viaBankTransfer');
+  if (method === 'INSTAPAY') return t('voucherNarrative.viaInstapay');
+  if (method === 'WALLET') return t('voucherNarrative.viaWallet');
+  if (method === 'CHECK') return formatCheckLabel(checks, isAr);
+  return '';
+}
+
+function paymentMethodLabel(
+  input: Pick<VoucherNarrativeInput, 'paymentMethod' | 'checks' | 'lineMethods' | 'currencyCode'>,
+): { label: string; isCashOnly: boolean } {
   const isAr = i18n.language === 'ar';
   const checks = (input.checks ?? []).filter((c) => String(c.checkNo ?? '').trim());
-  const normalizedLineMethods = Array.from(
-    new Set(
-      (input.lineMethods ?? [])
-        .map((l) => String(l.paymentMethod ?? '').trim().toUpperCase())
-        .filter(Boolean)
-        .map((m) => (m === 'CHEQUE' ? 'CHECK' : m)),
-    ),
-  );
+  const rawLines = input.lineMethods ?? [];
 
-  // وجود بنود شيك أو تفاصيل شيكات يمنع وصف السند بأنه «نقداً» نهائياً (N-0249).
-  const hasCheck = checks.length > 0 || normalizedLineMethods.includes('CHECK');
-  if (hasCheck) {
-    const otherMethods = normalizedLineMethods.filter((m) => m !== 'CHECK');
-    const checkText = formatCheckLabel(checks, isAr);
-    if (!otherMethods.length) {
-      return { label: checkText, isCashOnly: false };
-    }
-    const otherLabels = otherMethods
+  const groupedAmounts = new Map<CanonicalMethod, number>();
+  let hasLineAmounts = false;
+  for (const line of rawLines) {
+    const m = canonicalLineMethod(line);
+    if (!m) continue;
+    const amt = Number(line.amount);
+    const add = Number.isFinite(amt) && amt > 0 ? amt : 0;
+    if (add > 0) hasLineAmounts = true;
+    groupedAmounts.set(m, (groupedAmounts.get(m) ?? 0) + add);
+  }
+  if (checks.length > 0 && !groupedAmounts.has('CHECK')) {
+    const checksSum = checks.reduce((sum, c) => {
+      const n = Number(c.amount);
+      return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+    }, 0);
+    if (checksSum > 0) hasLineAmounts = true;
+    groupedAmounts.set('CHECK', checksSum);
+  }
+
+  const distinctMethods = Array.from(groupedAmounts.keys());
+
+  if (distinctMethods.length > 1) {
+    const segments = distinctMethods
       .map((m) => {
-        if (m === 'CASH') return t('voucherNarrative.cashOnly');
-        if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
-        if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
-        if (m === 'WALLET') return isAr ? 'محفظة' : 'cüzdan ile';
-        return '';
+        const phrase = methodPhrase(m, checks, isAr);
+        if (!phrase) return '';
+        const sum = groupedAmounts.get(m) ?? 0;
+        if (hasLineAmounts && sum > 0) {
+          return `${formatAmountLabel(sum, input.currencyCode)} ${phrase}`;
+        }
+        return phrase;
       })
       .filter(Boolean);
-    const combined = [...otherLabels, checkText].join(isAr ? ' + ' : ' + ');
-    return { label: combined, isCashOnly: false };
+    const joined = segments.join(' + ');
+    return { label: hasLineAmounts ? `(${joined})` : joined, isCashOnly: false };
   }
 
-  if (normalizedLineMethods.length > 1) {
-    const combined = normalizedLineMethods
-      .map((m) => {
-        if (m === 'CASH') return t('voucherNarrative.cashOnly');
-        if (m === 'BANK') return t('voucherNarrative.viaBankTransfer');
-        if (m === 'TRANSFER') return t('voucherNarrative.viaTransfer');
-        if (m === 'WALLET') return isAr ? 'محفظة' : 'cüzdan ile';
-        return '';
-      })
-      .filter(Boolean)
-      .join(' + ');
-    return { label: combined, isCashOnly: false };
+  // وجود بنود شيك أو تفاصيل شيكات يمنع وصف السند بأنه «نقداً» نهائياً (N-0249).
+  if (checks.length > 0 || distinctMethods[0] === 'CHECK') {
+    return { label: formatCheckLabel(checks, isAr), isCashOnly: false };
   }
 
-  const m = (normalizedLineMethods[0] ?? String(input.paymentMethod ?? 'CASH').trim().toUpperCase());
+  if (distinctMethods.length === 1) {
+    const only = distinctMethods[0];
+    if (only === 'CASH') return { label: t('voucherNarrative.cashOnly'), isCashOnly: true };
+    return { label: methodPhrase(only, checks, isAr), isCashOnly: false };
+  }
+
+  const m = String(input.paymentMethod ?? 'CASH').trim().toUpperCase();
   if (m === 'CASH') return { label: t('voucherNarrative.cashOnly'), isCashOnly: true };
   if (m === 'CHECK' || m === 'CHEQUE') return { label: isAr ? 'بموجب شيك' : 'çek ile', isCashOnly: false };
+  if (m === 'INSTAPAY') return { label: t('voucherNarrative.viaInstapay'), isCashOnly: false };
   if (m === 'BANK') return { label: t('voucherNarrative.viaBankTransfer'), isCashOnly: false };
   if (m === 'TRANSFER') return { label: t('voucherNarrative.viaTransfer'), isCashOnly: false };
-  if (m === 'WALLET') return { label: isAr ? 'محفظة' : 'cüzdan ile', isCashOnly: false };
+  if (m === 'WALLET') return { label: t('voucherNarrative.viaWallet'), isCashOnly: false };
   return { label: '', isCashOnly: false };
 }
 

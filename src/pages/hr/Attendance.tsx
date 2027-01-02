@@ -13,6 +13,7 @@ import {
   importAttendanceFile,
   createEmployeesFromFingerprints,
   updateAttendanceRecord,
+  getMonthDetail,
   listShiftTypes,
   type AttendanceRecordDto,
   type AttendanceImportResultDto,
@@ -298,6 +299,7 @@ function EditModal({
   const [late, setLate] = useState('0');
   const [lateAuto, setLateAuto] = useState(false);
   const [permission, setPermission] = useState('0');
+  const [permissionUse, setPermissionUse] = useState<{ used: number; free: number } | null>(null);
   const [dayType, setDayType] = useState<'WORK' | 'REST' | 'HOLIDAY'>('WORK');
   const [otDay, setOtDay] = useState('0');
   const [otNight, setOtNight] = useState('0');
@@ -323,7 +325,21 @@ function EditModal({
     setError(null);
   }, [record]);
 
+  // C-124: كم استعمل الموظف من إذن الشهر في باقي أيامه، ليظهر الباقي عند كتابة الإذن.
+  useEffect(() => {
+    setPermissionUse(null);
+    if (!record) return undefined;
+    let alive = true;
+    const [y, m] = record.attendance_date.slice(0, 10).split('-').map(Number);
+    getMonthDetail(record.employee_id, y, m).then((r) => {
+      const p = r.data.detail.egypt?.permission;
+      if (alive && p?.freeMinutes) setPermissionUse({ used: Math.max(0, (p.usedMinutes ?? 0) - (record.status_code ? 0 : Number(record.permission_minutes) || 0)), free: p.freeMinutes });
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [record]);
+
   if (!record) return null;
+  const permissionLeft = permissionUse ? permissionUse.free - permissionUse.used - (Number(permission) || 0) : 0;
 
   async function handleSave() {
     setSaving(true);
@@ -383,6 +399,7 @@ function EditModal({
             <div>
               <label className="block text-xs font-bold text-slate-600">{t('editModal.permission')}</label>
               <input type="number" min="0" value={permission} onChange={(e) => setPermission(e.target.value)} className={`mt-1 ${inputCls}`} dir="ltr" />
+              {permissionUse && <p className={`mt-1 text-xs font-semibold ${permissionLeft < 0 ? 'text-rose-700' : 'text-slate-500'}`} data-testid="permission-left">{t(permissionLeft < 0 ? 'editModal.permissionOver' : 'editModal.permissionLeft', { minutes: Math.abs(permissionLeft), free: permissionUse.free })}</p>}
             </div>
             <div className="col-span-2">
               <label className="block text-xs font-bold text-slate-600">{t('editModal.dayType')}</label>

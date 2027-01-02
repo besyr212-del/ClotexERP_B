@@ -594,5 +594,19 @@
   "invoiceStatement.approvedReturns": "المرتجعات المعتمدة",
   "invoiceStatement.colRollSeq": "رقم التوب",
   "invoiceStatement.colNotes": "ملاحظات",
-  "invoiceStatement.colPricePerUnit": "السعر (للوحدة)"
+  "invoiceStatement.colPricePerUnit": "السعر (للوحدة)",
+  "voucher.cancelledStamp": "ملغى",
+  "voucher.draftStamp": "مسودة",
+  "voucher.meansTitle": "وسائل الدفع",
+  "voucher.meansColMethod": "الوسيلة",
+  "voucher.meansColAccountIn": "الحساب المستلم",
+  "voucher.meansColAccountOut": "الحساب الدافع",
+  "voucher.meansColAmount": "المبلغ والعملة",
+  "voucher.meansColRef": "المرجع",
+  "voucher.meansColDate": "تاريخ العملية",
+  "voucher.meansTotal": "الإجمالي",
+  "voucher.checksListTitle": "تفاصيل الشيكات",
+  "voucherNarrative.viaInstapay": "عبر إنستا باي",
+  "voucherNarrative.viaWallet": "عبر محفظة",
+  "telegramVoucher.methodLine": "وسيلة الدفع: {{method}}"
 }

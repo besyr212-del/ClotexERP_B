@@ -121,7 +121,8 @@ export type MonthDetail = {
 export type EgyptMonthDetail = {
   trial: boolean;
   late: { graceMinutes: number; countedMinutes: number; deduction: number };
-  permission: { countedMinutes: number; deduction: number };
+  /** countedMinutes = المخصوم: المستخدم في الشهر ناقص المجاني. */
+  permission: { usedMinutes: number; freeMinutes: number; countedMinutes: number; deduction: number };
   /** أيام لم تُحدد ورديتها بعد: تأخيرها لا يُخصم حتى يؤكدها الموظف. */
   shiftDecisions: string[];
   transport: { days: number; amount: number; unconfirmedSinglePunch: string[] };
@@ -243,7 +244,7 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
 /** C-100 وC-101 وC-104: تأخير وإذن وبدل انتقال يومي وتأمين وضريبة لشهر في فرع مصر. */
 async function computeEgyptMonth(
   db: Db, companyId: string, e: EmpRow,
-  m: { from: string; to: string; days: DayRow[]; rules: { late: boolean; graceMinutes: number; trial: boolean }; monthly: boolean; wholeMonth: boolean; hourlyRate: number },
+  m: { from: string; to: string; days: DayRow[]; rules: { late: boolean; graceMinutes: number; freePermissionMinutes: number; trial: boolean }; monthly: boolean; wholeMonth: boolean; hourlyRate: number },
 ): Promise<EgyptMonthDetail> {
   const restDay = resolveRestDay(e.weekly_rest_day, e.branch_rest_day);
   const amounts = await loadDatedAmounts(db, companyId, e.id);
@@ -265,6 +266,8 @@ async function computeEgyptMonth(
       permission += counted.permission;
     }
   }
+  // المجاني على مجموع الشهر لا على اليوم، فترتيب الأيام لا يغيّر النتيجة.
+  const chargedPermission = Math.max(0, permission - m.rules.freePermissionMinutes);
   let transportDays = 0, transportAmount = 0;
   const unconfirmedSinglePunch: string[] = [];
   for (const d of m.days) {
@@ -280,7 +283,7 @@ async function computeEgyptMonth(
   return {
     trial: m.rules.trial,
     late: { graceMinutes: m.rules.graceMinutes, countedMinutes: r2(late), deduction: r2((late / 60) * m.hourlyRate) },
-    permission: { countedMinutes: r2(permission), deduction: r2((permission / 60) * m.hourlyRate) },
+    permission: { usedMinutes: r2(permission), freeMinutes: m.rules.freePermissionMinutes, countedMinutes: r2(chargedPermission), deduction: r2((chargedPermission / 60) * m.hourlyRate) },
     shiftDecisions,
     transport: { days: transportDays, amount: r2(transportAmount), unconfirmedSinglePunch },
     socialInsurance: monthlyAmount('SOCIAL_INSURANCE'), incomeTax: monthlyAmount('INCOME_TAX'),

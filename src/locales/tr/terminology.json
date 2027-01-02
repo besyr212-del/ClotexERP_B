@@ -594,5 +594,19 @@
   "invoiceStatement.approvedReturns": "Onaylanan iadeler",
   "invoiceStatement.colRollSeq": "Top No",
   "invoiceStatement.colNotes": "Not",
-  "invoiceStatement.colPricePerUnit": "Birim fiyat"
+  "invoiceStatement.colPricePerUnit": "Birim fiyat",
+  "voucher.cancelledStamp": "İPTAL EDİLDİ",
+  "voucher.draftStamp": "TASLAK",
+  "voucher.meansTitle": "Ödeme Yöntemleri",
+  "voucher.meansColMethod": "Yöntem",
+  "voucher.meansColAccountIn": "Alan Hesap",
+  "voucher.meansColAccountOut": "Ödeyen Hesap",
+  "voucher.meansColAmount": "Tutar ve Para Birimi",
+  "voucher.meansColRef": "Referans",
+  "voucher.meansColDate": "İşlem Tarihi",
+  "voucher.meansTotal": "Toplam",
+  "voucher.checksListTitle": "Çek Detayları",
+  "voucherNarrative.viaInstapay": "InstaPay ile",
+  "voucherNarrative.viaWallet": "cüzdan ile",
+  "telegramVoucher.methodLine": "Ödeme yöntemi: {{method}}"
 }

@@ -18,6 +18,8 @@ export const monthEnd = (year: number, month: number) => new Date(Date.UTC(year,
 export type RuleVersion = {
   effectiveFrom: string; lateEnabled: boolean; lateGraceMinutes: number; roundingStep: number | null;
   advanceCapPercent: number | null; minWageAmount: number | null;
+  /** C-124: دقائق إذن بلا خصم في الشهر. فارغ = لا شيء مجاني. */
+  freePermissionMinutes: number | null;
 };
 export type EgyptSettings = {
   versions: RuleVersion[];
@@ -28,7 +30,7 @@ export type EgyptSettings = {
   firstDatedAmount: string | null;
 };
 export type MonthRules = {
-  late: boolean; graceMinutes: number; roundingStep: number | null; trial: boolean;
+  late: boolean; graceMinutes: number; freePermissionMinutes: number; roundingStep: number | null; trial: boolean;
   advanceCapPercent: number | null; minWageAmount: number | null;
   /** الخادم يبني كل بنود المسير الآلية، ولا يأخذ أرقام الشاشة. */
   server: boolean;
@@ -38,7 +40,7 @@ export type MonthRules = {
 export async function loadEgyptSettings(db: Db, companyId: string): Promise<EgyptSettings | null> {
   if (!(await nativeLedgerCurrency(db as never, companyId))) return null;
   const versions = await db.query(
-    `SELECT effective_from::text AS f, late_enabled, late_grace_minutes, rounding_step::text AS step, advance_cap_percent::text AS cap, min_wage_amount::text AS minw
+    `SELECT effective_from::text AS f, late_enabled, late_grace_minutes, rounding_step::text AS step, advance_cap_percent::text AS cap, min_wage_amount::text AS minw, free_permission_minutes AS free_perm
        FROM hr_payroll_rules WHERE company_id=$1 ORDER BY effective_from`, [companyId]);
   const s = (await db.query(
     `SELECT h.payday_day, h.trial_from::text AS trial_from, h.trial_to::text AS trial_to,
@@ -48,13 +50,13 @@ export async function loadEgyptSettings(db: Db, companyId: string): Promise<Egyp
   return {
     versions: versions.rows.map((r) => ({
       effectiveFrom: r.f, lateEnabled: r.late_enabled, lateGraceMinutes: Number(r.late_grace_minutes), roundingStep: num(r.step),
-      advanceCapPercent: num(r.cap), minWageAmount: num(r.minw),
+      advanceCapPercent: num(r.cap), minWageAmount: num(r.minw), freePermissionMinutes: num(r.free_perm),
     })),
     paydayDay: num(s?.payday_day), trialFrom: s?.trial_from ?? null, trialTo: s?.trial_to ?? null, firstDatedAmount: s?.first_amount ?? null,
   };
 }
 
-const OFF: MonthRules = { late: false, graceMinutes: 0, roundingStep: null, trial: false, advanceCapPercent: null, minWageAmount: null, server: false };
+const OFF: MonthRules = { late: false, graceMinutes: 0, freePermissionMinutes: 0, roundingStep: null, trial: false, advanceCapPercent: null, minWageAmount: null, server: false };
 
 export function rulesFor(s: EgyptSettings | null, year: number, month: number): MonthRules {
   if (!s) return OFF;
@@ -64,7 +66,7 @@ export function rulesFor(s: EgyptSettings | null, year: number, month: number): 
   const late = v?.lateEnabled ?? false;
   const roundingStep = v?.roundingStep ?? null;
   return {
-    late, graceMinutes: v?.lateGraceMinutes ?? 0, roundingStep, trial,
+    late, graceMinutes: v?.lateGraceMinutes ?? 0, freePermissionMinutes: v?.freePermissionMinutes ?? 0, roundingStep, trial,
     advanceCapPercent: v?.advanceCapPercent ?? null, minWageAmount: v?.minWageAmount ?? null,
     server: late || roundingStep != null || trial || (s.firstDatedAmount != null && s.firstDatedAmount <= monthEnd(year, month)),
   };
@@ -101,10 +103,10 @@ export async function saveRuleVersion(db: Db, companyId: string, userId: string 
   if (!isMonthStart(v.effectiveFrom)) fail('القاعدة تسري من أول يوم في الشهر');
   await assertMonthsOpen(db, companyId, v.effectiveFrom);
   await db.query(
-    `INSERT INTO hr_payroll_rules (company_id, effective_from, late_enabled, late_grace_minutes, rounding_step, advance_cap_percent, min_wage_amount, created_by_user_id)
-     VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8)
-     ON CONFLICT (company_id, effective_from) DO UPDATE SET late_enabled=$3, late_grace_minutes=$4, rounding_step=$5, advance_cap_percent=$6, min_wage_amount=$7, created_by_user_id=$8, created_at=now()`,
-    [companyId, v.effectiveFrom, v.lateEnabled, v.lateGraceMinutes, v.roundingStep, v.advanceCapPercent, v.minWageAmount, userId]);
+    `INSERT INTO hr_payroll_rules (company_id, effective_from, late_enabled, late_grace_minutes, rounding_step, advance_cap_percent, min_wage_amount, created_by_user_id, free_permission_minutes)
+     VALUES ($1,$2::date,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (company_id, effective_from) DO UPDATE SET late_enabled=$3, late_grace_minutes=$4, rounding_step=$5, advance_cap_percent=$6, min_wage_amount=$7, created_by_user_id=$8, free_permission_minutes=$9, created_at=now()`,
+    [companyId, v.effectiveFrom, v.lateEnabled, v.lateGraceMinutes, v.roundingStep, v.advanceCapPercent, v.minWageAmount, userId, v.freePermissionMinutes]);
 }
 
 export async function savePayday(db: Db, companyId: string, userId: string | null, day: number | null): Promise<void> {

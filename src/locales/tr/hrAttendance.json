@@ -46,6 +46,8 @@
   "editModal.checkOut": "Çıkış Saati",
   "editModal.late": "Gecikme (dakika)",
   "editModal.permission": "İzin (dakika)",
+  "editModal.permissionLeft": "Bu ay kesintisiz kalan izin: {{minutes}} dk (toplam {{free}} dk)",
+  "editModal.permissionOver": "Aylık izin ({{free}} dk) {{minutes}} dk aşıldı; fazlası kesilir",
   "editModal.dayType": "Gün Türü",
   "editModal.reason": "Değişiklik Nedeni (zorunlu)",
   "editModal.save": "Kaydet",

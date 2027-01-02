@@ -207,6 +207,40 @@ describe('قواعد رواتب مصر على الخادم', { skip: LOCAL_TESTS
     assert.equal((await summary(br, hall.id, 2027, 3)).netEntitlement, 7182.5);
   });
 
+  test('C-124: 4 ساعات إذن في الشهر بلا خصم، والزيادة وحدها تُخصم', async () => {
+    const br = await hr.branch('EG9', 'فرع 9', 'EGP');
+    const ids = await shifts(br);
+    const box = await br.box('EG9-BOX', 'CASH', 'EGP');
+    const people: Record<string, string> = {};
+    for (const fp of ['ONCE', 'SPLIT', 'OVER', 'MIXED', 'NONE', 'OVER2'])
+      people[fp] = (await br.employee({ hireDate: '2025-01-01', baseSalary: 8100, workdayHours: 9, fingerprintCode: fp, shiftTypeId: ids['EG-ADM'] })).id;
+    await rules(br, { freePermissionMinutes: 240, roundingStep: null });
+    await rules(br, { roundingStep: null }); // حفظ بلا الحقل لا يمسحه
+    const days = (fp: string, list: Array<[string, string, string, number]>) => ({ fp, list });
+    const plan = [
+      days('ONCE', [['2026-11-02', '08:00', '12:30', 240]]),
+      days('SPLIT', [['2026-11-02', '08:00', '15:30', 60], ['2026-11-03', '09:00', '16:30', 60], ['2026-11-04', '08:00', '15:30', 60], ['2026-11-05', '09:00', '16:30', 60]]),
+      days('OVER', [['2026-11-02', '08:00', '14:00', 150], ['2026-11-03', '08:00', '14:00', 150]]),
+      days('MIXED', [['2026-11-02', '10:00', '16:30', 120], ['2026-11-03', '08:00', '14:00', 150]]),
+      days('NONE', [['2026-11-02', '08:40', '16:30', 0]]),
+      days('OVER2', [['2026-11-02', '08:00', '14:00', 150], ['2026-11-03', '08:00', '14:00', 150]]),
+    ];
+    await importDays(br, plan.flatMap((p) => p.list.map(([d, i, o]) => day(p.fp, d, i, o))));
+    for (const p of plan) for (const [d, , , minutes] of p.list) if (minutes) await br.admin.call('PUT', `${A}/${(await rec(people[p.fp], d)).id}`, { permissionMinutes: minutes });
+    const got: Record<string, unknown> = {};
+    for (const fp of Object.keys(people)) {
+      const { egypt } = await detail(br, people[fp], 2026, 11);
+      got[fp] = [egypt.permission.usedMinutes, egypt.permission.countedMinutes, egypt.permission.deduction, egypt.late.deduction];
+    }
+    assert.deepEqual(got, { ONCE: [240, 0, 0, 0], SPLIT: [240, 0, 0, 0], OVER: [300, 60, 30, 0], MIXED: [270, 30, 15, 0], NONE: [0, 0, 0, 20], OVER2: [300, 60, 30, 0] });
+    // الفردي والجماعي والكشف: الرقم نفسه
+    assert.equal((await summary(br, people.OVER, 2026, 11)).remainingPayable, 8070);
+    await br.admin.call('POST', `${P}/employees/${people.OVER}/pay-salary`, { cashboxId: box, period: '2026-11' });
+    const run = await br.admin.call('POST', `${P}/runs`, { periodMonth: 11, periodYear: 2026, lines: [{ employeeId: people.OVER2, baseSalary: 1 }] });
+    assert.equal((await hr.q('SELECT net_salary::float8 AS n FROM payroll_run_lines WHERE payroll_run_id=$1', [run.id]))[0].n, 8070);
+    await hr.assertBalanced(br.co);
+  });
+
   test('بدل الانتقال لليوم: 20 × 24 يوم = 480 فوق الأجر، ولا يجتمع مع الثابت ولا مع بند يدوي', async () => {
     const br = await hr.branch('EG4', 'فرع 4', 'EGP');
     const e = await br.employee({ hireDate: '2025-01-01', baseSalary: 9000, fingerprintCode: 'T' });

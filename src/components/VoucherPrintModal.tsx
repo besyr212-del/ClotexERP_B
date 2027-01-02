@@ -46,7 +46,7 @@ export const VoucherPrintModal: React.FC<VoucherPrintModalProps> = ({
       amount: Number(printData.amount) || 0,
       currencyCode: printData.currencyCode,
       paymentMethod: printData.paymentMethod,
-      cashboxName: printData.cashboxName,
+      cashboxName: printData.accountsSummary || printData.cashboxName,
       referenceDocumentNo: printData.referenceDocumentNo,
       purpose: printData.purpose,
       description: printData.description,

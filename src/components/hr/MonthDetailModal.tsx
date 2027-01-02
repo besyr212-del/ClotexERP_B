@@ -72,7 +72,7 @@ export const MonthDetailModal: React.FC<{ employeeId: string; year: number; mont
                   <Row k="الجزاءات" v={`${money(d.absence.penaltyDeduction)} ${cur}`} />
                   <Row k={`خصم نصف الأجر (${d.halfPay.days} يوم)`} v={`${money(d.halfPay.deduction)} ${cur}`} />
                   {d.egypt && <Row k={`خصم التأخير (${d.egypt.late.countedMinutes} دقيقة بعد سماح ${d.egypt.late.graceMinutes})`} v={`${money(d.egypt.late.deduction)} ${cur}`} />}
-                  {d.egypt && <Row k={`خصم الإذن (${d.egypt.permission.countedMinutes} دقيقة)`} v={`${money(d.egypt.permission.deduction)} ${cur}`} />}
+                  {d.egypt && <Row k={d.egypt.permission.freeMinutes ? `خصم الإذن (المستخدم ${d.egypt.permission.usedMinutes ?? 0}، بلا خصم ${d.egypt.permission.freeMinutes}، المخصوم ${d.egypt.permission.countedMinutes} دقيقة)` : `خصم الإذن (${d.egypt.permission.countedMinutes} دقيقة)`} v={`${money(d.egypt.permission.deduction)} ${cur}`} />}
                   <Row k="إجمالي الخصومات" v={`${money(d.totals.totalDeductions)} ${cur}`} strong />
                   <Row k="الأجر الشامل المتبقي بعد الخصومات" v={`${money(d.totals.remainingComprehensive)} ${cur}`} strong />
                   {d.egypt && d.egypt.transport.amount > 0 && <Row k={`بدل الانتقال لليوم (${d.egypt.transport.days} يوم)`} v={`${money(d.egypt.transport.amount)} ${cur}`} />}
