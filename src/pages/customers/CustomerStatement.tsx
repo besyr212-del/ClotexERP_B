@@ -1,6 +1,7 @@
 import { DateInput } from '../../components/common/DateInput';
 import { useLiveRefresh } from '../../lib/liveSync';
-import { useBranchPricingCurrency } from '../../hooks/useDefaultCurrency';
+import { useBranchPricingCurrency, useCurrencyWithBranchDefault } from '../../hooks/useDefaultCurrency';
+import { isNativeEgpRateIgnored } from '../../lib/nativeLedgerUi';
 import { exportHtmlToExcel } from '../../lib/excelExport';
 import { fmtDate } from '../../lib/dateFormat';
 import { fetchMe, type AuthUser } from '../../lib/api/authApi';
@@ -133,7 +134,7 @@ const CustomerStatementInner = () => {
   const [legacyImportModalOpen, setLegacyImportModalOpen] = useState(false);
   const [discountAmount, setDiscountAmount] = useState('');
   const [discountDate, setDiscountDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
-  const [discountCurrency, setDiscountCurrency] = useState('USD');
+  const [discountCurrency, setDiscountCurrency] = useCurrencyWithBranchDefault<string>(['USD', 'EGP', 'SYP', 'TRY', 'SAR'] as const);
   const [discountExchangeRate, setDiscountExchangeRate] = useState('1');
   const [discountDescription, setDiscountDescription] = useState('');
   const [discountNotes, setDiscountNotes] = useState('');
@@ -984,7 +985,7 @@ const CustomerStatementInner = () => {
     setDiscountDescription('');
     setDiscountNotes('');
     setDiscountDate(format(new Date(), 'yyyy-MM-dd'));
-    setDiscountCurrency('USD');
+    setDiscountCurrency(branchPricing.currency);
     setDiscountExchangeRate('1');
   };
 
@@ -1006,7 +1007,7 @@ const CustomerStatementInner = () => {
     }
     const snap = discountAttempt.beginSubmit(discountSig);
     if (!snap) return;
-    const currencyCode = discountCurrency.trim().toUpperCase() || 'USD';
+    const currencyCode = discountCurrency.trim().toUpperCase() || branchPricing.currency;
     // الحسم بعملة غير الدولار يبقى بعملته بلا تحويل ولا معادل دولار.
     const rate = 1;
     const description = discountDescription.trim() || t('discount.defaultDescription', { name: selectedCustomer?.name ?? t('voucherDescription.customerFallback') });
@@ -1034,7 +1035,7 @@ const CustomerStatementInner = () => {
       setDiscountDescription('');
       setDiscountNotes('');
       setDiscountDate(format(new Date(), 'yyyy-MM-dd'));
-      setDiscountCurrency('USD');
+      setDiscountCurrency(branchPricing.currency);
       setDiscountExchangeRate('1');
     } catch (e) {
       const { unknownOutcome } = discountAttempt.finishError(e);
@@ -1091,7 +1092,7 @@ const CustomerStatementInner = () => {
         primary={{ label: t('toolbar.receivePayment'), icon: <Banknote className="h-4 w-4" />, testId: 'customer-statement-receive', onClick: () => { setPaymentMode('receipt'); setPaymentModalOpen(true); } }}
         more={[
           { key: 'pay', label: t('toolbar.paymentVoucher'), icon: ArrowUpCircle, onClick: () => { setPaymentMode('payment'); setPaymentModalOpen(true); }, testId: 'customer-more-pay' },
-          { key: 'discount', label: t('toolbar.customerDiscount'), icon: Percent, disabled: !selectedCustomerId, onClick: () => setDiscountModalOpen(true), testId: 'customer-more-discount' },
+          { key: 'discount', label: t('toolbar.customerDiscount'), icon: Percent, disabled: !selectedCustomerId, onClick: () => { if (!discountModalOpen) setDiscountCurrency(branchPricing.currency); setDiscountModalOpen(true); }, testId: 'customer-more-discount' },
           { key: 'cartela', label: ts('more.cartela'), icon: Layers, disabled: !selectedCustomerId, to: `/cartela/custody?customerId=${selectedCustomerId}`, testId: 'customer-more-cartela' },
           { key: 'log', label: ts('more.customerLog'), icon: History, disabled: !selectedCustomerId, to: `/customers/log?partyId=${selectedCustomerId}`, testId: 'customer-more-log' },
           { key: 'dues', label: ts('more.customerDues'), icon: customerDuesExporting ? Loader2 : Users, disabled: customerDuesExporting, onClick: () => setCustomerDuesExportChoiceOpen(true), testId: 'customer-more-dues' },
@@ -1690,20 +1691,32 @@ const CustomerStatementInner = () => {
                 <div className="space-y-2">
                   <label className="block text-sm font-medium text-slate-700">{t('discountModal.currencyLabel')}</label>
                   <select
+                    data-testid="customer-discount-currency"
                     value={discountCurrency}
                     onChange={(e) => setDiscountCurrency(e.target.value)}
                     className="w-full rounded-lg border border-violet-200 bg-white/90 px-3 py-2.5 shadow-sm focus:outline-none focus:ring-2 focus:border-violet-400 focus:ring-violet-400/40"
                   >
                     <option value="USD">{t('discountModal.usdOption')}</option>
+                    <option value="EGP">{t('discountModal.egpOption')}</option>
                     <option value="SYP">{t('discountModal.sypOption')}</option>
                     <option value="TRY">{t('discountModal.tryOption')}</option>
                     <option value="SAR">{t('discountModal.sarOption')}</option>
                   </select>
                 </div>
-                {discountCurrency !== 'USD' ? (
+                {isNativeEgpRateIgnored(branchPricing.currency, discountCurrency) ? (
+                  <div className="flex items-end">
+                    <p
+                      data-testid="customer-discount-native-egp-notice"
+                      className="w-full rounded-lg border border-violet-200/70 bg-violet-50/60 px-3 py-2.5 text-xs text-slate-600"
+                    >
+                      {t('discountModal.nativeEgpNotice')}
+                    </p>
+                  </div>
+                ) : discountCurrency !== 'USD' ? (
                   <div className="space-y-2">
                     <label className="block text-sm font-medium text-slate-700">{t('discountModal.exchangeRateLabel')}</label>
                     <input
+                      data-testid="customer-discount-exchange-rate"
                       type="number"
                       min={0}
                       step="0.000001"
