@@ -2935,12 +2935,15 @@ async function checkPurchaseInvoiceRollsCutBlocks(
               fr.status = 'RESERVED'
               OR EXISTS (
                 SELECT 1 FROM stock_reservation_rolls srr
+                JOIN stock_reservations sr ON sr.id = srr.reservation_id AND sr.company_id = srr.company_id
                 WHERE srr.roll_id = fr.id AND srr.company_id = fr.company_id
                   AND srr.removed_at IS NULL AND srr.sold_at IS NULL
+                  AND sr.status NOT IN ('RETURNED', 'SOLD', 'CANCELLED')
               )
               OR EXISTS (
                 SELECT 1 FROM inventory_roll_reservations irr
                 WHERE irr.roll_id = fr.id AND irr.company_id = fr.company_id
+                  AND irr.released_at IS NULL
               )
             ) AS has_reservation,
             (

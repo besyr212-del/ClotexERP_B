@@ -195,6 +195,26 @@ test('C-083: منع إلغاء فاتورة شراء قُصّ من توبها أ
       assert.ok(String(res.json().message).includes(child.pieceBarcode), `Expected piece barcode ${child.pieceBarcode} for ${kind} in ${res.body}`);
     }
 
+    // ج) قطعة قص مخزني حُجزت ثم فُكّ حجزها (released_at IS NOT NULL) وعادت AVAILABLE: لا تمنع إلغاء فاتورة الشراء، بينما الحجز النشط (released_at IS NULL) يمنعه
+    {
+      const pScRel = await buy(100, 4);
+      const scRel = (await call('POST', '/api/stock-cuts', { cuts: [{ rollId: pScRel.rollId, pieces: [30] }] }, 201)).data;
+      const piece = scRel.lines.find((l: { isOriginal: boolean }) => !l.isOriginal) as { pieceRollId: string; pieceBarcode: string };
+      const resRowId = randomUUID();
+      await q(
+        `INSERT INTO inventory_roll_reservations(id, company_id, roll_id, reference_type, reference_id, reference_no)
+         VALUES ($1, $2, $3, 'DRAFT_SALE', $4, 'DR-ACTIVE')`,
+        [resRowId, co, piece.pieceRollId, randomUUID()],
+      );
+      const blockedWhileActive = await raw('POST', `/api/purchase-invoices/${pScRel.inv}/void`, {});
+      assert.equal(blockedWhileActive.statusCode, 400, blockedWhileActive.body);
+      assert.ok(String(blockedWhileActive.json().message).includes(piece.pieceBarcode));
+
+      await q('UPDATE inventory_roll_reservations SET released_at = now() WHERE id = $1', [resRowId]);
+      await call('POST', `/api/purchase-invoices/${pScRel.inv}/void`, {}, 200);
+      assert.equal((await q('SELECT document_status FROM purchase_invoices WHERE id=$1', [pScRel.inv]))[0].document_status, 'VOIDED');
+    }
+
     // 6) فاتورة لم يتحرك توبها: تُلغى كما هي اليوم
     const pPlain = await buy(50, 7);
     await call('POST', `/api/purchase-invoices/${pPlain.inv}/void`, {}, 200);
