@@ -751,7 +751,9 @@ export const inventoryWasteRoutes: FastifyPluginAsync = async (app) => {
             `SELECT sr.reservation_no
                FROM stock_reservation_rolls srr
                JOIN stock_reservations sr ON sr.id = srr.reservation_id AND sr.company_id = srr.company_id
-              WHERE srr.company_id = $1 AND srr.roll_id = $2 AND sr.status = 'ACTIVE'
+              WHERE srr.company_id = $1 AND srr.roll_id = $2
+                AND srr.removed_at IS NULL AND srr.sold_at IS NULL
+                AND sr.status NOT IN ('RETURNED', 'SOLD', 'CANCELLED')
               LIMIT 1`,
             [companyId, m.roll_id],
           );
