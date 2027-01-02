@@ -9,6 +9,15 @@ import { voucherPurposeAr } from '../voucherPurpose';
 import i18n from '../../i18n/config';
 import { getBranchPrintInfo } from './branchPrintInfo';
 import { cashboxNameText } from '../serverTextTr';
+import type { PayMethod } from '../vouchers/paymentMeans';
+import {
+  normalizeVoucherDisplayLines,
+  payMethodLabel,
+  resolveHeaderPayMethod,
+  voucherAccountsSummary,
+  voucherPaymentMethodLabel,
+} from '../vouchers/voucherMethodDisplay';
+import type { VoucherLineRow } from '../api/vouchersApi';
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'terminology', ...options });
 const amountToWords = (amount: number, currencyCode: string) =>
@@ -25,10 +34,35 @@ const getContact = () => ({
   paymentSlogan: t('documentFooter.voucherPaymentSlogan'),
 });
 
+export type VoucherPrintCheckItem = {
+  checkNo: string;
+  bankName: string;
+  dueDate?: string | null;
+  holder?: string | null;
+  beneficiary?: string | null;
+  status?: string | null;
+  amount?: number | string | null;
+  currencyCode?: string | null;
+};
+
+export type VoucherPrintPaymentLine = {
+  method?: PayMethod | null;
+  methodLabel?: string | null;
+  accountName?: string | null;
+  isChecksPortfolio?: boolean;
+  amount: number;
+  currencyCode: string;
+  reference?: string | null;
+  checkNo?: string | null;
+  transactionDate?: string | null;
+};
+
 export type VoucherPrintData = {
   voucherNo: string;
   voucherType: 'RECEIPT' | 'PAYMENT';
   voucherDate: string;
+  status?: string | null;
+  cancelledAt?: string | null;
   partyName: string;
   partyType?: string;
   amount: string;
@@ -38,15 +72,23 @@ export type VoucherPrintData = {
   /** تحويل اختياري بسعر صرف: مكافئ المبلغ بعملة أخرى. */
   conversion?: { amount: string; currencyCode: string; rate: string } | null;
   cashboxName?: string;
+  accountsSummary?: string | null;
   paymentMethod?: string | null;
+  paymentMethodLabel?: string | null;
+  paymentLines?: VoucherPrintPaymentLine[] | null;
   referenceDocumentNo?: string | null;
   purpose?: string | null;
   description?: string | null;
   representative?: string | null;
-  /** شيكات استُلمت/دُفعت بهذا السند — تظهر بالطباعة كإثبات (رقم، بنك، استحقاق، وحالة الشيك الحالية). */
-  checks?: { checkNo: string; bankName: string; dueDate?: string | null; holder?: string | null; beneficiary?: string | null; status?: string | null }[];
+  /** شيكات استُلمت/دُفعت بهذا السند — تظهر بالطباعة كإثبات (رقم، مبلغ، بنك، استحقاق، وحالة الشيك الحالية). */
+  checks?: VoucherPrintCheckItem[];
   /** طرق الدفع على مستوى بنود السند (للسندات بشيك أو المقسّمة). */
-  lineMethods?: { paymentMethod?: string | null }[];
+  lineMethods?: {
+    paymentMethod?: string | null;
+    channel?: string | null;
+    accountKind?: string | null;
+    amount?: number | string | null;
+  }[];
 };
 
 export type VoucherRenderOptions = {
@@ -60,6 +102,10 @@ function esc(s: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
 }
 
 function displayField(value?: string | null): string {
@@ -139,7 +185,7 @@ function narrativeInput(data: VoucherPrintData): VoucherNarrativeInput {
     amount: Number(data.amount) || 0,
     currencyCode: data.currencyCode,
     paymentMethod: data.paymentMethod,
-    cashboxName: data.cashboxName,
+    cashboxName: data.accountsSummary || data.cashboxName,
     referenceDocumentNo: data.referenceDocumentNo,
     purpose: data.purpose,
     description: data.description,
@@ -156,70 +202,177 @@ function renderNarrativeHtml(data: VoucherPrintData, accent: string): string {
   return `${esc(parts.beforeAmount)}<strong style="color:${accent};">${esc(parts.amount)}</strong>${esc(parts.middle)}${highlight}${esc(parts.after)}`;
 }
 
-function renderSignFieldsHtml(): string {
+function renderSignBoxBodyHtml(): string {
   return `
-    <table class="sign-fields" dir="rtl">
-      <tr><td class="sign-key">${t('accountStatement.nameField')}</td><td class="sign-val sign-underline">&nbsp;</td></tr>
-      <tr><td class="sign-key">${t('accountStatement.signatureField')}</td><td class="sign-val sign-underline">&nbsp;</td></tr>
-    </table>`;
+    <div class="sign-body" dir="rtl">
+      <div class="sign-row"><span class="sign-key">${esc(t('accountStatement.nameField'))}</span><span class="sign-line">&nbsp;</span></div>
+      <div class="sign-row"><span class="sign-key">${esc(t('accountStatement.signatureField'))}</span><span class="sign-line">&nbsp;</span></div>
+    </div>`;
 }
 
-function voucherStyles(accent: string, accentSoft: string, bw: boolean): string {
+function renderCheckSummaryHtml(c: VoucherPrintCheckItem, fallbackCurrency: string): string {
+  const statusCode = String(c.status ?? '').trim().toUpperCase();
+  const checkStatusText = statusCode ? t(`voucher.checkStatus.${statusCode}`, { defaultValue: statusCode }) : '';
+  const amtNum = Number(c.amount);
+  const amtBadge =
+    c.amount != null && String(c.amount).trim() !== '' && Number.isFinite(amtNum) && amtNum > 0
+      ? ` (<b class="ltr">${esc(formatAmountDisplay(String(amtNum), c.currencyCode || fallbackCurrency))}</b>)`
+      : '';
+  return [
+    `${esc(t('voucher.checkNoShort'))} <b class="ltr">${esc(c.checkNo)}</b>${amtBadge}`,
+    c.bankName ? `${esc(t('voucher.checkBankLabel'))}: ${esc(c.bankName)}` : '',
+    c.dueDate ? `${esc(t('voucher.checkDueShort'))}: <span class="ltr">${esc(normalizeVoucherDate(c.dueDate))}</span>` : '',
+    c.holder ? `${esc(t('voucher.checkHolderLabel'))}: ${esc(c.holder)}` : '',
+    c.beneficiary ? `${esc(t('voucher.checkBeneficiaryLabel'))}: ${esc(c.beneficiary)}` : '',
+    checkStatusText ? `${esc(t('voucher.checkStatusLabel'))}: <b>${esc(checkStatusText)}</b>` : '',
+  ]
+    .filter(Boolean)
+    .join(' — ');
+}
+
+function resolvePrintPaymentLines(data: VoucherPrintData): Array<{
+  methodLabel: string;
+  accountName: string;
+  amount: number;
+  currencyCode: string;
+  reference: string;
+  date: string;
+}> {
+  const defaultCurrency = String(data.currencyCode || 'USD').trim().toUpperCase();
+  const portfolioText = t('voucher.checksPortfolio');
+
+  if (data.paymentLines && data.paymentLines.length > 0) {
+    return data.paymentLines.map((ln) => {
+      const mLabel = ln.method ? payMethodLabel(ln.method) : (ln.methodLabel || '—');
+      const acc = ln.isChecksPortfolio
+        ? portfolioText
+        : ln.accountName?.trim()
+          ? cashboxNameText(ln.accountName)
+          : '—';
+      const amt = round2(Number(ln.amount) || 0);
+      const ccy = String(ln.currencyCode || defaultCurrency).trim().toUpperCase();
+      let ref = String(ln.reference ?? '').trim();
+      if (!ref && ln.checkNo) {
+        ref = `${t('voucher.checkMethod')} ${ln.checkNo} (${formatAmountDisplay(String(amt), ccy)})`;
+      } else if (ln.checkNo && ref === ln.checkNo) {
+        ref = `${t('voucher.checkMethod')} ${ln.checkNo} (${formatAmountDisplay(String(amt), ccy)})`;
+      }
+      const dt = ln.transactionDate ? normalizeVoucherDate(ln.transactionDate) : '—';
+      return {
+        methodLabel: mLabel,
+        accountName: acc,
+        amount: amt,
+        currencyCode: ccy,
+        reference: ref || '—',
+        date: dt || '—',
+      };
+    });
+  }
+
+  // سند قديم أو بيانات طباعة مباشرة بلا بنود: سطر واحد مشتق من الرأس
+  const headerMethod = resolveHeaderPayMethod({
+    payment_method: data.paymentMethod || 'CASH',
+    cashbox_kind: data.checks?.length ? 'CHECKS' : null,
+  });
+  const acc = data.cashboxName?.trim()
+    ? cashboxNameText(data.cashboxName)
+    : headerMethod === 'CHECK' || data.checks?.length
+      ? portfolioText
+      : '—';
+  const amt = round2(Number(data.amount) || 0);
+  const firstCheck = data.checks?.[0];
+  const ref = firstCheck?.checkNo
+    ? `${t('voucher.checkMethod')} ${firstCheck.checkNo} (${formatAmountDisplay(String(amt), defaultCurrency)})`
+    : '—';
+  const dt = normalizeVoucherDate(data.voucherDate);
+  return [
+    {
+      methodLabel: payMethodLabel(headerMethod),
+      accountName: acc,
+      amount: amt,
+      currencyCode: defaultCurrency,
+      reference: ref,
+      date: dt,
+    },
+  ];
+}
+
+function voucherStyles(accent: string, _accentSoft: string, bw: boolean): string {
   const ink = bw ? '#111111' : NAVY;
   const soft = bw ? '#f5f5f5' : '#f1edfa';
   const line = bw ? '#999999' : '#ddd5ee';
   const gold = bw ? '#111111' : GOLD;
 
   return `
-    @page { size: A4 portrait; margin: 0; }
+    @page { size: A4 portrait; margin: 8mm 10mm 6mm; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body {
-      width: 210mm;
-      min-height: 295mm;
+      width: 100%;
       font-family: ${FONT};
       color: #1f1f1f;
       background: #fff;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
-    .page { width: 210mm; min-height: 295mm; display: flex; flex-direction: column; padding: 8mm 10mm 6mm; }
-    .page-content { flex: 1 1 auto; }
-    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+    .page { width: 210mm; max-width: 100%; margin: 0 auto; padding: 8mm 10mm 6mm; background: #fff; }
+    .page-content { width: 100%; }
+    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
     .header-table td { vertical-align: middle; }
     .brand-cell { display: flex; align-items: center; gap: 10px; direction: ltr; }
-    .logo { height: 87px; width: auto; object-fit: contain; }
+    .logo { height: 78px; width: auto; object-fit: contain; }
     .brand-tag { font-size: 11px; color: ${ink}; font-weight: 500; }
     .page-no { font-size: 9px; color: #444; text-align: right; direction: ltr; vertical-align: top; }
-    .doc-title { text-align: center; font-size: 30px; font-weight: 900; color: ${ink}; margin: 0 0 4px; line-height: 1.2; }
+    .doc-title { text-align: center; font-size: 28px; font-weight: 900; color: ${ink}; margin: 0 0 3px; line-height: 1.2; }
     .doc-sub { text-align: center; font-size: 12px; color: ${ink}; font-weight: 500; }
-    .gold-rule { height: 1.5px; background: ${gold}; margin: 8px 0 30px; }
-    .cards-table { width: 100%; border-collapse: separate; border-spacing: 14px 0; margin: 0 -14px 30px; width: calc(100% + 28px); }
+    .cancelled-banner {
+      margin: 6px auto 0;
+      display: inline-block;
+      border: 2px solid ${bw ? '#111111' : '#b91c1c'};
+      background: ${bw ? '#eeeeee' : '#fef2f2'};
+      color: ${bw ? '#111111' : '#991b1b'};
+      font-size: 15px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
+      padding: 3px 18px;
+      border-radius: 6px;
+    }
+    .gold-rule { height: 1.5px; background: ${gold}; margin: 8px 0 16px; }
+    .cards-table { border-collapse: separate; border-spacing: 14px 0; margin: 0 -14px 16px; width: calc(100% + 28px); }
     .cards-table td { width: 50%; vertical-align: top; }
-    .card { border: 1px solid ${line}; background: #fff; min-height: 205px; }
-    .card-head { background: ${soft}; font-size: 15px; font-weight: 900; color: ${ink}; padding: 9px 12px; text-align: right; border-bottom: 1px solid ${line}; }
+    .card { border: 1px solid ${line}; background: #fff; min-height: 184px; }
+    .card-head { background: ${soft}; font-size: 14px; font-weight: 900; color: ${ink}; padding: 7px 12px; text-align: right; border-bottom: 1px solid ${line}; }
     .card-head .ico, .meta-label .ico, .narrative-head .ico, .sign-title .ico { display: none; }
-    .meta-table { width: 100%; border-collapse: collapse; margin: 4px 12px; width: calc(100% - 24px); }
+    .meta-table { border-collapse: collapse; margin: 2px 12px; width: calc(100% - 24px); }
     .meta-table tr { border-bottom: 1px solid ${line}; }
-    .meta-label { font-size: 12.5px; color: ${ink}; font-weight: 900; padding: 8px 0; white-space: nowrap; vertical-align: middle; width: 40%; text-align: right; }
-    .meta-value { font-size: 11px; font-weight: 500; color: #1f1f1f; padding: 8px 0; text-align: left; word-break: break-word; vertical-align: middle; }
+    .meta-table tr:last-child { border-bottom: none; }
+    .meta-label { font-size: 12px; color: ${ink}; font-weight: 900; padding: 6px 0; white-space: nowrap; vertical-align: middle; width: 40%; text-align: right; }
+    .meta-value { font-size: 11px; font-weight: 500; color: #1f1f1f; padding: 6px 0; text-align: left; word-break: break-word; vertical-align: middle; }
     .type-pill { display: inline; background: none; border: none; color: inherit; padding: 0; font-size: inherit; font-weight: inherit; }
-    .amount-box { border: 1px solid ${line}; background: ${soft}; padding: 14px 22px 16px; text-align: center; margin: 0 0 32px; padding-top: 18px; }
-    .amount-label { font-size: 15px; font-weight: 900; color: ${ink}; margin-bottom: 14px; }
-    .amount-value { font-size: 40px; font-weight: 900; color: ${ink}; line-height: 1.1; letter-spacing: 0.5px; direction: ltr; }
-    .amount-words { margin-top: 14px; padding-top: 12px; border-top: 1px solid ${line}; font-size: 13px; color: #222; font-weight: 700; line-height: 1.6; }
-    .narrative-box { border: 1px solid ${line}; background: #fff; margin: 0 0 44px; }
-    .narrative-head { background: ${soft}; font-size: 15px; font-weight: 900; color: ${ink}; padding: 9px 12px; border-bottom: 1px solid ${line}; }
-    .narrative-text { font-size: 12.5px; line-height: 1.9; color: #1f1f1f; font-weight: 500; padding: 14px 14px 22px; min-height: 70px; }
-    .narrative-text strong { color: #1f1f1f !important; font-weight: 500; }
-    .sign-table { width: calc(100% + 28px); margin: 0 -14px; border-collapse: separate; border-spacing: 14px 0; }
-    .sign-table td { width: 50%; border: 1px solid ${line}; padding: 0; vertical-align: top; background: #fff; }
-    .sign-title { background: ${soft}; text-align: center; font-size: 14px; font-weight: 900; color: ${ink}; padding: 8px 10px; border-bottom: 1px solid ${line}; }
-    .sign-table .sign-fields td { border: none; border-radius: 0; background: none; width: auto; }
-    .sign-fields { width: calc(100% - 28px); margin: 14px 14px 18px; border-collapse: collapse; }
-    .sign-key { font-size: 12px; color: ${ink}; font-weight: 500; padding: 12px 0 6px; width: 28%; text-align: right; }
-    .sign-val { padding: 12px 0 6px; }
-    .sign-table .sign-fields td.sign-underline { border-bottom: 1px solid ${line}; min-width: 60px; }
-    .footer-bar { border-top: 1.5px solid ${gold}; padding: 8px 4px 0; margin: 14px 0 0; width: 100%; flex-shrink: 0; }
+    .amount-box { border: 1px solid ${line}; background: ${soft}; padding: 12px 20px 13px; text-align: center; margin: 0 0 16px; break-inside: avoid; page-break-inside: avoid; }
+    .amount-label { font-size: 14px; font-weight: 900; color: ${ink}; margin-bottom: 8px; }
+    .amount-value { font-size: 34px; font-weight: 900; color: ${ink}; line-height: 1.1; letter-spacing: 0.5px; direction: ltr; }
+    .amount-words { margin-top: 9px; padding-top: 8px; border-top: 1px solid ${line}; font-size: 12.5px; color: #222; font-weight: 700; line-height: 1.5; }
+    .means-box, .checks-box { border: 1px solid ${line}; background: #fff; margin: 0 0 16px; }
+    .means-table, .checks-list-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .means-table th { background: #faf9fd; color: ${ink}; font-weight: 900; padding: 6px 10px; text-align: right; border-bottom: 1px solid ${line}; }
+    .means-table td { padding: 6px 10px; border-bottom: 1px solid ${line}; color: #1f1f1f; vertical-align: middle; }
+    .means-table th.means-num, .means-table td.means-num { text-align: left; white-space: nowrap; font-weight: 700; }
+    .means-table tfoot tr.means-total-row td { background: ${soft}; color: ${ink}; font-weight: 900; border-bottom: none; padding: 7px 10px; }
+    .checks-list-table td { padding: 6px 12px; border-bottom: 1px solid ${line}; font-size: 11px; line-height: 1.55; }
+    .checks-list-table tr:last-child td { border-bottom: none; }
+    .narrative-box { border: 1px solid ${line}; background: #fff; margin: 0 0 18px; break-inside: avoid; page-break-inside: avoid; }
+    .narrative-head { background: ${soft}; font-size: 14px; font-weight: 900; color: ${ink}; padding: 7px 12px; border-bottom: 1px solid ${line}; }
+    .narrative-text { font-size: 12px; line-height: 1.8; color: #1f1f1f; font-weight: 500; padding: 10px 14px 14px; min-height: 52px; }
+    .narrative-text strong { color: #1f1f1f !important; font-weight: 700; }
+    .sign-section { break-inside: avoid; page-break-inside: avoid; margin-top: 8px; }
+    .sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; break-inside: avoid; page-break-inside: avoid; }
+    .sign-box { border: 1px solid ${line}; background: #fff; break-inside: avoid; page-break-inside: avoid; }
+    .sign-title { background: ${soft}; text-align: center; font-size: 13.5px; font-weight: 900; color: ${ink}; padding: 7px 10px; border-bottom: 1px solid ${line}; }
+    .sign-body { padding: 10px 14px 14px; }
+    .sign-row { display: flex; align-items: flex-end; gap: 10px; padding: 8px 0 4px; }
+    .sign-key { font-size: 12px; color: ${ink}; font-weight: 500; white-space: nowrap; min-width: 52px; text-align: right; }
+    .sign-line { flex: 1 1 auto; border-bottom: 1px solid ${line}; height: 18px; min-width: 60px; }
+    .footer-bar { border-top: 1.5px solid ${gold}; padding: 7px 4px 0; margin: 12px 0 0; width: 100%; break-inside: avoid; page-break-inside: avoid; }
     .footer-bar, .footer-bar * { color: ${ink} !important; -webkit-text-fill-color: ${ink} !important; }
     .footer-table { width: 100%; border-collapse: collapse; }
     .footer-table td { vertical-align: middle; font-size: 9.5px; line-height: 1.55; font-weight: 500; }
@@ -230,9 +383,9 @@ function voucherStyles(accent: string, accentSoft: string, bw: boolean): string 
     .ltr { direction: ltr; unicode-bidi: embed; }
 
     @media print {
-      html, body { width: 210mm; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      .page { min-height: auto; overflow: visible; }
-      .card, .amount-box, .narrative-box, .footer-bar, .card-head, .narrative-head, .sign-title {
+      html, body { width: 100%; margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .page { width: 100%; margin: 0; padding: 0; min-height: 0; overflow: visible; display: block; }
+      .card, .amount-box, .means-box, .checks-box, .narrative-box, .footer-bar, .card-head, .narrative-head, .sign-title, .cancelled-banner {
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -253,25 +406,23 @@ export const VOUCHER_A5_PDF_EXPORT_CSS = `
   .page {
     width: 210mm !important;
     min-height: 295mm !important;
-    display: flex !important;
-    flex-direction: column !important;
+    display: block !important;
     padding: 8mm 10mm 6mm !important;
     overflow: visible !important;
     background: #ffffff !important;
   }
-  .page-content { flex: 1 1 auto !important; }
+  .page-content { width: 100% !important; }
   .brand-cell { display: flex !important; align-items: center !important; }
-  .cards-table, .sign-table, .header-table, .meta-table, .footer-table { border-collapse: collapse !important; }
+  .header-table, .meta-table, .footer-table, .means-table, .checks-list-table { border-collapse: collapse !important; }
   .cards-table { border-collapse: separate !important; border-spacing: 14px 0 !important; }
-  .sign-table { border-collapse: separate !important; border-spacing: 14px 0 !important; }
   .meta-table { table-layout: fixed !important; width: calc(100% - 24px) !important; }
   .meta-label { width: 40% !important; }
   .meta-value { width: 60% !important; text-align: left !important; overflow: visible !important; vertical-align: middle !important; }
-  .card, .amount-box, .narrative-box, .footer-bar, .card-head, .narrative-head, .sign-title, .doc-title, .amount-value {
+  .card, .amount-box, .means-box, .checks-box, .narrative-box, .footer-bar, .card-head, .narrative-head, .sign-title, .doc-title, .amount-value, .cancelled-banner {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  .footer-bar { flex-shrink: 0 !important; margin: 14px 0 0 !important; width: 100% !important; }
+  .footer-bar { margin: 12px 0 0 !important; width: 100% !important; }
 `;
 
 /** html2canvas لا يرسم SVG — نحوّلها لصور قبل الالتقاط */
@@ -333,51 +484,93 @@ export function renderVoucherA5BodyHtml(data: VoucherPrintData, options: Voucher
   const bw = options.colorMode === 'bw';
   const isReceipt = data.voucherType === 'RECEIPT';
   const accent = NAVY;
-  const accentSoft = '#f1edfa';
   const accentColor = bw ? '#111111' : accent;
+  const statusUpper = String(data.status ?? 'CONFIRMED').trim().toUpperCase();
+  const isCancelled = statusUpper === 'CANCELLED';
+  const isDraft = statusUpper === 'DRAFT';
+
   const typeLabel = isReceipt ? t('voucher.typeReceipt') : t('voucher.typePayment');
   const docTitle = isReceipt ? t('voucher.docTitleReceipt') : t('voucher.docTitlePayment');
-  const statusText = isReceipt ? t('voucher.statusReceived') : t('voucher.statusPaid');
+  const statusText = isCancelled
+    ? t('voucher.cancelledStamp')
+    : isDraft
+      ? t('voucher.draftStamp')
+      : isReceipt
+        ? t('voucher.statusReceived')
+        : t('voucher.statusPaid');
   const amountHeading = isReceipt ? t('voucher.amountHeadingReceived') : t('voucher.amountHeadingPaid');
   const partyCardTitle = isReceipt ? t('voucher.partyCardTitleCustomer') : t('voucher.partyCardTitleBeneficiary');
   const receiverTitle = isReceipt ? t('voucher.receiverTitleReceiver') : t('voucher.receiverTitleBeneficiary');
 
+  const currencyUpper = String(data.currencyCode || 'USD').trim().toUpperCase();
+  const resolvedLines = resolvePrintPaymentLines(data);
+  const linesSum = round2(resolvedLines.reduce((sum, l) => sum + (Number(l.amount) || 0), 0));
+  const checks = data.checks ?? [];
+
   const voucherNo = esc(`#${shortNumericVoucherNo(data.voucherNo)}`);
   const voucherDate = esc(normalizeVoucherDate(data.voucherDate));
   const partyName = displayField(data.partyName);
-  const cashboxName = displayField(
-    data.cashboxName?.trim()
+  const resolvedAccountsText = data.accountsSummary?.trim()
+    ? data.accountsSummary
+    : data.cashboxName?.trim()
       ? cashboxNameText(data.cashboxName)
-      : (data.paymentMethod === 'CHECK' || data.checks?.length ? t('voucher.checksPortfolio') : undefined),
-  );
-  const checksHtml = (data.checks ?? [])
-    .map((c) => {
-      const statusCode = String(c.status ?? '').trim().toUpperCase();
-      const checkStatusText = statusCode ? t(`voucher.checkStatus.${statusCode}`, { defaultValue: statusCode }) : '';
-      return [
-        `${esc(t('voucher.checkNoShort'))} <b class="ltr">${esc(c.checkNo)}</b>`,
-        `${esc(t('voucher.checkBankLabel'))}: ${esc(c.bankName)}`,
-        c.dueDate ? `${esc(t('voucher.checkDueShort'))}: <span class="ltr">${esc(normalizeVoucherDate(c.dueDate))}</span>` : '',
-        c.holder ? `${esc(t('voucher.checkHolderLabel'))}: ${esc(c.holder)}` : '',
-        c.beneficiary ? `${esc(t('voucher.checkBeneficiaryLabel'))}: ${esc(c.beneficiary)}` : '',
-        checkStatusText ? `${esc(t('voucher.checkStatusLabel'))}: <b>${esc(checkStatusText)}</b>` : '',
-      ].filter(Boolean).join(' — ');
-    })
-    .join('<br/>');
+      : data.paymentMethod === 'CHECK' || checks.length
+        ? t('voucher.checksPortfolio')
+        : resolvedLines.length === 1
+          ? resolvedLines[0].accountName
+          : undefined;
+  const cashboxName = displayField(resolvedAccountsText);
+
+  const methodSummaryText =
+    data.paymentMethodLabel?.trim() ||
+    (resolvedLines.length === 1 ? resolvedLines[0].methodLabel : '');
+
+  const inlineChecksHtml =
+    checks.length > 0 && checks.length <= 2
+      ? checks.map((c) => renderCheckSummaryHtml(c, currencyUpper)).join('<br/>')
+      : '';
+  const multiChecksRowsHtml =
+    checks.length > 2
+      ? checks.map((c, idx) => `<tr><td><b>#${idx + 1}</b> — ${renderCheckSummaryHtml(c, currencyUpper)}</td></tr>`).join('')
+      : '';
+
+  const accountColTitle = isReceipt ? t('voucher.meansColAccountIn') : t('voucher.meansColAccountOut');
+  const amountHeaderExcel = `${t('voucher.meansColAmount')} (${currencyUpper})`;
+  const meansRowsHtml = resolvedLines
+    .map(
+      (ln) => `
+      <tr class="means-row">
+        <td>${esc(ln.methodLabel)}</td>
+        <td>${esc(ln.accountName)}</td>
+        <td class="means-num ltr" data-value="${ln.amount}">${esc(formatAmountDisplay(String(ln.amount), ln.currencyCode))}</td>
+        <td>${esc(ln.reference)}</td>
+        <td class="ltr">${esc(ln.date)}</td>
+      </tr>`,
+    )
+    .join('');
+
   const invoiceNo = displayField(data.referenceDocumentNo);
   const purposeLabel = displayField(voucherPurposeAr(data.purpose));
   const metaStatement = displayField(buildVoucherMetaStatement(narrativeInput(data)));
   const representative = displayField(data.representative);
-  const amountDisplay = esc(formatAmountDisplay(data.amount, data.currencyCode));
-  const amountWords = esc(amountToWords(Number(data.amount) || 0, data.currencyCode));
+  const amountDisplay = esc(formatAmountDisplay(data.amount, currencyUpper));
+  const amountWords = esc(amountToWords(Number(data.amount) || 0, currencyUpper));
+  const pageNoText = resolvedLines.length <= 4 && checks.length <= 2 ? '1 / 1' : '';
 
   return `
     <div class="page" dir="rtl" data-clotex-doc="voucher-a5">
       <div class="page-content">
         <table class="header-table">
           <tr>
-            <td style="width:25%;"><div class="page-no">1 / 1</div></td>
-            <td style="width:40%;"><div class="doc-title">${docTitle}</div><div class="doc-sub">${statusText}</div></td>
+            <td style="width:25%;"><div class="page-no">${pageNoText}</div></td>
+            <td style="width:40%; text-align:center;">
+              <div class="doc-title">${docTitle}</div>
+              ${
+                isCancelled
+                  ? `<div class="cancelled-banner" data-testid="voucher-print-cancelled">${esc(statusText)}</div>`
+                  : `<div class="doc-sub">${esc(statusText)}</div>`
+              }
+            </td>
             <td style="width:35%;"><div class="brand-cell"><img src="${BRAND.logoInline}" alt="${esc(BRAND.name)}" class="logo" /><span class="brand-tag">${esc(BRAND.taglineDocs)}</span></div></td>
           </tr>
         </table>
@@ -405,8 +598,8 @@ export function renderVoucherA5BodyHtml(data: VoucherPrintData, options: Voucher
                   ${metaRow(iconSvg('calendar'), t('voucher.dateLabel'), `<span class="ltr">${voucherDate}</span>`)}
                   ${metaRow(iconSvg('receipt'), t('voucher.voucherTypeLabel'), `<span class="type-pill">${typeLabel}</span>`)}
                   ${metaRow(iconSvg('wallet'), t('voucher.cashboxLabel'), cashboxName)}
-                  ${checksHtml ? metaRow(iconSvg('check'), t('voucher.payMethodLabel'), `<span class="type-pill">${esc(t('voucher.checkMethod'))}</span>`) : ''}
-                  ${checksHtml ? metaRow(iconSvg('receipt'), t('voucher.checkLabel'), checksHtml) : ''}
+                  ${methodSummaryText ? metaRow(iconSvg('check'), t('voucher.payMethodLabel'), `<span class="type-pill">${esc(methodSummaryText)}</span>`) : ''}
+                  ${inlineChecksHtml ? metaRow(iconSvg('receipt'), t('voucher.checkLabel'), inlineChecksHtml) : ''}
                 </table>
               </div>
             </td>
@@ -420,26 +613,62 @@ export function renderVoucherA5BodyHtml(data: VoucherPrintData, options: Voucher
           ${data.conversion ? `<div class="amount-words">${esc(t('voucher.convertedLine', { amount: formatAmountDisplay(data.conversion.amount, data.conversion.currencyCode), rate: Number(data.conversion.rate) }))}</div>` : ''}
         </div>
 
+        <div class="means-box">
+          <div class="narrative-head">${iconSvg('wallet')}<span>${esc(t('voucher.meansTitle'))}</span></div>
+          <table class="means-table" data-testid="voucher-print-means-table">
+            <thead>
+              <tr>
+                <th>${esc(t('voucher.meansColMethod'))}</th>
+                <th>${esc(accountColTitle)}</th>
+                <th class="means-num" data-value="${esc(amountHeaderExcel)}">${esc(t('voucher.meansColAmount'))}</th>
+                <th>${esc(t('voucher.meansColRef'))}</th>
+                <th>${esc(t('voucher.meansColDate'))}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${meansRowsHtml}
+            </tbody>
+            <tfoot>
+              <tr class="means-total-row">
+                <td colspan="2">${esc(t('voucher.meansTotal'))}</td>
+                <td class="means-num ltr" data-value="${linesSum}">${esc(formatAmountDisplay(String(linesSum), currencyUpper))}</td>
+                <td colspan="2"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        ${
+          multiChecksRowsHtml
+            ? `
+        <div class="checks-box">
+          <div class="narrative-head">${iconSvg('check')}<span>${esc(t('voucher.checksListTitle'))} (${checks.length})</span></div>
+          <table class="checks-list-table" data-testid="voucher-print-checks-table">
+            <tbody>${multiChecksRowsHtml}</tbody>
+          </table>
+        </div>`
+            : ''
+        }
+
         <div class="narrative-box">
           <div class="narrative-head">${iconSvg('doc')}<span>${t('voucher.statementColon')}</span></div>
           <div class="narrative-text">${renderNarrativeHtml(data, accentColor)}</div>
         </div>
 
-        <table class="sign-table">
-          <tr>
-            <td>
+        <div class="sign-section">
+          <div class="sign-grid" data-testid="voucher-print-signatures">
+            <div class="sign-box" data-testid="voucher-print-sign-box">
               <div class="sign-title">${iconSvg('wallet')}<span>${t('voucher.cashierTitle')}</span></div>
-              ${renderSignFieldsHtml()}
-            </td>
-            <td>
+              ${renderSignBoxBodyHtml()}
+            </div>
+            <div class="sign-box" data-testid="voucher-print-sign-box">
               <div class="sign-title">${iconSvg('user')}<span>${receiverTitle}</span></div>
-              ${renderSignFieldsHtml()}
-            </td>
-          </tr>
-        </table>
+              ${renderSignBoxBodyHtml()}
+            </div>
+          </div>
+          ${renderVoucherFooterHtml(isReceipt)}
+        </div>
       </div>
-
-      ${renderVoucherFooterHtml(isReceipt)}
     </div>`;
 }
 
@@ -447,14 +676,15 @@ export function renderVoucherA5Html(data: VoucherPrintData, options: VoucherRend
   const isReceipt = data.voucherType === 'RECEIPT';
   const accent = NAVY;
   const bw = options.colorMode === 'bw';
+  const lang = i18n.language === 'tr' ? 'tr' : 'ar';
   const body = renderVoucherA5BodyHtml(data, options);
   return `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
+<html dir="rtl" lang="${lang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="format-detection" content="telephone=no,email=no,address=no" />
   <title>${isReceipt ? t('voucher.docTitleReceipt') : t('voucher.docTitlePayment')}</title>
-  <style>${voucherStyles(accent, '#f1edfa', bw)}/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}tr,.signature,.signatures,.sign,.sig,.totals,.summary-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title{break-after:avoid;page-break-after:avoid}
+  <style>${voucherStyles(accent, '#f1edfa', bw)}/* A4 flow: header repeats, rows/blocks never split across pages */thead{display:table-header-group}.means-table tr,.checks-list-table tr,.meta-table tr,.signature,.signatures,.sign,.sig,.sign-section,.sign-grid,.sign-box,.totals,.summary-box,.amount-box{break-inside:avoid;page-break-inside:avoid}h1,h2,h3,.section-title,.narrative-head{break-after:avoid;page-break-after:avoid}
 </style>
 </head>
 <body>${body}</body>
@@ -465,6 +695,8 @@ export function voucherRowToPrintData(voucher: {
   voucher_no: string;
   voucher_type: 'RECEIPT' | 'PAYMENT';
   voucher_date: string;
+  status?: string | null;
+  cancelled_at?: string | null;
   party_name: string;
   party_type?: string | null;
   amount: string;
@@ -474,13 +706,25 @@ export function voucherRowToPrintData(voucher: {
   convert_to_currency_code?: string | null;
   convert_rate?: string | null;
   converted_amount?: string | null;
+  cashbox_id?: string | null;
   cashbox_name?: string | null;
+  cashbox_kind?: string | null;
   payment_method?: string | null;
   purpose?: string | null;
   description?: string | null;
   reference_document_no?: string | null;
   lines?: Array<{
+    id?: string;
+    cashbox_id?: string | null;
+    cashbox_name?: string | null;
+    account_kind?: string | null;
+    channel?: string | null;
     payment_method?: string | null;
+    amount?: string | number | null;
+    currency_code?: string | null;
+    transaction_ref?: string | null;
+    transaction_date?: string | null;
+    check_id?: string | null;
     check_no?: string | null;
     check_bank_name?: string | null;
     check_due_date?: string | null;
@@ -488,7 +732,8 @@ export function voucherRowToPrintData(voucher: {
     check_details?: { checkNo?: string; bankName?: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate?: string | null } | null;
   }>;
 }): VoucherPrintData {
-  const checks = (voucher.lines ?? [])
+  const rawLines = voucher.lines ?? [];
+  const checks: VoucherPrintCheckItem[] = rawLines
     .map((l) => ({
       checkNo: l.check_no ?? l.check_details?.checkNo ?? '',
       bankName: l.check_bank_name ?? l.check_details?.bankName ?? '',
@@ -496,21 +741,77 @@ export function voucherRowToPrintData(voucher: {
       holder: l.check_details?.accountHolderName ?? null,
       beneficiary: l.check_details?.beneficiaryName ?? null,
       status: l.check_status ?? null,
+      amount: l.amount ?? (rawLines.length === 1 ? voucher.amount : null),
+      currencyCode: l.currency_code ?? voucher.currency_code,
     }))
-    .filter((c) => c.checkNo);
-  const lineMethods = (voucher.lines ?? [])
-    .map((l) => ({ paymentMethod: l.payment_method ?? null }))
-    .filter((l) => Boolean(l.paymentMethod));
-  const distinctMethods = Array.from(new Set(lineMethods.map((l) => String(l.paymentMethod).trim().toUpperCase())));
+    .filter((c) => Boolean(c.checkNo));
+
+  const methodSource = {
+    amount: voucher.amount,
+    currency_code: voucher.currency_code,
+    payment_method: voucher.payment_method ?? 'CASH',
+    cashbox_id: voucher.cashbox_id ?? null,
+    cashbox_name: voucher.cashbox_name ?? null,
+    cashbox_kind: (voucher.cashbox_kind as 'CASH' | 'BANK' | 'WALLET' | 'CHECKS' | null | undefined) ?? null,
+    lines: rawLines.map(
+      (l, i) =>
+        ({
+          id: l.id ?? `ln-${i}`,
+          cashbox_id: l.cashbox_id ?? null,
+          cashbox_name: l.cashbox_name ?? null,
+          account_kind: (l.account_kind as VoucherLineRow['account_kind']) ?? null,
+          payment_method: l.payment_method ?? 'CASH',
+          channel: (l.channel as VoucherLineRow['channel']) ?? null,
+          amount: String(l.amount ?? (rawLines.length === 1 ? voucher.amount : 0)),
+          currency_code: l.currency_code ?? voucher.currency_code,
+          transaction_ref: l.transaction_ref ?? null,
+          transaction_date: l.transaction_date ?? null,
+          check_id: l.check_id ?? null,
+          check_no: l.check_no ?? null,
+          check_bank_name: l.check_bank_name ?? null,
+          check_due_date: l.check_due_date ?? null,
+          check_status: l.check_status ?? null,
+          check_details: l.check_details ?? null,
+        }) as VoucherLineRow,
+    ),
+  };
+
+  const normalizedDisplayLines = normalizeVoucherDisplayLines(methodSource);
+  const paymentLines: VoucherPrintPaymentLine[] = normalizedDisplayLines.map((ln) => ({
+    method: ln.method,
+    methodLabel: ln.methodLabel,
+    accountName: ln.accountName,
+    isChecksPortfolio: ln.method === 'CHECK' && !ln.cashboxId,
+    amount: ln.amount,
+    currencyCode: ln.currencyCode,
+    reference: ln.transactionRef,
+    checkNo: ln.checkNo,
+    // تاريخ العملية فقط: استحقاق الشيك يُطبع مع بيانات الشيك نفسه
+    transactionDate: ln.transactionDate,
+  }));
+
+  const lineMethods = rawLines
+    .map((l) => ({
+      paymentMethod: l.payment_method ?? null,
+      channel: l.channel ?? null,
+      accountKind: l.account_kind ?? null,
+      amount: l.amount ?? (rawLines.length === 1 ? voucher.amount : null),
+    }))
+    .filter((l) => Boolean(l.paymentMethod || l.channel || l.accountKind));
+
+  const distinctMethods = Array.from(new Set(lineMethods.map((l) => String(l.paymentMethod ?? '').trim().toUpperCase()).filter(Boolean)));
   const effectivePaymentMethod = distinctMethods.length === 1 && distinctMethods[0] === 'CHECK'
     ? 'CHECK'
     : checks.length > 0 && distinctMethods.length === 0
       ? 'CHECK'
       : voucher.payment_method;
+
   return {
     voucherNo: voucher.voucher_no,
     voucherType: voucher.voucher_type,
     voucherDate: voucher.voucher_date,
+    status: voucher.status ?? undefined,
+    cancelledAt: voucher.cancelled_at ?? undefined,
     partyName: voucher.party_name,
     partyType: voucher.party_type ?? undefined,
     amount: voucher.amount,
@@ -520,7 +821,10 @@ export function voucherRowToPrintData(voucher: {
     conversion: voucher.converted_amount && voucher.convert_to_currency_code && voucher.convert_rate
       ? { amount: voucher.converted_amount, currencyCode: voucher.convert_to_currency_code, rate: voucher.convert_rate } : null,
     cashboxName: voucher.cashbox_name ?? undefined,
+    accountsSummary: voucherAccountsSummary(methodSource) || undefined,
     paymentMethod: effectivePaymentMethod,
+    paymentMethodLabel: voucherPaymentMethodLabel(methodSource),
+    paymentLines,
     purpose: voucher.purpose ?? undefined,
     description: voucher.description,
     referenceDocumentNo: voucher.reference_document_no ?? undefined,

@@ -39,6 +39,7 @@ import {
 import { todayYmd } from '../utils/businessDate.js';
 import { assertVoucherPartyAndCashboxes } from '../services/voucherBranchGuard.js';
 import { assertActivePartnerForVoucher } from '../services/partnerAccountsService.js';
+import { listCompanyVouchers, type ListCompanyVouchersQuery } from '../services/voucherListService.js';
 import { effectiveConvertToUsd } from '../services/nativeLedgerPolicy.js';
 import {
   acquireClientRequestLock,
@@ -402,117 +403,8 @@ async function validateInvoiceLink(client: PoolClient, companyId: string, d: z.i
 
 export const voucherRoutes: FastifyPluginAsync = async (app) => {
   app.get('/', { preHandler: authenticateRequest }, async (req, reply) => {
-    const { companyId } = req.user!;
-    const q = req.query as Record<string, string>;
-    const voucherType = q.type as string | undefined;
-    const status = q.status as string | undefined;
-    const cashboxId = q.cashboxId?.trim();
-    const partyIdFilter = q.partyId?.trim();
-    const partyType = q.partyType?.trim();
-    const search = q.search?.trim() || '';
-    const dateFrom = q.dateFrom?.trim();
-    const dateTo = q.dateTo?.trim();
-    const page = Math.max(1, parseInt(q.page) || 1);
-    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize) || 20));
-    const offset = (page - 1) * pageSize;
-
-    const conditions: string[] = ['v.company_id = $1'];
-    const params: unknown[] = [companyId];
-    let p = 2;
-
-    if (voucherType && ['RECEIPT', 'PAYMENT'].includes(voucherType)) {
-      conditions.push(`v.voucher_type = $${p}`);
-      params.push(voucherType);
-      p++;
-    }
-    if (status && ['DRAFT', 'CONFIRMED', 'CANCELLED'].includes(status)) {
-      conditions.push(`v.status = $${p}`);
-      params.push(status);
-      p++;
-    }
-    if (cashboxId) {
-      conditions.push(`v.cashbox_id = $${p}`);
-      params.push(cashboxId);
-      p++;
-    }
-    if (partyType && ['CUSTOMER', 'SUPPLIER', 'EMPLOYEE', 'OTHER', 'PARTNER'].includes(partyType)) {
-      conditions.push(`v.party_type = $${p}`);
-      params.push(partyType);
-      p++;
-    }
-    if (partyIdFilter) {
-      conditions.push(`v.party_id = $${p}::uuid`);
-      params.push(partyIdFilter);
-      p++;
-    }
-    const purposeFilter = q.purpose?.trim();
-    if (purposeFilter && (VOUCHER_PURPOSES as readonly string[]).includes(purposeFilter)) {
-      conditions.push(`v.purpose = $${p}`);
-      params.push(purposeFilter);
-      p++;
-    }
-    if (search) {
-      conditions.push(`(v.voucher_no ILIKE $${p} OR v.party_name ILIKE $${p} OR COALESCE(v.description,'') ILIKE $${p})`);
-      params.push(`%${search}%`);
-      p++;
-    }
-    if (dateFrom) {
-      conditions.push(`v.voucher_date >= $${p}::date`);
-      params.push(dateFrom);
-      p++;
-    }
-    if (dateTo) {
-      conditions.push(`v.voucher_date <= $${p}::date`);
-      params.push(dateTo);
-      p++;
-    }
-
-    const where = conditions.join(' AND ');
-    const pool = getPool();
-
-    const [rows, countRow] = await Promise.all([
-      pool.query(
-        `SELECT v.id, v.voucher_no, v.voucher_type, v.voucher_date, v.cashbox_id, v.party_type, v.party_id,
-                v.party_name, v.amount, v.currency_code, v.payment_method, v.status,
-                v.purpose, v.description,
-                v.reference_document_type, v.reference_document_no,
-                v.confirmed_at, v.cancelled_at, v.created_at, v.corrects_voucher_id,
-                c.code AS cashbox_code, c.name AS cashbox_name, c.account_kind AS cashbox_kind
-         FROM vouchers v
-         LEFT JOIN cashboxes c ON c.id = v.cashbox_id AND c.company_id = v.company_id
-         WHERE ${where}
-         ORDER BY v.voucher_date DESC, v.created_at DESC, v.id
-         LIMIT $${p} OFFSET $${p + 1}`,
-        [...params, pageSize, offset],
-      ),
-      pool.query(`SELECT COUNT(*)::int AS total FROM vouchers v WHERE ${where}`, params),
-    ]);
-
-    const voucherIds = rows.rows.map((r) => String(r.id));
-    const linesByVoucher = new Map<string, Array<Record<string, unknown>>>();
-    if (voucherIds.length) {
-      const listLines = await pool.query(
-        `SELECT vl.voucher_id, vl.id, vl.cashbox_id, c.name AS cashbox_name, c.account_kind, vl.payment_method, vl.channel, vl.amount,
-                vl.currency_code, vl.transaction_ref, vl.transaction_date, vl.sort_order,
-                vl.check_id, chk.check_no, chk.bank_name AS check_bank_name, chk.due_date::text AS check_due_date, chk.status AS check_status,
-                (vl.check_details - 'imageData') AS check_details
-         FROM voucher_lines vl
-         LEFT JOIN cashboxes c ON c.id = vl.cashbox_id AND c.company_id = vl.company_id
-         LEFT JOIN checks chk ON chk.id = vl.check_id AND chk.company_id = vl.company_id
-         WHERE vl.company_id=$1 AND vl.voucher_id = ANY($2::uuid[])
-         ORDER BY vl.sort_order ASC, vl.created_at ASC`,
-        [companyId, voucherIds],
-      );
-      for (const ln of listLines.rows) {
-        const key = String(ln.voucher_id);
-        const arr = linesByVoucher.get(key) ?? [];
-        arr.push(ln);
-        linesByVoucher.set(key, arr);
-      }
-    }
-    const enriched = rows.rows.map((r) => ({ ...r, lines: linesByVoucher.get(String(r.id)) ?? [] }));
-
-    return reply.send({ ok: true, data: enriched, total: countRow.rows[0].total, page, pageSize });
+    const result = await listCompanyVouchers(getPool(), req.user!.companyId, req.query as ListCompanyVouchersQuery);
+    return reply.send(result);
   });
 
   /** الفواتير المفتوحة للطرف، لاختيار فاتورة عند القبض أو الدفع. */

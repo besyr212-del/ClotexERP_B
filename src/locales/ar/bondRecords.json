@@ -1,6 +1,6 @@
 {
   "title": "سجل السندات",
-  "subtitle": "سندات القبض والصرف من قاعدة البيانات",
+  "subtitle": "سندات القبض والدفع مع التصفية حسب الصندوق ووسيلة الدفع والشيكات",
   "error": {
     "loadFailed": "تعذر تحميل السندات"
   },
@@ -10,7 +10,7 @@
   },
   "type": {
     "receipt": "قبض",
-    "payment": "صرف"
+    "payment": "دفع"
   },
   "status": {
     "draft": "مسودة",
@@ -18,11 +18,15 @@
     "cancelled": "ملغى"
   },
   "filters": {
-    "searchPlaceholder": "بحث برقم السند أو الجهة أو البيان...",
+    "searchPlaceholder": "بحث برقم السند أو الجهة أو رقم الشيك أو المرجع أو البيان...",
     "typeFilterTitle": "تصفية حسب نوع السند",
     "allBonds": "جميع السندات",
     "receiptOnly": "سندات القبض فقط",
-    "paymentOnly": "سندات الصرف فقط",
+    "paymentOnly": "سندات الدفع فقط",
+    "paymentMethodLabel": "وسيلة الدفع",
+    "allMethods": "كل الوسائل",
+    "cashboxLabel": "الصندوق / الحساب",
+    "allCashboxes": "كل الصناديق",
     "advancedFilter": "تصفية متقدمة",
     "statusLabel": "الحالة",
     "purposeLabel": "الغرض",
@@ -31,6 +35,8 @@
     "partyCustomer": "عميل",
     "partySupplier": "مورد",
     "partyPartner": "الشركاء والتمويل",
+    "partyEmployee": "موظف",
+    "partyGlAccount": "حساب محاسبي",
     "partyOther": "أخرى",
     "dateFrom": "من تاريخ",
     "dateTo": "إلى تاريخ",
@@ -40,10 +46,11 @@
     "voucherNo": "رقم السند",
     "type": "النوع",
     "date": "التاريخ",
-    "amount": "المبلغ",
+    "amount": "الإجمالي",
     "party": "الجهة",
+    "paymentMethod": "وسيلة الدفع",
     "purpose": "الغرض",
-    "cashbox": "الصندوق",
+    "cashbox": "الحساب / الصندوق",
     "description": "البيان",
     "status": "الحالة",
     "actions": "الإجراءات",
@@ -53,5 +60,11 @@
     "printBond": "طباعة السند",
     "print": "طباعة",
     "telegram": "تيليغرام"
+  },
+  "pagination": {
+    "totalCount": "الإجمالي: {{count}} سند",
+    "pageIndicator": "صفحة {{page}} من {{totalPages}}",
+    "prev": "السابق",
+    "next": "التالي"
   }
 }
