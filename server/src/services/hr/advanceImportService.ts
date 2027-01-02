@@ -43,6 +43,8 @@ export interface ImportAdvancesInput {
   paidThrough: { month: number; year: number } | null;
   dryRun: boolean;
   rows: ImportedAdvanceRow[];
+  /** C-106: سلفة تاريخها داخل الفترة التجريبية تُعلَّم سلفة تجربة. */
+  trial?: { from: string; to: string } | null;
 }
 
 export type AdvanceRowStatus =
@@ -260,13 +262,16 @@ export async function importAdvancesFromExcel(client: PoolClient, input: ImportA
     base.status = 'IMPORTED';
     totalAmount += round2(row.amount);
 
+    const trial = input.trial != null && row.advanceDate >= input.trial.from && row.advanceDate.slice(0, 7) <= input.trial.to.slice(0, 7);
+    // سلفة التجربة بقسط واحد على الأقل، حتى يُقفل مع شهره ولا تُخصم كلها بعد التجربة.
+    if (trial && !installments.length) { installments.push({ month: Number(row.advanceDate.slice(5, 7)), year: Number(row.advanceDate.slice(0, 4)), amount: round2(row.amount) }); base.installmentsCreated = 1; }
     if (!input.dryRun) {
       const noteParts = [row.notes?.trim(), row.dateIsEstimated ? 'تاريخ السلفة غير مذكور بالملف — اعتُمد تاريخ أول قسط' : null, `مستورد من ${input.fileName}`].filter(Boolean);
       const ins = await client.query<{ id: string }>(
         `INSERT INTO payroll_employee_advances (
            company_id, employee_id, voucher_id, cashbox_id, advance_no, advance_date, amount, currency_code,
-           notes, created_by_user_id, installment_count, source, source_file, name_in_file
-         ) VALUES ($1,$2,NULL,NULL,$3,$4::date,$5,$6,$7,$8,$9,'EXCEL_IMPORT',$10,$11)
+           notes, created_by_user_id, installment_count, source, source_file, name_in_file, is_trial
+         ) VALUES ($1,$2,NULL,NULL,$3,$4::date,$5,$6,$7,$8,$9,'EXCEL_IMPORT',$10,$11,$12)
          RETURNING id`,
         [
           input.companyId,
@@ -280,6 +285,7 @@ export async function importAdvancesFromExcel(client: PoolClient, input: ImportA
           installments.length > 1 ? installments.length : null,
           input.fileName,
           name,
+          trial,
         ],
       );
       let n = 0;

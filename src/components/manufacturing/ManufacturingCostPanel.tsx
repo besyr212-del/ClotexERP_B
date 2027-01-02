@@ -27,6 +27,7 @@ type Entry = {
 };
 type Report = {
     unapprovedCharges?:number;
+    laborTrialMonths?: string[];
     materialBalances?:Array<{id:string;basis:string;issuedKg:number;returnedKg:number;consumedKg:number|null;wasteKg:number;custodyKg:number|null}>;
     work: {
         work_order_no: string;
@@ -181,6 +182,7 @@ export function ManufacturingCostPanel() {
    <div className="overflow-x-auto"><table className="w-full text-sm [&_td]:px-2 [&_th]:px-2"><thead><tr className="border-b text-right"><th>الحركة</th><th>المرحلة</th><th>الوزن كغ</th><th>الهالك كغ</th><th>السعر</th><th>الملاحظات</th><th>إجراء</th></tr></thead><tbody>{report.materials.map(m => <tr key={m.id} className="border-b"><td className="py-2">{m.kind === 'ISSUE' ? 'صرف' : 'مرتجع'}</td><td>{m.weaving_run_id ? 'لحمة' : 'مواد تصميغ'}</td><td>{n(m.weight_kg)}</td><td>{n(m.waste_kg)}</td><td>{m.unit_cost === undefined ? '—' : m.unit_cost === null ? 'غير مسعر' : `${n(m.unit_cost)} ${m.currency_code}`}</td><td>{m.notes}</td><td>{options?.canPrice && !frozen && m.kind === 'ISSUE' && <button className={css} disabled={busy} onClick={() => void price('MATERIAL', m.id)}>تسعير</button>}</td></tr>)}</tbody></table></div>
    {(options?.canViewCost || options?.canPrice) && <>
     <div className="grid gap-3 md:grid-cols-4">{[['المواد السداء', report.breakdown?.warpUsd], ['اللحمة والتصميغ', report.breakdown?.materialUsd], ['الأجور والمصاريف', report.breakdown?.chargeUsd], ['المصنعية الخارجية', report.breakdown?.externalUsd]].map(([label, value]) => <div key={String(label)} className="rounded-xl border p-3"><div className="text-sm text-slate-500">{label}</div><strong>{n(value)} USD</strong></div>)}</div>
+    {Boolean(report.laborTrialMonths?.length) && <p role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-900">أجور الشهر غير محمّلة، فترة تجريبية ({report.laborTrialMonths!.join('، ')}). التكلفة أدناه بلا أجور هذه الأشهر.</p>}
     <div className="rounded-xl bg-slate-50 p-4"><strong>{frozen ? 'تكلفة معتمدة' : 'تكلفة تحت المراجعة'}: {n(report.totalUsd)} USD</strong><span className="mx-4">الناتج النهائي: {n(report.acceptedLengthM)} م — تكلفة المتر: {n(report.unitCostUsd)} USD</span>{Boolean(report.unrated) && <p className="text-rose-700">يوجد {report.unrated} بند غير مسعر. الإجمالي جزئي ولا يمكن اعتماده.</p>}</div>
 
     {Boolean(report.unapprovedCharges)&&<p role="status">يوجد {report.unapprovedCharges} تحميل غير معتمد مستبعد من الإجمالي؛ يجب اعتماده قبل إغلاق التكلفة.</p>}

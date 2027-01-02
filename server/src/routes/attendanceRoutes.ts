@@ -23,6 +23,7 @@ import { computeDailyAlerts, computeAnnualReport } from '../services/hr/hrInsigh
 import { ATTENDANCE_STATUS_CODES } from '../services/hr/attendanceStatus.js';
 import { insertAuditLog } from '../services/auditLogService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { registerEgyptAttendanceRoutes } from './egyptAttendanceRoutes.js';
 import { computeEmployeePeriodSummary, computeMonthDetail } from '../services/hr/hrReportService.js';
 
 function requirePermission(user: { role: string; permissions: string[] } | undefined, code: string): boolean {
@@ -75,7 +76,10 @@ const approveReviewBody = z.object({
 const manualUpdateBody = z.object({
   checkInTime: z.string().regex(timeRegex).optional().nullable(),
   checkOutTime: z.string().regex(timeRegex).optional().nullable(),
-  lateMinutes: z.coerce.number().nonnegative().optional(),
+  clearCheckIn: z.boolean().optional(),
+  clearCheckOut: z.boolean().optional(),
+  // null = يرجع التأخير لحساب البرنامج (فرع مصر). لا coerce: تحويل null إلى صفر يجعله قيمة يدوية.
+  lateMinutes: z.union([z.null(), z.coerce.number().nonnegative()]).optional(),
   permissionMinutes: z.coerce.number().nonnegative().optional(),
   dayType: z.enum(['WORK', 'REST', 'HOLIDAY']).optional(),
   // TASK 018: ساعات الإضافي اليومية بفئات ورقة الانتظام (0–24).
@@ -367,6 +371,8 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         id,
         checkInTime: d.checkInTime,
         checkOutTime: d.checkOutTime,
+        clearCheckIn: d.clearCheckIn,
+        clearCheckOut: d.clearCheckOut,
         lateMinutes: d.lateMinutes,
         permissionMinutes: d.permissionMinutes,
         dayType: d.dayType,
@@ -382,7 +388,7 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
         action: 'ATTENDANCE_RECORD_MANUALLY_EDITED',
         entityType: 'attendance_daily_record',
         entityId: id,
-        details: { reason: d.reason ?? null, checkInTime: d.checkInTime, checkOutTime: d.checkOutTime, lateMinutes: d.lateMinutes, permissionMinutes: d.permissionMinutes, dayType: d.dayType, otDayHours: d.otDayHours, otNightHours: d.otNightHours, otHoliday1Hours: d.otHoliday1Hours, otHoliday2Hours: d.otHoliday2Hours },
+        details: { reason: d.reason ?? null, checkInTime: d.checkInTime, checkOutTime: d.checkOutTime, clearCheckIn: d.clearCheckIn, clearCheckOut: d.clearCheckOut, lateMinutes: d.lateMinutes, permissionMinutes: d.permissionMinutes, dayType: d.dayType, otDayHours: d.otDayHours, otNightHours: d.otNightHours, otHoliday1Hours: d.otHoliday1Hours, otHoliday2Hours: d.otHoliday2Hours },
       });
       await client.query('COMMIT');
       return reply.send({ ok: true, data: row });
@@ -396,6 +402,8 @@ export const attendanceRoutes: FastifyPluginAsync = async (app) => {
       client.release();
     }
   });
+
+  registerEgyptAttendanceRoutes(app);
 
   app.get('/shift-types', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!requirePermission(req.user, 'attendance.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');

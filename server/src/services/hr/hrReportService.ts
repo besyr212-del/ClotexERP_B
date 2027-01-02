@@ -1,6 +1,6 @@
 import { todayYmd } from '../../utils/businessDate.js';
 import type { Pool, PoolClient } from 'pg';
-import { computeMonthlyOvertime } from './overtime.js';
+import { computeMonthlyOvertime, hourlyRateFromComprehensive } from './overtime.js';
 import { summarizeMonthlyStatuses, usesGraduatedAbsenceRule } from './attendanceStatus.js';
 import { absencePenaltyFactor, dayWageFromComprehensive } from './absencePenalty.js';
 import { computeAnnualLeaveBalance, tenYearsInsuranceDateFrom } from './leaveBalance.js';
@@ -9,6 +9,8 @@ import { isWithinService, proratedComprehensive, serviceInMonth } from './servic
 import { loadWageHistories } from './employeeWageService.js';
 import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
 import { isWeeklyRestDate, resolveRestDay } from './weeklyRest.js';
+import { amountOn, loadDatedAmounts, loadMonthRules } from './egyptRules.js';
+import { clockDiff, countedMinutes, isLateDay, loadAssignments, loadShiftContext, resolveDayShift } from './shiftRules.js';
 
 type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -21,7 +23,7 @@ type EmpRow = {
   base_salary: string; hire_date: string | null; termination_date: string | null; birth_date: string | null; insurance_start_date: string | null;
   base_share_percent: string | null; workday_hours: string | null; wage_mode: string; transport_allowance: string; other_allowances: string;
   basic_wage: string | null; regularity_incentive: string | null; quality_incentive: string | null; national_id: string | null;
-  weekly_rest_day: number | null; branch_rest_day: number | null;
+  weekly_rest_day: number | null; branch_rest_day: number | null; shift_type_id: string | null;
 };
 
 type DayRow = {
@@ -29,6 +31,7 @@ type DayRow = {
   late_minutes: string; permission_minutes: string; day_type: string; status_code: string | null;
   ot_day_hours: string; ot_night_hours: string; ot_holiday1_hours: string; ot_holiday2_hours: string;
   edit_reason: string | null; leave_approved_by: string | null; leave_approved_on: string | null; leave_reason: string | null; source: string;
+  shift_type_id: string | null; needs_shift_decision: boolean; single_punch_confirmed: boolean;
 };
 
 async function loadEmployee(db: Db, companyId: string, employeeId: string): Promise<EmpRow | null> {
@@ -39,7 +42,7 @@ async function loadEmployee(db: Db, companyId: string, employeeId: string): Prom
             workday_hours::text AS workday_hours, wage_mode, transport_allowance::text AS transport_allowance,
             other_allowances::text AS other_allowances, basic_wage::text AS basic_wage,
             regularity_incentive::text AS regularity_incentive, quality_incentive::text AS quality_incentive, national_id,
-            weekly_rest_day, (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = $2) AS branch_rest_day
+            weekly_rest_day, shift_type_id, (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = $2) AS branch_rest_day
        FROM payroll_employees WHERE id=$1 AND company_id=$2`,
     [employeeId, companyId],
   );
@@ -51,7 +54,8 @@ async function loadDays(db: Db, companyId: string, employeeId: string, from: str
     `SELECT id, attendance_date::text AS attendance_date, check_in_time::text AS check_in_time, check_out_time::text AS check_out_time,
             total_hours::text AS total_hours, late_minutes::text AS late_minutes, permission_minutes::text AS permission_minutes, day_type, status_code,
             ot_day_hours::text AS ot_day_hours, ot_night_hours::text AS ot_night_hours, ot_holiday1_hours::text AS ot_holiday1_hours,
-            ot_holiday2_hours::text AS ot_holiday2_hours, edit_reason, leave_approved_by, leave_approved_on::text AS leave_approved_on, leave_reason, source
+            ot_holiday2_hours::text AS ot_holiday2_hours, edit_reason, leave_approved_by, leave_approved_on::text AS leave_approved_on, leave_reason, source,
+            shift_type_id, needs_shift_decision, single_punch_confirmed
        FROM attendance_daily_records
       WHERE company_id=$1 AND employee_id=$2 AND attendance_date BETWEEN $3::date AND $4::date
       ORDER BY attendance_date`,
@@ -110,6 +114,19 @@ export type MonthDetail = {
   halfPay: { days: number; deduction: number };
   leaveBalance: { annualEntitlement: number | null; usedBefore: number; usedThisMonth: number; remainingBefore: number | null; remainingAfter: number | null; importedBalance?: boolean };
   totals: { totalDeductions: number; additions: number; remainingComprehensive: number; netEntitlement: number };
+  /** قواعد فرع مصر لهذا الشهر. غير موجود حين لا قاعدة سارية، فيبقى الحساب واللقطة كما كانا. */
+  egypt?: EgyptMonthDetail;
+};
+
+export type EgyptMonthDetail = {
+  trial: boolean;
+  late: { graceMinutes: number; countedMinutes: number; deduction: number };
+  permission: { countedMinutes: number; deduction: number };
+  /** أيام لم تُحدد ورديتها بعد: تأخيرها لا يُخصم حتى يؤكدها الموظف. */
+  shiftDecisions: string[];
+  transport: { days: number; amount: number; unconfirmedSinglePunch: string[] };
+  socialInsurance: number;
+  incomeTax: number;
 };
 
 export async function computeMonthDetail(db: Db, companyId: string, employeeId: string, year: number, month: number, clip?: { from: string; to: string }): Promise<MonthDetail | null> {
@@ -185,8 +202,18 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
   }
 
   const prorationLoss = clip ? 0 : r2(effective - prorated);
-  const attendanceDeductions = r2(absWage + absPenalty + halfDeduction);
-  const totalDeductions = r2(attendanceDeductions + (monthly ? prorationLoss : 0));
+  const rules = await loadMonthRules(db, companyId, year, month);
+  const egypt = rules.server
+    ? await computeEgyptMonth(db, companyId, e, { from, to, days: scoped, rules, monthly, wholeMonth: !clip, hourlyRate: monthly ? hourlyRateFromComprehensive(effective, workday) : 0 })
+    : null;
+  const attendanceDeductions = r2(absWage + absPenalty + halfDeduction + (egypt ? egypt.late.deduction + egypt.permission.deduction : 0));
+  // مع قاعدة التأخير: مجموع الكشف من الأيام التي يُحسب فيها التأخير فقط، كما في المراجعة الشهرية.
+  const lateDays = rules.late
+    ? scoped.filter((d) => isLateDay({ dayType: d.day_type, statusCode: d.status_code, date: d.attendance_date }, resolveRestDay(e.weekly_rest_day, e.branch_rest_day)))
+    : scoped;
+  const statutory = egypt ? r2(egypt.socialInsurance + egypt.incomeTax) : 0;
+  const additions = r2(ot.totalAmount + (egypt?.transport.amount ?? 0));
+  const totalDeductions = r2(attendanceDeductions + (monthly ? prorationLoss : 0) + statutory);
   const remaining = r2(Math.max(0, (monthly ? prorated : 0) - attendanceDeductions));
   return {
     employeeId, employeeCode: e.employee_code, fullName: e.full_name, year, month, currency: e.currency_code, salaryPeriod: e.salary_period, moneyComputed: monthly,
@@ -194,7 +221,7 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
     wage: { effectiveComprehensive: r2(effective), proratedComprehensive: r2(prorated), basic: structure.basic, transport: structure.transport, other: structure.other, regularity: structure.regularity, quality: structure.quality, incentives: structure.incentives, allowancesSource },
     attendance: {
       daysPresent: present.length, totalHours: r2(scoped.reduce((n, d) => n + Number(d.total_hours), 0)),
-      lateMinutes: r2(scoped.reduce((n, d) => n + Number(d.late_minutes), 0)), permissionMinutes: r2(scoped.reduce((n, d) => n + Number(d.permission_minutes), 0)),
+      lateMinutes: r2(lateDays.reduce((n, d) => n + Number(d.late_minutes), 0)), permissionMinutes: r2(lateDays.reduce((n, d) => n + Number(d.permission_minutes), 0)),
       outsideServiceRecords: outside,
     },
     overtime: { hours, hourlyRate: ot.hourlyRate, workdayHours: workday, amountByCategory: ot.amountByCategory, totalAmount: ot.totalAmount },
@@ -208,7 +235,54 @@ export async function computeMonthDetail(db: Db, companyId: string, employeeId: 
       annualEntitlement: entitlement, usedBefore: usedBeforeFinal, usedThisMonth: usedThisMonthFinal, importedBalance: imp.imported,
       remainingBefore: entitlement == null ? null : entitlement - usedBeforeFinal, remainingAfter: entitlement == null ? null : entitlement - usedBeforeFinal - usedThisMonthFinal,
     },
-    totals: { totalDeductions, additions: ot.totalAmount, remainingComprehensive: remaining, netEntitlement: r2(remaining + ot.totalAmount) },
+    totals: { totalDeductions, additions, remainingComprehensive: remaining, netEntitlement: egypt ? Math.max(0, r2(remaining + additions - statutory)) : r2(remaining + ot.totalAmount) },
+    ...(egypt ? { egypt } : {}),
+  };
+}
+
+/** C-100 وC-101 وC-104: تأخير وإذن وبدل انتقال يومي وتأمين وضريبة لشهر في فرع مصر. */
+async function computeEgyptMonth(
+  db: Db, companyId: string, e: EmpRow,
+  m: { from: string; to: string; days: DayRow[]; rules: { late: boolean; graceMinutes: number; trial: boolean }; monthly: boolean; wholeMonth: boolean; hourlyRate: number },
+): Promise<EgyptMonthDetail> {
+  const restDay = resolveRestDay(e.weekly_rest_day, e.branch_rest_day);
+  const amounts = await loadDatedAmounts(db, companyId, e.id);
+  let late = 0, permission = 0;
+  const shiftDecisions: string[] = [];
+  if (m.rules.late) {
+    const ctx = await loadShiftContext(db, companyId);
+    const assigned = await loadAssignments(db, companyId, m.from, m.to, [e.id]);
+    for (const d of m.days) {
+      const date = d.attendance_date.slice(0, 10);
+      if (!isLateDay({ dayType: d.day_type, statusCode: d.status_code, date }, restDay)) continue;
+      if (d.needs_shift_decision) shiftDecisions.push(date);
+      const { times } = resolveDayShift(ctx, { date, checkIn: d.check_in_time, confirmedId: d.shift_type_id, assignedId: assigned(e.id, date), baseId: e.shift_type_id });
+      const counted = countedMinutes({
+        late: Number(d.late_minutes), permission: Number(d.permission_minutes),
+        earlyLeave: times && d.check_out_time ? Math.max(0, clockDiff(d.check_out_time, times.end)) : 0,
+      }, m.rules.graceMinutes);
+      late += counted.late;
+      permission += counted.permission;
+    }
+  }
+  let transportDays = 0, transportAmount = 0;
+  const unconfirmedSinglePunch: string[] = [];
+  for (const d of m.days) {
+    const date = d.attendance_date.slice(0, 10);
+    const rate = amountOn(amounts, 'DAILY_TRANSPORT', date);
+    if (!(rate > 0) || d.status_code || !(d.check_in_time || d.check_out_time)) continue;
+    if (!(d.check_in_time && d.check_out_time) && !d.single_punch_confirmed) { unconfirmedSinglePunch.push(date); continue; }
+    transportDays++;
+    transportAmount += rate;
+  }
+  const monthlyAmount = (kind: 'SOCIAL_INSURANCE' | 'INCOME_TAX') => (m.wholeMonth && m.monthly ? r2(amountOn(amounts, kind, m.from)) : 0);
+  return {
+    trial: m.rules.trial,
+    late: { graceMinutes: m.rules.graceMinutes, countedMinutes: r2(late), deduction: r2((late / 60) * m.hourlyRate) },
+    permission: { countedMinutes: r2(permission), deduction: r2((permission / 60) * m.hourlyRate) },
+    shiftDecisions,
+    transport: { days: transportDays, amount: r2(transportAmount), unconfirmedSinglePunch },
+    socialInsurance: monthlyAmount('SOCIAL_INSURANCE'), incomeTax: monthlyAmount('INCOME_TAX'),
   };
 }
 

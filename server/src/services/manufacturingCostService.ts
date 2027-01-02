@@ -252,7 +252,11 @@ export async function manufacturingCostReport(db: Db, company: string, order: st
     const acceptedLengthM = Math.round(rolls.reduce((s, r) => s + Number(r.costed_m), 0) * 1000) / 1000, totalUsd = money(warpUsd + materialUsd + chargeUsd + externalUsd);
     const closure = (await db.query('SELECT * FROM manufacturing_cost_closures WHERE company_id=$1 AND work_order_id=$2', [company, order])).rows[0] ?? null;
     const materialBalances = materials.filter(m => m.kind === 'ISSUE').map(m => ({ id: m.id, basis: m.consumption_basis, ...materialBalance(m, returnedWeights.get(m.id) ?? 0, consumptions.filter(c => c.source_entry_id === m.id)) }));
-    return { costStatus: closure ? 'APPROVED' : 'UNAPPROVED', unapprovedCharges, accountingPosted: false, materialBalances, consumptions, work, warp, materials, charges, external, rolls, closure, unrated, acceptedLengthM: closure ? Number(closure.accepted_length_m) : acceptedLengthM, totalUsd: closure ? Number(closure.total_usd) : totalUsd, unitCostUsd: closure ? Number(closure.unit_cost_usd) : acceptedLengthM > 0 ? totalUsd / acceptedLengthM : null,
+    // C-106: في شهري التجربة لا مسير مؤكد، فلا أجر يُحمَّل على الإنتاج. الشاشة تقول ذلك ولا تعرض صفراً كأنه التكلفة.
+    const laborTrialMonths = (await db.query(`SELECT to_char(m, 'YYYY-MM') AS month FROM hr_settings h JOIN manufacturing_work_orders w ON w.company_id=h.company_id AND w.id=$2
+      CROSS JOIN LATERAL generate_series(h.trial_from::timestamp, h.trial_to::timestamp, interval '1 month') m
+      WHERE h.company_id=$1 AND h.trial_from IS NOT NULL AND m <= COALESCE($3::timestamptz, now()) AND m + interval '1 month' > w.created_at ORDER BY 1`, [company, order, closure?.created_at ?? null])).rows.map(r => String(r.month));
+    return { laborTrialMonths, costStatus: closure ? 'APPROVED' : 'UNAPPROVED', unapprovedCharges, accountingPosted: false, materialBalances, consumptions, work, warp, materials, charges, external, rolls, closure, unrated, acceptedLengthM: closure ? Number(closure.accepted_length_m) : acceptedLengthM, totalUsd: closure ? Number(closure.total_usd) : totalUsd, unitCostUsd: closure ? Number(closure.unit_cost_usd) : acceptedLengthM > 0 ? totalUsd / acceptedLengthM : null,
         breakdown: { warpUsd: money(warpUsd), materialUsd: money(materialUsd), chargeUsd: money(chargeUsd), externalUsd: money(externalUsd) } };
 }
 export async function finalizeManufacturingCost(db: Db, company: string, user: string, order: string) {

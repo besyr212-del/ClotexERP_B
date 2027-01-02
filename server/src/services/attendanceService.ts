@@ -10,6 +10,8 @@ import { leaveNeedsApproval, validateLeaveApproval } from './hr/leaveApproval.js
 import { effectiveWageOn, loadWageHistories, applyDueWageChanges } from './hr/employeeWageService.js';
 import { computeMonthDetail } from './hr/hrReportService.js';
 import { isReviewRequired } from './hr/hrSettings.js';
+import { loadMonthRules } from './hr/egyptRules.js';
+import { isLateDay, recomputeLate } from './hr/shiftRules.js';
 
 type ServiceErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'EARLY_LEAVE_REASON_REQUIRED' | 'MISSING_DAYS' | 'PAID_MONTH';
 
@@ -120,6 +122,11 @@ export async function importAttendanceRows(
     touchedMonths.set(`${employeeId}|${row.attendanceDate.slice(0, 7)}`, [employeeId, row.attendanceDate]);
   }
   for (const [employeeId, date] of touchedMonths.values()) await clearAttendanceReview(client, input.companyId, employeeId, date);
+  // C-100: التأخير من وردية اليوم (فرع مصر، شهر له قاعدة تأخير).
+  if (touchedMonths.size) {
+    const dates = input.rows.map((r) => r.attendanceDate).sort();
+    await recomputeLate(client, input.companyId, { from: dates[0]!, to: dates.at(-1)!, employeeIds: [...new Set([...touchedMonths.values()].map(([id]) => id))] });
+  }
 
   return {
     imported,
@@ -159,10 +166,13 @@ export async function listAttendanceRecords(
             ar.check_in_time, ar.check_out_time, ar.late_minutes, ar.permission_minutes,
             ar.total_hours, ar.day_type, ar.status_code, ${sqlIsWeeklyRest('ar.attendance_date')} AS is_weekly_rest,
             ar.ot_day_hours, ar.ot_night_hours, ar.ot_holiday1_hours, ar.ot_holiday2_hours, ar.source, ar.source_file, ar.edited_at, ar.edit_reason,
+            ar.late_source, ar.needs_shift_decision, ar.shift_type_id, ar.single_punch_confirmed, st.name AS shift_name, sg.name AS suggested_shift_name,
             u.username AS edited_by
      FROM attendance_daily_records ar
      JOIN payroll_employees e ON e.id = ar.employee_id
      LEFT JOIN users u ON u.id = ar.edited_by_user_id
+     LEFT JOIN attendance_shift_types st ON st.id = ar.shift_type_id AND st.company_id = ar.company_id
+     LEFT JOIN attendance_shift_types sg ON sg.id = ar.suggested_shift_type_id AND sg.company_id = ar.company_id
      WHERE ${conditions.join(' AND ')}
      ORDER BY ar.attendance_date DESC, e.full_name ASC
      LIMIT 2000`,
@@ -179,7 +189,11 @@ export async function updateAttendanceRecordManual(
     id: string;
     checkInTime?: string | null;
     checkOutTime?: string | null;
-    lateMinutes?: number;
+    /** C-100: مسح دخول أو خروج خاطئ، بسبب إلزامي. الوقت الفارغ وحده لا يمسح شيئاً. */
+    clearCheckIn?: boolean;
+    clearCheckOut?: boolean;
+    /** في فرع مصر: null = ارجع لحساب البرنامج. */
+    lateMinutes?: number | null;
     permissionMinutes?: number;
     dayType?: 'WORK' | 'REST' | 'HOLIDAY';
     /** TASK 018: ساعات الإضافي اليومية (undefined = بلا تغيير). */
@@ -191,14 +205,33 @@ export async function updateAttendanceRecordManual(
     reason?: string | null;
   },
 ) {
-  const existing = await client.query<{ check_in_time: string | null; check_out_time: string | null; employee_id: string; attendance_date: string }>(
-    `SELECT check_in_time, check_out_time, employee_id, attendance_date::text AS attendance_date FROM attendance_daily_records WHERE id=$1 AND company_id=$2`,
+  const existing = await client.query<{ check_in_time: string | null; check_out_time: string | null; employee_id: string; attendance_date: string; late_minutes: string; late_source: string | null }>(
+    `SELECT check_in_time, check_out_time, employee_id, attendance_date::text AS attendance_date, late_minutes::text AS late_minutes, late_source FROM attendance_daily_records WHERE id=$1 AND company_id=$2`,
     [input.id, input.companyId],
   );
   if (!existing.rows.length) fail('سجل الحضور غير موجود', 'NOT_FOUND');
 
-  const checkInTime = input.checkInTime !== undefined ? input.checkInTime : existing.rows[0].check_in_time;
-  const checkOutTime = input.checkOutTime !== undefined ? input.checkOutTime : existing.rows[0].check_out_time;
+  const cur = existing.rows[0];
+  const hasReason = (input.reason?.trim().length ?? 0) >= 3;
+  if ((input.clearCheckIn || input.clearCheckOut) && !hasReason) fail('اكتب سبب مسح الوقت (3 أحرف على الأقل)', 'VALIDATION');
+  const rules = await loadMonthRules(client, input.companyId, Number(cur.attendance_date.slice(0, 4)), Number(cur.attendance_date.slice(5, 7)));
+  let lateMinutes = input.lateMinutes ?? null;
+  let lateSource = cur.late_source;
+  if (rules.server) {
+    const approved = await client.query(
+      `SELECT 1 FROM monthly_attendance_reviews WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='APPROVED'`,
+      [input.companyId, cur.employee_id, Number(cur.attendance_date.slice(0, 4)), Number(cur.attendance_date.slice(5, 7))]);
+    if (approved.rows.length) fail('هذا الشهر معتمد. أعد فتحه قبل تعديل الحضور', 'VALIDATION');
+  }
+  if (rules.late) {
+    if (input.lateMinutes === null) { lateMinutes = 0; lateSource = 'AUTO'; }
+    else if (input.lateMinutes !== undefined && Math.abs(input.lateMinutes - Number(cur.late_minutes)) > 0.005) {
+      if (!hasReason) fail('التأخير يحسبه البرنامج من الوردية. لتغييره يدوياً اكتب السبب (3 أحرف على الأقل)', 'VALIDATION');
+      lateSource = 'MANUAL';
+    }
+  }
+  const checkInTime = input.clearCheckIn ? null : input.checkInTime !== undefined ? input.checkInTime : cur.check_in_time;
+  const checkOutTime = input.clearCheckOut ? null : input.checkOutTime !== undefined ? input.checkOutTime : cur.check_out_time;
   let totalHours = 0;
   if (checkInTime && checkOutTime) {
     const [ih, im] = String(checkInTime).split(':').map(Number);
@@ -210,8 +243,9 @@ export async function updateAttendanceRecordManual(
 
   const row = await client.query(
     `UPDATE attendance_daily_records SET
-       check_in_time = COALESCE($3, check_in_time),
-       check_out_time = COALESCE($4, check_out_time),
+       check_in_time = CASE WHEN $15 THEN NULL ELSE COALESCE($3, check_in_time) END,
+       check_out_time = CASE WHEN $16 THEN NULL ELSE COALESCE($4, check_out_time) END,
+       late_source = $17,
        late_minutes = COALESCE($5, late_minutes),
        permission_minutes = COALESCE($6, permission_minutes),
        total_hours = $7,
@@ -232,7 +266,7 @@ export async function updateAttendanceRecordManual(
       input.companyId,
       input.checkInTime ?? null,
       input.checkOutTime ?? null,
-      input.lateMinutes ?? null,
+      lateMinutes,
       input.permissionMinutes ?? null,
       totalHours,
       input.dayType ?? null,
@@ -242,9 +276,16 @@ export async function updateAttendanceRecordManual(
       input.otNightHours ?? null,
       input.otHoliday1Hours ?? null,
       input.otHoliday2Hours ?? null,
+      input.clearCheckIn === true,
+      input.clearCheckOut === true,
+      lateSource,
     ],
   );
   await clearAttendanceReview(client, input.companyId, existing.rows[0].employee_id, existing.rows[0].attendance_date);
+  if (rules.late) {
+    await recomputeLate(client, input.companyId, { from: cur.attendance_date, to: cur.attendance_date, employeeIds: [cur.employee_id] });
+    return (await client.query(`SELECT * FROM attendance_daily_records WHERE id=$1 AND company_id=$2`, [input.id, input.companyId])).rows[0];
+  }
   return row.rows[0];
 }
 
@@ -403,6 +444,9 @@ export async function computeMonthlyAttendanceSummaries(
     monthEnded,
   });
 
+  // C-100: مع قاعدة التأخير، المجموع من القيم اليومية نفسها التي يُخصم منها، والانصراف المبكر ليس إذناً.
+  const lateRule = (await loadMonthRules(pool, companyId, periodYear, periodMonth)).late;
+
   const results: MonthlyAttendanceSummary[] = [];
   for (const emp of employeesRes.rows) {
     const approved = approvedByEmployee.get(emp.id);
@@ -433,8 +477,14 @@ export async function computeMonthlyAttendanceSummaries(
       continue;
     }
 
-    const daily = await pool.query<{ check_in_time: string | null; check_out_time: string | null; total_hours: string }>(
-      `SELECT check_in_time, check_out_time, total_hours FROM attendance_daily_records
+    const daily = await pool.query<{
+      check_in_time: string | null; check_out_time: string | null; total_hours: string; late_minutes: string; permission_minutes: string;
+      day_type: string; status_code: string | null; date: string; weekly_rest_day: number | null; branch_rest_day: number | null;
+    }>(
+      `SELECT check_in_time, check_out_time, total_hours, late_minutes, permission_minutes, day_type, status_code, attendance_date::text AS date,
+              (SELECT e.weekly_rest_day FROM payroll_employees e WHERE e.id = employee_id) AS weekly_rest_day,
+              (SELECT hs.default_weekly_rest_day FROM hr_settings hs WHERE hs.company_id = $1) AS branch_rest_day
+         FROM attendance_daily_records
        WHERE company_id=$1 AND employee_id=$2
          AND EXTRACT(MONTH FROM attendance_date) = $3 AND EXTRACT(YEAR FROM attendance_date) = $4`,
       [companyId, emp.id, periodMonth, periodYear],
@@ -447,6 +497,13 @@ export async function computeMonthlyAttendanceSummaries(
     for (const d of daily.rows) {
       if (d.check_in_time || d.check_out_time) daysPresent += 1;
       totalHours += Number(d.total_hours) || 0;
+      if (lateRule) {
+        if (isLateDay({ dayType: d.day_type, statusCode: d.status_code, date: d.date }, resolveRestDay(d.weekly_rest_day, d.branch_rest_day))) {
+          totalLate += Number(d.late_minutes) || 0;
+          totalPermission += Number(d.permission_minutes) || 0;
+        }
+        continue;
+      }
       if (emp.shift_start && d.check_in_time) {
         const lateMin = minutesBetween(emp.shift_start, d.check_in_time.slice(0, 5));
         if (lateMin > 0) totalLate += lateMin;
@@ -672,6 +729,7 @@ export async function setAttendanceStatus(
       input.statusCode && input.statusCode !== 'UNAUTH_ABSENCE' ? input.reason?.trim() || null : null],
   );
   await clearAttendanceReview(client, input.companyId, input.employeeId, input.date);
+  await recomputeLate(client, input.companyId, { from: input.date, to: input.date, employeeIds: [input.employeeId] });
   return { ...row.rows[0], earlyLeaveUsableFrom: early ? usableFrom : null };
 }
 

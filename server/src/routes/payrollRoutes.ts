@@ -9,7 +9,6 @@ import { ArabicErrors } from '../utils/arabicErrors.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { postPayrollAccrualToGl, postPayrollPaymentToGl, reversePayrollAccrualGl, reversePayrollPaymentGl } from '../services/glPostingService.js';
 import { applyPayrollCashOut, assertPayrollCashbox, reversePayrollCashOut } from '../services/payrollCashboxService.js';
-import { computeMonthDetail } from '../services/hr/hrReportService.js';
 import { resolveCashboxOutAmount, resolvePaymentRateToUsd } from '../services/cashboxCrossCurrencyService.js';
 import { effectiveConvertToUsd, nativeLedgerCurrency } from '../services/nativeLedgerPolicy.js';
 import { importDepartmentPayrollExcel } from '../services/hrPayrollImportService.js';
@@ -29,6 +28,17 @@ import { computeWageStructure, wageComponents, ageOn, pickEffectiveWage } from '
 import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
 import { splitPayment, type PayMode } from '../services/hr/paymentSplit.js';
 import { isReviewRequired, setReviewRequired } from '../services/hr/hrSettings.js';
+import { assertFixedTransportAllowed, hasDailyTransport, loadEgyptSettings, loadMonthRules, monthStart, rulesFor } from '../services/hr/egyptRules.js';
+import { assertNoStatutory, assertPeriodPayable, assertServerRunConfirmable, loadDueAdvances, loadPayrollDetail, rebuildServerRun, roundDown } from '../services/hr/payrollEngine.js';
+import { SERVER_ITEM_KINDS, SERVER_ONLY_KINDS } from '../services/hr/payrollLineItems.js';
+import { registerEgyptPayrollRoutes } from './egyptPayrollRoutes.js';
+
+/** رفض بقاعدة عمل: رسالته للمستخدم كما هي. */
+const RULE_CODES = new Set(['VALIDATION', 'TRIAL_PERIOD', 'TRIAL_NOT_CLOSED', 'STATUTORY_GL_PENDING', 'RUN_OUTDATED']);
+const ruleError = (reply: import('fastify').FastifyReply, e: unknown) => {
+  const err = e as { code?: string; message?: string };
+  return err?.code && RULE_CODES.has(err.code) ? sendError(reply, err.code === 'VALIDATION' ? 400 : 409, err.message || ArabicErrors.validation, err.code) : null;
+};
 
 const employeeBody = z.object({
   employeeCode: z.string().min(1),
@@ -554,6 +564,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       const bankAccountNo = payMode === 'CASH' ? null : (pick(d.bankAccountNo, pr.bank_account_no) || null);
       const splitBankAmount = payMode === 'SPLIT' ? (pick(d.splitBankAmount, num(pr.split_bank_amount)) ?? null) : null;
       await validatePayConfig(client, companyId, payMode, bankCashboxId, bankAccountNo, splitBankAmount, structure.comprehensive);
+      await assertFixedTransportAllowed(client, companyId, id, structure.transport, todayYmd());
       const baseSalaryChanged = Number(pr.base_salary) !== structure.comprehensive;
       // C-066: تغيير البدلات وحدها (بلا تغيير الشامل) سجل أجر أيضاً، وإلا بقيت الأشهر التالية على البدلات القديمة.
       const allowancesChanged = Number(pr.transport_allowance ?? 0) !== structure.transport || Number(pr.other_allowances ?? 0) !== structure.other
@@ -714,6 +725,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         await client.query('ROLLBACK');
         return sendError(reply, 400, 'الأجر الجديد يجب أن يكون أكبر من صفر', 'VALIDATION');
       }
+      await assertFixedTransportAllowed(client, companyId, id, structure.transport, d.effectiveFrom);
       const dayBefore = new Date(Date.parse(`${d.effectiveFrom}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
       const hist = await client.query<{ effective_from: string; base_salary: string; created_at: string }>(
         `SELECT effective_from::text AS effective_from, base_salary::text AS base_salary, created_at::text AS created_at
@@ -764,7 +776,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       id: string; employee_code: string; full_name: string; base_salary: string; currency_code: string;
     };
 
-    const detail = await computeMonthDetail(db as any, companyId, employeeId, periodYear, periodMonth);
+    const settings = await loadEgyptSettings(db as any, companyId);
+    const rules = rulesFor(settings, periodYear, periodMonth);
+    const detail = await loadPayrollDetail(db as any, companyId, employeeId, periodYear, periodMonth, rules);
     const approvedReview = await db.query(
       `SELECT status FROM monthly_attendance_reviews
         WHERE company_id=$1 AND employee_id=$2 AND period_year=$3 AND period_month=$4 AND status='APPROVED'`,
@@ -772,57 +786,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     );
     const baseOrComprehensive = round2(detail?.wage.effectiveComprehensive ?? Number(employee.base_salary));
     const totalDeductions = round2(detail?.totals.totalDeductions ?? 0);
-    const overtimeAmount = round2(detail?.totals.additions ?? 0);
+    const overtimeAmount = round2(detail?.overtime.totalAmount ?? 0);
+    const transportAmount = round2(detail?.egypt?.transport.amount ?? 0);
     const netEntitlement = round2(detail?.totals.netEntitlement ?? Math.max(0, baseOrComprehensive - totalDeductions + overtimeAmount));
 
-    const dueInstRes = await db.query(
-      `SELECT ai.id, ai.installment_no, ai.due_month, ai.due_year, ai.amount::text AS amount, a.advance_no, a.currency_code
-         FROM advance_installments ai
-         JOIN payroll_employee_advances a ON a.id = ai.advance_id AND a.company_id = ai.company_id
-        WHERE ai.company_id=$1 AND ai.employee_id=$2 AND ai.status='PENDING'
-          AND a.status='DISBURSED'
-          AND (ai.due_year * 100 + ai.due_month) <= ($3 * 100 + $4)
-        ORDER BY ai.due_year, ai.due_month, ai.installment_no`,
-      [companyId, employeeId, periodYear, periodMonth],
-    );
-    const dueAdvances = dueInstRes.rows.map((r: any) => ({
-      installmentId: String(r.id),
-      advanceId: null as string | null,
-      isInstant: false,
-      advanceNo: String(r.advance_no),
-      installmentNo: Number(r.installment_no),
-      dueMonth: Number(r.due_month),
-      dueYear: Number(r.due_year),
-      amount: round2(Number(r.amount)),
-      currencyCode: String(r.currency_code || employee.currency_code),
-    }));
-
-    const instantAdvRes = await db.query(
-      `SELECT a.id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code
-         FROM payroll_employee_advances a
-        WHERE a.company_id=$1 AND a.employee_id=$2 AND a.status='DISBURSED'
-          AND a.settled_at IS NULL
-          AND NOT EXISTS (
-            SELECT 1 FROM advance_installments ai
-             WHERE ai.advance_id = a.id AND ai.company_id = a.company_id
-          )
-          AND (EXTRACT(YEAR FROM a.advance_date)::int * 100 + EXTRACT(MONTH FROM a.advance_date)::int) <= ($3 * 100 + $4)
-        ORDER BY a.advance_date, a.created_at`,
-      [companyId, employeeId, periodYear, periodMonth],
-    );
-    for (const r of instantAdvRes.rows as any[]) {
-      dueAdvances.push({
-        installmentId: `INSTANT:${r.id}`,
-        advanceId: String(r.id),
-        isInstant: true,
-        advanceNo: String(r.advance_no),
-        installmentNo: 1,
-        dueMonth: periodMonth,
-        dueYear: periodYear,
-        amount: round2(Number(r.amount)),
-        currencyCode: String(r.currency_code || employee.currency_code),
-      });
-    }
+    const dueAdvances = await loadDueAdvances(db as any, companyId, employeeId, periodYear, periodMonth, employee.currency_code);
     const dueAdvancesTotal = round2(dueAdvances.reduce((sum: number, x: any) => sum + x.amount, 0));
 
     const paidRes = await db.query(
@@ -839,7 +807,14 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     );
     const alreadyPaid = round2(Number(paidRes.rows[0]?.paid_net ?? 0));
     const alreadySettledAdvances = round2(Number(paidRes.rows[0]?.settled_adv ?? 0));
-    const remainingPayable = Math.max(0, round2(netEntitlement - alreadySettledAdvances - dueAdvancesTotal - alreadyPaid));
+    // C-105: التقريب على صافي الشهر كله بعد السلف، لا على الدفعة: بعد دفع الصافي المقرَّب لا يبقى شيء على الموظف ولا له.
+    const payableTarget = (settledNow: number) => {
+      const exact = round2(netEntitlement - alreadySettledAdvances - settledNow);
+      const rounded = roundDown(exact, rules.roundingStep, employee.currency_code);
+      return { payable: Math.max(0, round2(rounded - alreadyPaid)), rounding: round2(Math.max(0, exact - rounded)) };
+    };
+    const target = payableTarget(dueAdvancesTotal);
+    const remainingPayable = target.payable;
 
     return {
       employee,
@@ -851,6 +826,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       baseOrComprehensive,
       totalDeductions,
       overtimeAmount,
+      transportAmount,
+      egypt: detail?.egypt ?? null,
+      roundingDiff: target.rounding,
+      payableTarget,
+      settings,
       netEntitlement,
       dueAdvances,
       dueAdvancesTotal,
@@ -873,7 +853,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     }
     const summary = await computeEmployeeMonthPayrollSummary(getPool(), companyId, id, periodYear, periodMonth, false);
     if (!summary) return sendError(reply, 404, 'الموظف غير موجود أو موقوف', 'NOT_FOUND');
-    return reply.send({ ok: true, data: summary });
+    const { payableTarget: _target, settings: _settings, ...data } = summary;
+    return reply.send({ ok: true, data });
   });
 
   app.post('/employees/:id/pay-salary', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -899,10 +880,19 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 404, 'الموظف غير موجود أو موقوف', 'NOT_FOUND');
       }
       const employee = summary.employee;
+      await assertPeriodPayable(client, companyId, summary.settings, periodYear, periodMonth);
+      assertNoStatutory((summary.egypt?.socialInsurance ?? 0) + (summary.egypt?.incomeTax ?? 0));
+      if (rulesFor(summary.settings, periodYear, periodMonth).server) {
+        const inRun = await client.query<{ payroll_no: string }>(
+          `SELECT r.payroll_no FROM payroll_runs r JOIN payroll_run_lines l ON l.payroll_run_id = r.id AND l.company_id = r.company_id
+            WHERE r.company_id=$1 AND l.employee_id=$2 AND r.period_year=$3 AND r.period_month=$4 AND r.status='CONFIRMED' LIMIT 1`, [companyId, id, periodYear, periodMonth]);
+        if (inRun.rows.length) throw Object.assign(new Error(`راتب هذا الشهر في المسير المؤكد ${inRun.rows[0].payroll_no}. ادفعه من المسير`), { code: 'VALIDATION' });
+      }
       const shouldSettleAdvances = d.settleAdvances !== false;
       const settledAdvances = shouldSettleAdvances ? summary.dueAdvances : [];
       const settledAdvanceTotal = round2(settledAdvances.reduce((sum: number, x: any) => sum + x.amount, 0));
-      const maxCashPayable = Math.max(0, round2(summary.netEntitlement - summary.alreadySettledAdvances - settledAdvanceTotal - summary.alreadyPaid));
+      const trialSettledTotal = round2(settledAdvances.filter((x) => x.isTrial).reduce((sum, x) => sum + x.amount, 0));
+      const { payable: maxCashPayable, rounding } = summary.payableTarget(settledAdvanceTotal);
 
       const bankAmount = round2(d.bankAmount ?? 0);
       if (bankAmount > 0 && !d.bankCashboxId) {
@@ -932,7 +922,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const cashOnlyAmount = round2(totalRequested - bankAmount);
-      const accrualTotal = round2(totalRequested + settledAdvanceTotal);
+      // C-106: قسط سلفة التجربة يُخصم ولا يُستحق: سُجلت السلفة مصروفاً يوم دفعها. السطر يعرض الأجر قبل خصمه.
+      const grossTotal = round2(totalRequested + settledAdvanceTotal);
+      const accrualTotal = round2(grossTotal - trialSettledTotal);
+      // فرق التقريب يُحفظ على الدفعة التي تُكمل صافي الشهر فقط؛ الدفعة الجزئية لا تُقرَّب.
+      const roundingAdjustment = totalRequested >= maxCashPayable - 0.005 ? rounding : 0;
       await assertEgyptPayrollCashboxCurrenciesMatch(client, companyId, employee.currency_code, [
         cashOnlyAmount > 0 ? d.cashboxId : null,
         bankAmount > 0 ? d.bankCashboxId : null,
@@ -954,7 +948,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           payrollNo,
           periodMonth,
           periodYear,
-          accrualTotal,
+          grossTotal,
           settledAdvanceTotal,
           totalRequested,
           employee.currency_code,
@@ -968,9 +962,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       await client.query(
         `INSERT INTO payroll_run_lines (
            company_id, payroll_run_id, employee_id, base_salary, allowances, deductions, net_salary,
-           cash_amount, bank_amount, settled_advance_amount, settled_installment_ids, notes
-         ) VALUES ($1,$2,$3,$4,0,$5,$6,$7,$8,$5,$9::jsonb,$10)`,
-        [companyId, runId, employee.id, accrualTotal, settledAdvanceTotal, totalRequested, cashOnlyAmount, bankAmount, JSON.stringify(settledIds), d.notes ?? null],
+           cash_amount, bank_amount, settled_advance_amount, settled_installment_ids, notes, rounding_adjustment
+         ) VALUES ($1,$2,$3,$4,0,$5,$6,$7,$8,$5,$9::jsonb,$10,$11)`,
+        [companyId, runId, employee.id, grossTotal, settledAdvanceTotal, totalRequested, cashOnlyAmount, bankAmount, JSON.stringify(settledIds), d.notes ?? null, roundingAdjustment],
       );
 
       // إثبات كامل الاستحقاق على حساب مصروف الرواتب 6101 مقابل 2210 (دون ازدواج عند الدفعات الجزئية)
@@ -1051,8 +1045,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         userId,
         exchangeRateToUsd: employeeRate,
         bank: bankAmount > 0 && d.bankCashboxId ? { amount: bankAmount, cashboxId: d.bankCashboxId } : null,
-        advanceSettlementAmount: settledAdvanceTotal,
-        advanceSettlementNote: settledAdvanceTotal > 0 ? `تسوية سلف وأقساط للموظف ${employee.full_name} عن فترة ${summary.period}` : undefined,
+        advanceSettlementAmount: round2(settledAdvanceTotal - trialSettledTotal),
+        advanceSettlementNote: settledAdvanceTotal - trialSettledTotal > 0 ? `تسوية سلف وأقساط للموظف ${employee.full_name} عن فترة ${summary.period}` : undefined,
       });
 
       await insertAuditLog(client, {
@@ -1068,6 +1062,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           paidCash: cashOnlyAmount,
           paidBank: bankAmount,
           settledAdvanceTotal,
+          ...(trialSettledTotal > 0 ? { trialSettledTotal } : {}),
+          ...(roundingAdjustment > 0 ? { roundingAdjustment } : {}),
           settledInstallmentIds: settledIds,
         },
       });
@@ -1091,8 +1087,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
+      const ruled = ruleError(reply, e);
+      if (ruled) return ruled;
       const code = (e as { code?: string }).code;
-      if (code === 'VALIDATION' || code === 'NOT_FOUND') {
+      if (code === 'NOT_FOUND') {
         return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, code);
       }
       throw e;
@@ -1111,7 +1109,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     userId: string,
     employeeId: string,
     d: z.infer<typeof employeeAdvanceBody>,
-  ): Promise<{ id: string; advance_no: string; employee: { full_name: string; employee_code: string; currency_code: string } }> {
+  ): Promise<{ id: string; advance_no: string; employee: { full_name: string; employee_code: string; currency_code: string }; trial: boolean }> {
     const emp = await client.query<{ id: string; employee_code: string; full_name: string; currency_code: string }>(
       `SELECT id, employee_code, full_name, currency_code FROM payroll_employees WHERE id=$1 AND company_id=$2 AND is_active=true FOR UPDATE`,
       [employeeId, companyId],
@@ -1121,18 +1119,21 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const amount = round2(d.amount);
     const advanceDate = (d.advanceDate?.trim() || todayYmd()).slice(0, 10);
     const advanceNo = generateDocumentNo('ADV');
-    const installmentCount = d.installmentCount && d.installmentCount > 1 ? d.installmentCount : null;
+    // C-106: سلفة بتاريخ داخل الفترة التجريبية تُدخل للحساب فقط: بلا صندوق ولا قيد، وبقسط واحد على الأقل حتى يُقفل مع شهره.
+    const trial = (await loadMonthRules(client, companyId, Number(advanceDate.slice(0, 4)), Number(advanceDate.slice(5, 7)))).trial;
+    if (trial && d.cashboxId) throw Object.assign(new Error('الفترة التجريبية: السلفة هنا للحساب فقط بلا صندوق. سجّلها مصروفاً من شاشة المصروفات يوم دفعها'), { code: 'VALIDATION' });
+    const installmentCount = d.installmentCount && d.installmentCount > 1 ? d.installmentCount : trial ? 1 : null;
     const ins = await client.query<{ id: string }>(
-      `INSERT INTO payroll_employee_advances (company_id, employee_id, advance_no, advance_date, amount, currency_code, notes, created_by_user_id, installment_count, status)
-       VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,'REQUESTED') RETURNING id`,
-      [companyId, employee.id, advanceNo, advanceDate, amount, employee.currency_code, d.notes ?? null, userId, installmentCount],
+      `INSERT INTO payroll_employee_advances (company_id, employee_id, advance_no, advance_date, amount, currency_code, notes, created_by_user_id, installment_count, status, source, is_trial)
+       VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,CASE WHEN $10 THEN 'DISBURSED' ELSE 'REQUESTED' END,CASE WHEN $10 THEN 'EXCEL_IMPORT' ELSE 'MANUAL' END,$10) RETURNING id`,
+      [companyId, employee.id, advanceNo, advanceDate, amount, employee.currency_code, d.notes ?? null, userId, installmentCount, trial],
     );
     await generateInstallments(client, companyId, ins.rows[0].id, employee.id, amount, installmentCount, advanceDate, d.installmentStartMonth, d.installmentStartYear);
     await insertAuditLog(client, {
       companyId, userId, action: 'ADVANCE_REQUESTED', entityType: 'payroll_employee_advance', entityId: ins.rows[0].id,
-      details: { employeeId: employee.id, employeeCode: employee.employee_code, amount, currencyCode: employee.currency_code, installmentCount },
+      details: { employeeId: employee.id, employeeCode: employee.employee_code, amount, currencyCode: employee.currency_code, installmentCount, ...(trial ? { trial: true } : {}) },
     });
-    return { id: ins.rows[0].id, advance_no: advanceNo, employee };
+    return { id: ins.rows[0].id, advance_no: advanceNo, employee, trial };
   }
 
   async function generateInstallments(
@@ -1178,6 +1179,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     if (a.status !== 'APPROVED') throw Object.assign(new Error('تُصرف السلفة المعتمدة فقط'), { code: 'VALIDATION' });
     const amount = Number(a.amount);
     const payDate = (opts.paymentDate?.trim() || todayYmd()).slice(0, 10);
+    if ((await loadMonthRules(client, companyId, Number(payDate.slice(0, 4)), Number(payDate.slice(5, 7)))).trial) {
+      throw Object.assign(new Error('الفترة التجريبية: السلفة تُدفع من الإكسل وتُسجَّل مصروفاً يوم دفعها، ولا تُصرف من هنا'), { code: 'VALIDATION' });
+    }
     const box = await client.query<{ currency_code: string; account_kind: string }>(`SELECT currency_code, account_kind FROM cashboxes WHERE id=$1 AND company_id=$2 AND is_active=true`, [opts.cashboxId, companyId]);
     if (!box.rows.length) throw Object.assign(new Error('الصندوق غير موجود أو غير نشط'), { code: 'NOT_FOUND' });
     assertPayrollCashbox(box.rows[0].account_kind);
@@ -1263,7 +1267,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         voucher = await disburseAdvanceTx(client, companyId, userId, created.id, { cashboxId: d.cashboxId, paymentDate: d.advanceDate, exchangeRateToUsd: d.exchangeRateToUsd });
       }
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: { id: created.id, advance_no: created.advance_no, employee_id: employeeId, status: voucher ? 'DISBURSED' : 'REQUESTED', voucher_id: voucher?.voucherId ?? null, voucher_no: voucher?.voucherNo ?? null } });
+      return reply.status(201).send({ ok: true, data: { id: created.id, advance_no: created.advance_no, employee_id: employeeId, status: voucher || created.trial ? 'DISBURSED' : 'REQUESTED', is_trial: created.trial, voucher_id: voucher?.voucherId ?? null, voucher_no: voucher?.voucherNo ?? null } });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       return advErr(reply, e);
@@ -1279,7 +1283,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     if (!hasAdvancePermission(req.user, 'view')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
     const q = req.query as Record<string, string>;
     const rows = await getPool().query(
-      `SELECT a.id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code, a.status, a.notes, a.installment_count,
+      `SELECT a.id, a.advance_no, a.advance_date::text AS advance_date, a.amount::text AS amount, a.currency_code, a.status, a.notes, a.installment_count, a.is_trial,
               a.created_at, a.reviewed_at, a.approved_at, a.disbursed_at, e.id AS employee_id, e.employee_code, e.full_name,
               uc.username AS requested_by, ur.username AS reviewed_by, ua.username AS approved_by, ud.username AS disbursed_by,
               (SELECT count(*)::int FROM advance_installments i WHERE i.advance_id=a.id AND i.status='PENDING') AS pending_installments
@@ -1841,7 +1845,7 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const itemsByLine = new Map<string, unknown[]>();
     if (lineIds.length) {
       const items = await pool.query(
-        `SELECT id, payroll_run_line_id, kind, amount, note, created_at
+        `SELECT id, payroll_run_line_id, kind, amount, note, created_at, is_auto
            FROM payroll_run_line_items
           WHERE company_id=$1 AND payroll_run_line_id = ANY($2::uuid[])
           ORDER BY created_at, id`,
@@ -1956,8 +1960,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const run = await client.query<{ status: string }>(
-        `SELECT status FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      const run = await client.query<{ status: string; period_year: number; period_month: number }>(
+        `SELECT status, period_year, period_month FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`,
         [id, companyId],
       );
       if (!run.rows.length) {
@@ -1978,6 +1982,25 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 404, 'سطر الراتب غير موجود', 'NOT_FOUND');
       }
 
+      const { period_year: runYear, period_month: runMonth } = run.rows[0];
+      if ((await loadMonthRules(client, companyId, runYear, runMonth)).server) {
+        // حساب الخادم: يُحفظ ما يضيفه المحاسب فقط، والبنود الآلية يعاد بناؤها.
+        const manual = items.filter((it) => !SERVER_ITEM_KINDS.has(it.kind));
+        const employeeId = (await client.query<{ employee_id: string }>(`SELECT employee_id FROM payroll_run_lines WHERE id=$1 AND company_id=$2`, [lineId, companyId])).rows[0].employee_id;
+        if (manual.some((it) => it.kind === 'TRANSPORT') && (await hasDailyTransport(client, companyId, employeeId, monthStart(runYear, runMonth)))) {
+          throw Object.assign(new Error('لهذا الموظف بدل انتقال لليوم، فلا يُضاف له بند «بدل مواصلات» يدوي'), { code: 'VALIDATION' });
+        }
+        await client.query(`DELETE FROM payroll_run_line_items WHERE payroll_run_line_id=$1 AND company_id=$2 AND NOT is_auto`, [lineId, companyId]);
+        for (const it of manual) {
+          await client.query(`INSERT INTO payroll_run_line_items (company_id, payroll_run_line_id, kind, amount, note, created_by_user_id) VALUES ($1,$2,$3,$4,$5,$6)`, [companyId, lineId, it.kind, it.amount, it.note?.trim() || null, userId]);
+        }
+        await rebuildServerRun(client, companyId, userId, id, lineId);
+        const saved = (await client.query(`SELECT allowances, deductions, net_salary FROM payroll_run_lines WHERE id=$1 AND company_id=$2`, [lineId, companyId])).rows[0];
+        const savedItems = (await client.query(`SELECT kind, amount::float8 AS amount, note, installment_id AS "installmentId", is_auto AS "isAuto" FROM payroll_run_line_items WHERE payroll_run_line_id=$1 AND company_id=$2 ORDER BY created_at, id`, [lineId, companyId])).rows;
+        await client.query('COMMIT');
+        return reply.send({ ok: true, data: { lineId, allowances: Number(saved.allowances), deductions: Number(saved.deductions), net: Number(saved.net_salary), items: savedItems } });
+      }
+      if (items.some((it) => SERVER_ONLY_KINDS.has(it.kind))) throw Object.assign(new Error('هذا البند يحسبه البرنامج ولا يُضاف يدوياً'), { code: 'VALIDATION' });
       const updated = await replaceLineItems(client, companyId, userId, id, lineId, line, items);
       await client.query('COMMIT');
       return reply.send({
@@ -2006,6 +2029,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (!d.employeesOnly && (await loadMonthRules(client, companyId, d.periodYear, d.periodMonth)).trial) {
+        throw Object.assign(new Error('هذا الشهر ضمن الفترة التجريبية: ارفع الملف من صفحة المقارنة، ولا يُنشأ منه مسير'), { code: 'VALIDATION' });
+      }
       const result = await importDepartmentPayrollExcel(client, {
         companyId,
         userId,
@@ -2052,6 +2078,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         paidThrough: d.paidThrough ?? null,
         dryRun: d.dryRun,
         rows: d.rows,
+        trial: await (async () => {
+          const s = await loadEgyptSettings(client, companyId);
+          return s?.trialFrom && s.trialTo ? { from: s.trialFrom, to: s.trialTo } : null;
+        })(),
       });
       if (d.dryRun) {
         await client.query('ROLLBACK');
@@ -2154,9 +2184,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           [companyId, runId, ln.employeeId, ln.baseSalary, ln.allowances, ln.deductions, ln.net, ln.notes ?? null],
         );
       }
+      // فرع مصر في شهر له قاعدة: الخادم يحسب السطور ولا يأخذ أرقام الشاشة.
+      const serverComputed = await rebuildServerRun(client, companyId, userId, runId);
 
       await client.query('COMMIT');
-      return reply.status(201).send({ ok: true, data: ins.rows[0] });
+      return reply.status(201).send({ ok: true, data: { ...ins.rows[0], serverComputed } });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       if ((e as { code?: string }).code === 'VALIDATION') {
@@ -2236,6 +2268,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           runCurrency.rate,
         ],
       );
+      const serverMonth = (await loadMonthRules(client, companyId, d.periodYear, d.periodMonth)).server;
+      // حفظ المسير يعيد إنشاء سطوره: ما أضافه المحاسب من بنود يبقى لموظفه.
+      const keptItems = serverMonth
+        ? (await client.query<{ employee_id: string; kind: string; amount: string; note: string | null; created_by_user_id: string | null }>(
+            `SELECT l.employee_id, i.kind, i.amount::text AS amount, i.note, i.created_by_user_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
+              WHERE l.payroll_run_id=$1 AND l.company_id=$2 AND NOT i.is_auto ORDER BY i.created_at, i.id`, [id, companyId])).rows.filter((i) => !SERVER_ITEM_KINDS.has(i.kind))
+        : [];
       await client.query(`DELETE FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2`, [id, companyId]);
       for (const ln of computedLines) {
         await client.query(
@@ -2245,8 +2284,15 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
           [companyId, id, ln.employeeId, ln.baseSalary, ln.allowances, ln.deductions, ln.net, ln.notes ?? null],
         );
       }
+      for (const it of keptItems) {
+        await client.query(
+          `INSERT INTO payroll_run_line_items (company_id, payroll_run_line_id, kind, amount, note, created_by_user_id)
+           SELECT company_id, id, $3, $4, $5, $6 FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2 AND employee_id=$7`,
+          [id, companyId, it.kind, it.amount, it.note, it.created_by_user_id, it.employee_id]);
+      }
+      const serverComputed = await rebuildServerRun(client, companyId, userId, id);
       await client.query('COMMIT');
-      return reply.send({ ok: true, data: { id, updated: true } });
+      return reply.send({ ok: true, data: { id, updated: true, serverComputed } });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
       if ((e as { code?: string }).code === 'VALIDATION') {
@@ -2256,6 +2302,29 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     } finally {
       client.release();
     }
+  });
+
+  /** يعيد بناء مسير المسودة من الحضور والسلف الآن (فرع مصر، شهر له قاعدة). */
+  app.post('/runs/:id/recalculate', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'payroll.manage')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const { companyId, sub: userId } = req.user!;
+    const { id } = req.params as { id: string };
+    const client = await getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const run = await client.query<{ status: string }>(`SELECT status FROM payroll_runs WHERE id=$1 AND company_id=$2 FOR UPDATE`, [id, companyId]);
+      if (run.rows[0]?.status !== 'DRAFT') { await client.query('ROLLBACK'); return sendError(reply, 400, 'يُعاد حساب المسير المسودة فقط', 'INVALID_STATE'); }
+      if (!(await rebuildServerRun(client, companyId, userId, id))) throw Object.assign(new Error('لا قاعدة حساب آلي سارية لهذا الشهر'), { code: 'VALIDATION' });
+      await client.query(`UPDATE payroll_runs SET reviewed_at=NULL, reviewed_by_user_id=NULL WHERE id=$1 AND company_id=$2`, [id, companyId]);
+      await insertAuditLog(client, { companyId, userId, action: 'PAYROLL_RUN_RECALCULATED', entityType: 'payroll_run', entityId: id, details: {} });
+      await client.query('COMMIT');
+      return reply.send({ ok: true, data: { id } });
+    } catch (e) {
+      await client.query('ROLLBACK');
+      const ruled = ruleError(reply, e);
+      if (ruled) return ruled;
+      throw e;
+    } finally { client.release(); }
   });
 
   app.patch('/runs/:id/confirm', { preHandler: authenticateRequest }, async (req, reply) => {
@@ -2293,9 +2362,12 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'لا يمكن التأكيد', 'INVALID_STATE');
       }
       const r = row.rows[0];
+      await assertServerRunConfirmable(client, companyId, id);
       const instAdvRes = await client.query<{ s: string }>(
+        // C-106: قسط سلفة التجربة يُخصم من الموظف ولا يدخل في الاستحقاق ولا في تسوية 2990، لأن السلفة سُجلت مصروفاً يوم دفعها.
         `SELECT COALESCE(SUM(ai.amount), 0)::text AS s
            FROM advance_installments ai
+           JOIN payroll_employee_advances a ON a.id = ai.advance_id AND a.company_id = ai.company_id AND NOT a.is_trial
           WHERE ai.company_id=$2 AND ai.status='PENDING' AND ai.id IN (
             SELECT i.installment_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
              WHERE l.payroll_run_id=$1 AND i.installment_id IS NOT NULL)`,
@@ -2329,6 +2401,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (e) {
       await client.query('ROLLBACK');
+      const ruled = ruleError(reply, e);
+      if (ruled) return ruled;
       throw e;
     } finally {
       client.release();
@@ -2363,8 +2437,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         total_net: string;
         currency_code: string;
         exchange_rate_to_usd: string | null;
+        period_year: number;
+        period_month: number;
       }>(
-        `SELECT id, payroll_no, total_net, currency_code, exchange_rate_to_usd::text FROM payroll_runs
+        `SELECT id, payroll_no, total_net, currency_code, exchange_rate_to_usd::text, period_year, period_month FROM payroll_runs
          WHERE id=$1 AND company_id=$2 AND status='CONFIRMED' FOR UPDATE`,
         [id, companyId],
       );
@@ -2373,6 +2449,11 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
         return sendError(reply, 400, 'يجب تأكيد المسير قبل التسجيل كمدفوع', 'INVALID_STATE');
       }
       const r = head.rows[0];
+      await assertPeriodPayable(client, companyId, await loadEgyptSettings(client, companyId), r.period_year, r.period_month);
+      const statutory = await client.query<{ s: string }>(
+        `SELECT COALESCE(SUM(i.amount),0)::text AS s FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
+          WHERE l.payroll_run_id=$1 AND l.company_id=$2 AND i.kind IN ('SOCIAL_INSURANCE','INCOME_TAX')`, [id, companyId]);
+      assertNoStatutory(Number(statutory.rows[0].s));
       const totalNet = Number(r.total_net);
       const isEgyptNativeBranch = Boolean(await nativeLedgerCurrency(client, companyId));
       let legacyAccrualIsUsd = false;
@@ -2463,8 +2544,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       }
 
       const instAdvRes = await client.query<{ s: string }>(
+        // C-106: قسط سلفة التجربة يُخصم من الموظف ولا يدخل في الاستحقاق ولا في تسوية 2990، لأن السلفة سُجلت مصروفاً يوم دفعها.
         `SELECT COALESCE(SUM(ai.amount), 0)::text AS s
            FROM advance_installments ai
+           JOIN payroll_employee_advances a ON a.id = ai.advance_id AND a.company_id = ai.company_id AND NOT a.is_trial
           WHERE ai.company_id=$2 AND ai.status='PENDING' AND ai.id IN (
             SELECT i.installment_id FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id
              WHERE l.payroll_run_id=$1 AND i.installment_id IS NOT NULL)`,
@@ -2509,8 +2592,10 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (e: unknown) {
       await client.query('ROLLBACK');
-      if ((e as { code?: string }).code === 'VALIDATION' || (e as { code?: string }).code === 'NOT_FOUND') {
-        return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, (e as { code?: string }).code ?? 'VALIDATION');
+      const ruled = ruleError(reply, e);
+      if (ruled) return ruled;
+      if ((e as { code?: string }).code === 'NOT_FOUND') {
+        return sendError(reply, 400, e instanceof Error ? e.message : ArabicErrors.validation, 'NOT_FOUND');
       }
       throw e;
     } finally {
@@ -2690,6 +2775,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
   app.post('/runs/:id/reverse', { preHandler: authenticateRequest }, handleReversePaidRun);
   app.patch('/runs/:id/reverse', { preHandler: authenticateRequest }, handleReversePaidRun);
 
+  registerEgyptPayrollRoutes(app);
+
   // ───── المراجعة والإعدادات ─────
   app.post('/runs/:id/review', { preHandler: authenticateRequest }, async (req, reply) => {
     if (!requirePermission(req.user, 'payroll.review')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
@@ -2807,6 +2894,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       if (!run.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'مسير الرواتب غير موجود', 'NOT_FOUND'); }
       if (run.rows[0].status !== 'DRAFT') { await client.query('ROLLBACK'); return sendError(reply, 400, 'لا يمكن تعديل بنود الراتب إلا في مسير مسودة', 'INVALID_STATE'); }
       const lines = await client.query<{ id: string }>(`SELECT id FROM payroll_run_lines WHERE payroll_run_id=$1 AND company_id=$2 ORDER BY id`, [id, companyId]);
+      if (await rebuildServerRun(client, companyId, userId, id)) {
+        const s = (await client.query(
+          `SELECT count(DISTINCT i.payroll_run_line_id)::int AS lines, count(*)::int AS n, COALESCE(SUM(i.amount),0)::float8 AS total
+             FROM payroll_run_line_items i JOIN payroll_run_lines l ON l.id = i.payroll_run_line_id WHERE l.payroll_run_id=$1 AND l.company_id=$2 AND i.kind='ADVANCE_INSTALLMENT'`, [id, companyId])).rows[0];
+        await client.query('COMMIT');
+        return reply.send({ ok: true, data: { linesTouched: s.lines, installments: s.n, totalAmount: s.total } });
+      }
       let linesTouched = 0, installments = 0, total = 0;
       for (const l of lines.rows) {
         const due = await client.query<{ id: string; installment_no: number; amount: string; advance_no: string; installment_count: number }>(

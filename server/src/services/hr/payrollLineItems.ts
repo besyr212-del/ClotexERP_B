@@ -33,10 +33,26 @@ export const DEDUCTION_KINDS = [
   // قسط سلفة مرتبط بقسط محدد (لا يُخصم مرتين) + خصم تسوية المدة الخدمية لمن بدأ/ترك العمل في الشهر.
   'ADVANCE_INSTALLMENT',
   'SERVICE_PRORATION_DEDUCTION',
+  // C-100 وC-104 وC-105: فرع مصر، يحسبها الخادم.
+  'ATTENDANCE_LATE_DEDUCTION',
+  'ATTENDANCE_PERMISSION_DEDUCTION',
+  'SOCIAL_INSURANCE',
+  'INCOME_TAX',
+  'ROUNDING_DIFF',
 ] as const;
 
 export const PAYROLL_ITEM_KINDS = [...ADDITION_KINDS, ...DEDUCTION_KINDS] as const;
 export type PayrollItemKind = (typeof PAYROLL_ITEM_KINDS)[number];
+
+/** بنود يبنيها الخادم وحده حين تكون لشهر المسير قاعدة في فرع مصر (ومعها بدل الانتقال اليومي). الباقي يضيفه المحاسب. */
+export const SERVER_ITEM_KINDS: ReadonlySet<string> = new Set([
+  'ATTENDANCE_OVERTIME', 'ATTENDANCE_ABSENCE_DEDUCTION', 'ATTENDANCE_HALF_PAY_DEDUCTION', 'SERVICE_PRORATION_DEDUCTION', 'ADVANCE_INSTALLMENT',
+  'ATTENDANCE_LATE_DEDUCTION', 'ATTENDANCE_PERMISSION_DEDUCTION', 'SOCIAL_INSURANCE', 'INCOME_TAX', 'ROUNDING_DIFF',
+]);
+/** أنواع جديدة لا معنى لها خارج حساب الخادم، فلا تُقبل يدوياً. */
+export const SERVER_ONLY_KINDS: ReadonlySet<string> = new Set([
+  'ATTENDANCE_LATE_DEDUCTION', 'ATTENDANCE_PERMISSION_DEDUCTION', 'SOCIAL_INSURANCE', 'INCOME_TAX', 'ROUNDING_DIFF',
+]);
 
 /** بنود يجب أن تحمل سبباً/ملاحظة نصية غير فارغة. */
 const NOTE_REQUIRED: ReadonlySet<PayrollItemKind> = new Set([
