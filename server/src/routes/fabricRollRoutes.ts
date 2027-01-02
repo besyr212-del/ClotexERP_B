@@ -2,6 +2,7 @@ import { rollParamScopeGuard, bodyWarehouseGuard } from '../middleware/warehouse
 import { resolveEntryStage } from '../utils/fabricStageResolve.js';
 import { canTaxonomy } from './fabricTaxonomyRoutes.js';
 import { requireInventoryTransferAccess } from '../services/inventoryTransferAccess.js';
+import { receivedLengthWithoutStockCutSql } from '../services/rollReceivedQuantity.js';
 import { transferTransaction, validateTransferWarehouses, lockTransferRolls, TransferError } from '../services/inventoryTransferService.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -1382,11 +1383,13 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
         warehouse_id: string;
         warehouse_name: string | null;
         item_name: string;
+        entry_basis: string;
         length_m: string;
         unit_cost: string | null;
       }>(
-        `SELECT fr.id, fr.item_id, fr.warehouse_id, w.name AS warehouse_name,
-                fi.name AS item_name, fr.length_m,
+        `SELECT fr.id, fr.item_id, fr.warehouse_id, w.name AS warehouse_name, fr.entry_basis,
+                -- المستلَم لا الباقي (C-118)؛ قطع القص المخزني تحمل رقم الدفعة نفسه فلها أسطرها
+                fi.name AS item_name, ${receivedLengthWithoutStockCutSql('fr')} AS length_m,
                 -- السعر العام للخامة ليس سعر المورد: لا تُنشأ منه فاتورة شراء
                 CASE WHEN fr.general_cost_item_id IS NULL THEN fr.unit_cost END AS unit_cost
          FROM fabric_rolls fr
@@ -1412,7 +1415,7 @@ export const fabricRollRoutes: FastifyPluginAsync = async (app) => {
             warehouseId: r.warehouse_id,
             description: r.item_name,
             quantity,
-            unit: 'meter' as const,
+            ...(r.entry_basis === 'WEIGHT' ? { unit: 'kg' as const, commodityType: 'FABRIC' as const, materialKind: 'FABRIC' as const } : { unit: 'meter' as const }),
             unitPrice,
             lineDiscount: 0,
             lineTax: 0,

@@ -12,6 +12,7 @@ import { resolveEntryStage, StageMismatchError } from '../utils/fabricStageResol
 import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { MOVEMENT_LABELS, REACTIVATE_BLOCKING_MOVEMENTS, scanDynamicFkRefs } from './rollBulkStatusService.js';
 import { assertWarehouseAllowed, type WarehouseScope } from './warehouseAccess.js';
+import { consumedLengthSql, receivedLengthSql, receivedWeightSql, unitChangedAfterConsumptionSql } from './rollReceivedQuantity.js';
 
 export type IntakeDispatchSlipRow = {
   id: string;
@@ -58,6 +59,9 @@ export type IntakeDispatchSlipLineRow = {
   item_code?: string | null;
   /** كمية التسعير اليدوية (م أو كغ بحسب أساس التسعير)؛ NULL = الفعلي. */
   billable_qty?: string | null;
+  /** الكمية المستلَمة من المورد: لا تنقص بالقص أو البيع بعد الإدخال، وعليها يُحسب السعر. */
+  received_length_m?: string | null;
+  received_weight_kg?: string | null;
 };
 
 /**
@@ -213,6 +217,7 @@ export async function getDispatchSlipWithLines(
     `SELECT l.id, l.slip_id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
             ${commercialItemCodeSql('fi')} AS item_code,
             COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg, fr.actual_weight_kg, fr.entry_basis,
+            ${receivedLengthSql('fr')}::text AS received_length_m, ${receivedWeightSql('fr')}::text AS received_weight_kg,
             fr.barcode, fr.length_m, fi.name AS item_name, fc.name_ar AS color_name_ar, fc.color_code AS color_code,
             NULLIF(COALESCE(fr.lot_no, CASE WHEN fr.import_batch_id IS NULL THEN fr.batch_no END), '') AS lot_no,
             fr.width_cm, fr.gsm, fr.item_id, fr.color_id,
@@ -277,6 +282,9 @@ const priceLinesSchema = z.object({
   })).min(1),
 });
 
+const mixedUnitsError = (barcode: string) => Object.assign(
+  new Error(`التوب ${barcode} غُيّرت وحدته بعد أن قُصّ أو بيع منه، فلا تُعرف كميته المستلَمة. تراجع عن تغيير الوحدة أولاً`), { code: 'INVALID_STATE' });
+
 export async function updateDispatchSlipLinePrices(
   pool: Pool,
   companyId: string,
@@ -286,12 +294,16 @@ export async function updateDispatchSlipLinePrices(
   const parsed = priceLinesSchema.safeParse(raw);
   if (!parsed.success) throw Object.assign(new Error('بيانات غير صالحة'), { code: 'VALIDATION', issues: parsed.error.issues });
 
-  const slipCheck = await pool.query('SELECT id FROM intake_dispatch_slips WHERE id=$1 AND company_id=$2', [slipId, companyId]);
+  const slipCheck = await pool.query<{ posted: boolean; void: boolean }>(
+    `SELECT s.purchase_invoice_id IS NOT NULL AS posted, COALESCE(o.status='VOID', false) AS void
+       FROM intake_dispatch_slips s LEFT JOIN intake_operations o ON o.id=s.intake_operation_id WHERE s.id=$1 AND s.company_id=$2`, [slipId, companyId]);
   if (!slipCheck.rows.length) throw Object.assign(new Error('الإرسالية غير موجودة'), { code: 'NOT_FOUND' });
+  if (slipCheck.rows[0].posted) throw Object.assign(new Error('الإرسالية مُرحَّلة لفاتورة شراء: عدّل السعر من الفاتورة'), { code: 'INVALID_STATE' });
+  if (slipCheck.rows[0].void) throw Object.assign(new Error('الإرسالية ملغاة، فلا تُسعَّر'), { code: 'INVALID_STATE' });
 
   // الفحص لكل الأسطر قبل أول حفظ، حتى لا يُحفظ بعضها ويُرفض بعضها
-  const rolls = new Map((await pool.query<{ id: string; kg: string | null; entry_basis: string; billable_qty: string | null }>(
-    `SELECT l.id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS kg, fr.entry_basis, l.billable_qty::text
+  const rolls = new Map((await pool.query<{ id: string; kg: string | null; entry_basis: string; billable_qty: string | null; barcode: string; mixed_units: boolean }>(
+    `SELECT l.id, ${receivedWeightSql('fr')}::text AS kg, fr.entry_basis, l.billable_qty::text, fr.barcode, ${unitChangedAfterConsumptionSql('fr')} AS mixed_units
        FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id WHERE l.slip_id = $1`,
     [slipId],
   )).rows.map((r) => [r.id, r]));
@@ -299,6 +311,7 @@ export async function updateDispatchSlipLinePrices(
     const roll = rolls.get(line.lineId);
     if (!roll) continue;
     const basis = line.basis ?? 'METER';
+    if (roll.mixed_units) throw mixedUnitsError(roll.barcode);
     if (basis === 'KG' && !(Number(roll.kg) > 0)) throw Object.assign(new Error('التسعير بالكيلو يتطلب وزناً مسجلاً لكل توب'), { code: 'VALIDATION' });
     // توب الكيلو يحفظ كيلوغراماته في length_m: لا تُحسب كأنها أمتار
     if (basis === 'METER' && roll.entry_basis === 'WEIGHT' && (line.billableQty === undefined ? roll.billable_qty : line.billableQty) == null) {
@@ -313,7 +326,7 @@ export async function updateDispatchSlipLinePrices(
        SET unit_price = $1, price_basis = $4,
            billable_qty = CASE WHEN $5::boolean THEN $6::numeric ELSE l.billable_qty END,
            line_total = ROUND($1 * COALESCE(CASE WHEN $5::boolean THEN $6::numeric ELSE l.billable_qty END,
-                                            CASE WHEN $4 = 'KG' THEN COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) ELSE fr.length_m END), 2),
+                                            CASE WHEN $4 = 'KG' THEN ${receivedWeightSql('fr')} ELSE ${receivedLengthSql('fr')} END), 2),
            updated_at = now()
        FROM fabric_rolls fr
        WHERE l.id = $2 AND l.slip_id = $3 AND fr.id = l.fabric_roll_id`,
@@ -433,6 +446,9 @@ type SlipInvoiceSourceLine = {
   price_basis: string | null;
   billable_qty: string | null;
   entry_basis: string;
+  consumed?: number;
+  mixed_units?: boolean;
+  /** المستلَم لا الباقي: ما قُصّ أو بيع قبل الترحيل يبقى مستحقاً للمورد. */
   length_m: string;
   weight_kg: string | null;
   item_id: string;
@@ -530,8 +546,8 @@ export async function createPurchaseInvoiceFromDispatchSlip(
   }
 
   const linesRes = await client.query<SlipInvoiceSourceLine>(
-    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty,
-            fr.entry_basis, fr.length_m, fr.barcode, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::text AS weight_kg,
+    `SELECT l.id, l.fabric_roll_id, l.unit_price, l.line_total, l.price_basis, l.billable_qty, ${consumedLengthSql('fr')}::float AS consumed, ${unitChangedAfterConsumptionSql('fr')} AS mixed_units,
+            fr.entry_basis, ${receivedLengthSql('fr')}::text AS length_m, fr.barcode, ${receivedWeightSql('fr')}::text AS weight_kg,
             fr.item_id, fi.name AS item_name, fi.internal_code, fi.supplier_code, fr.warehouse_id
        FROM intake_dispatch_slip_lines l
        JOIN fabric_rolls fr ON fr.id = l.fabric_roll_id
@@ -553,7 +569,16 @@ export async function createPurchaseInvoiceFromDispatchSlip(
     throw Object.assign(new Error('في الإرسالية أتواب مُدخلة بالوزن ومسعّرة بالمتر: أعد تسعيرها بالكيلو أو اكتب الكمية المحسوبة بالمتر'), { code: 'VALIDATION' });
   }
 
-  const { lines, subtotal, discountTotal, totalAmount } = slipInvoiceAmounts(linesRes.rows);
+  const mixed = linesRes.rows.find((l) => l.mixed_units);
+  if (mixed) throw mixedUnitsError(mixed.barcode);
+  // سُعّر قبل C-118 بعد قص منه: مبلغه المحفوظ على الباقي، فيُعاد حسابه على المستلَم. ما كُتبت كميته يدوياً أو لم يخرج منه شيء يبقى كما حُفظ
+  const sourceLines = linesRes.rows.map((l) => {
+    const received = l.price_basis === 'KG' ? l.weight_kg : l.length_m;
+    return Number(l.consumed) >= 0.0005 && l.billable_qty == null && received != null
+      ? { ...l, line_total: String(Math.round(Number(l.unit_price) * Number(received) * 100) / 100) } : l;
+  });
+
+  const { lines, subtotal, discountTotal, totalAmount } = slipInvoiceAmounts(sourceLines);
   const currencyCode = await resolveCompanyDefaultCurrency(client, companyId);
 
   const created = await createPurchaseInvoice(client, companyId, userId, {
@@ -732,6 +757,10 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
         [companyId, rollId, slipId])).rows[0].n;
       if (n > 0) bad(`التوب ${barcode} عليه حركات لاحقة (نقل/قص/بيع/فحص…)؛ لا يُعدَّل من هنا`);
     };
+    /** قُصّ منه أو بيع أو أُتلف: الباقي ليس الكمية المستلَمة، فتعديله يزيد المخزون أو ينقصه بلا أصل (C-117). */
+    const assertQuantityIntact = (l: { barcode: string; consumed: number }) => {
+      if (Number(l.consumed) >= 0.0005) bad(`التوب ${l.barcode} خرج منه ${Number(l.consumed)} بعد الإدخال (قص أو بيع أو إتلاف)؛ لا تُعدَّل كميته من هنا`);
+    };
     const checkStage = async (itemStage: string | null, warehouseId: string | null) => {
       try { await resolveEntryStage(client, companyId, { warehouseId, requested: itemStage, confirmMismatch: false }); }
       catch (e) { if (e instanceof StageMismatchError) bad(e.message, 'VALIDATION'); throw e; }
@@ -776,7 +805,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
     };
     for (const r of d.rolls) {
       const l = (await client.query(
-        `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, fr.actual_weight_kg::float AS actual_kg, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg
+        `SELECT l.id, l.unit_price, l.price_basis, fr.item_id, fr.color_id, l.billable_qty, fr.width_cm::float AS width_cm, fr.gsm::float AS gsm, fr.lot_no, fr.notes AS roll_notes, fr.id AS roll_id, fr.barcode, fr.status, fr.entry_basis, fr.length_m::float AS len, fr.actual_weight_kg::float AS actual_kg, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg)::float AS kg, ${consumedLengthSql('fr')}::float AS consumed
            FROM intake_dispatch_slip_lines l JOIN fabric_rolls fr ON fr.id=l.fabric_roll_id WHERE l.id=$1 AND l.slip_id=$2 FOR UPDATE OF fr`, [r.lineId, slipId])).rows[0];
       if (!l) bad('بند غير ضمن الإرسالية', 'VALIDATION');
       if (l.status !== 'AVAILABLE' && !posted) bad(`التوب ${l.barcode} حالته ${l.status}؛ لا يُعدَّل إلا المتاح`);
@@ -821,6 +850,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       if (r.actualWeightKg !== undefined && Math.abs(r.actualWeightKg - Number(l.actual_kg ?? 0)) >= 0.0005) {
         if (posted) bad('الكميات لا تُعدَّل بعد الترحيل', 'VALIDATION');
         if (limited) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
+        assertQuantityIntact(l);
         await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, r.actualWeightKg]);
         await client.query(
           `INSERT INTO inventory_movements(company_id, roll_id, movement_type, old_status, new_status, weight_delta_kg, reference_type, reference_id, reference_no, notes, created_by_user_id)
@@ -835,6 +865,7 @@ export async function editIntakeDispatchSlip(pool: Pool, companyId: string, user
       if (limited && Math.abs(newVal - Number(byWeight ? l.kg : l.len)) >= 0.0005) bad('كمية هذا النوع من الإرساليات لا تُعدَّل من هنا', 'VALIDATION');
       const oldVal = byWeight ? l.kg : l.len;
       if (Math.abs(newVal - Number(oldVal)) < 0.0005) continue;
+      assertQuantityIntact(l);
       // توب الكيلو: رصيده المتاح للبيع والقص محفوظ في length_m، فيتبع الوزن
       if (byWeight) await client.query('UPDATE fabric_rolls SET actual_weight_kg=$3, length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);
       else await client.query('UPDATE fabric_rolls SET length_m=$3, updated_at=now() WHERE id=$1 AND company_id=$2', [l.roll_id, companyId, newVal]);

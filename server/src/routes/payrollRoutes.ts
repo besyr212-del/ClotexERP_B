@@ -827,7 +827,9 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
 
     const paidRes = await db.query(
       `SELECT COALESCE(SUM(l.net_salary), 0)::text AS paid_net,
-              COALESCE(SUM(l.settled_advance_amount), 0)::text AS settled_adv
+              -- الدفع الفردي يسجّل السلف المسدَّدة على السطر، والمسير الجماعي يسجّلها بنودَ أقساط (C-119): وإلا ظهر القسط «باقياً للصرف» بعد خصمه
+              COALESCE(SUM(l.settled_advance_amount + COALESCE((SELECT SUM(i.amount) FROM payroll_run_line_items i
+                WHERE i.payroll_run_line_id = l.id AND i.company_id = l.company_id AND i.kind = 'ADVANCE_INSTALLMENT'), 0)), 0)::text AS settled_adv
          FROM payroll_run_lines l
          JOIN payroll_runs r ON r.id = l.payroll_run_id AND r.company_id = l.company_id
         WHERE l.company_id=$1 AND l.employee_id=$2

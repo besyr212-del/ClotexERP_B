@@ -46,6 +46,9 @@ export interface ApiIntakeDispatchSlipLine {
   services?: string | null;
   item_code?: string | null;
   billable_qty?: string | null;
+  /** الكمية المستلَمة من المورد، ولو قُصّ التوب أو بيع بعدها. */
+  received_length_m?: string | null;
+  received_weight_kg?: string | null;
 }
 
 export interface SlipLastPrice { itemName: string; colorName: string | null; level: 1 | 2; unitPrice: number; basis: 'METER' | 'KG'; slipNo: string; date: string }

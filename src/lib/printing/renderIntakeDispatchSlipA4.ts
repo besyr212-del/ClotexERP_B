@@ -29,7 +29,9 @@ export function renderIntakeDispatchSlipA4Html(opts: {
   lines: ApiIntakeDispatchSlipLine[];
   lang: 'ar' | 'tr';
 }): string {
-  const { slip, lines, lang } = opts;
+  const { slip, lang } = opts;
+  // ورقة استلام: الكمية المستلَمة، ولو قُصّ التوب أو بيع بعدها
+  const lines = opts.lines.map((l) => ({ ...l, length_m: l.received_length_m ?? l.length_m, weight_kg: l.received_weight_kg ?? l.weight_kg }));
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const t = (key: string, options?: Record<string, unknown>) =>
     i18n.t(key, { ns: 'intakeOperations', lng: lang, ...options });

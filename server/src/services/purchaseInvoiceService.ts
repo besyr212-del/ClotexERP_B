@@ -2838,6 +2838,21 @@ async function checkPurchaseInvoiceRollsCutBlocks(
   const blocks: PurchaseInvoiceStockBlock[] = [];
   const filter = filterRootRollIds && filterRootRollIds.length > 0 ? filterRootRollIds : null;
 
+  // C-116: توب الفاتورة نفسه نُقل إلى مستودع آخر. النقل المباشر من صفحة التوب بلا reference_type، فلا يراه checkPurchaseInvoiceStockEditable.
+  const moved = await client.query<{ id: string; barcode: string }>(
+    `SELECT DISTINCT fr.id, COALESCE(NULLIF(trim(fr.barcode), ''), NULLIF(trim(fr.roll_no), ''), fr.id::text) AS barcode
+       FROM purchase_invoice_lines pil
+       JOIN fabric_rolls fr ON fr.id = pil.fabric_roll_id AND fr.company_id = pil.company_id
+      WHERE pil.company_id = $1 AND pil.invoice_id = $2
+        AND ($3::uuid[] IS NULL OR fr.id = ANY($3::uuid[]))
+        AND EXISTS (SELECT 1 FROM inventory_movements im
+                     WHERE im.roll_id = fr.id AND im.company_id = fr.company_id AND im.movement_type = 'TRANSFER_OUT')
+      ORDER BY barcode LIMIT 5`,
+    [companyId, invoiceId, filter],
+  );
+  for (const r of moved.rows) blocks.push({ rollId: r.id, barcode: r.barcode, reason: 'نُقل إلى مستودع آخر بعد الاستلام، فأخرجه بمرتجع شراء' });
+  if (blocks.length > 0) return { ok: false, blocks };
+
   const activeCuts = await client.query<{
     original_roll_id: string;
     original_barcode: string;

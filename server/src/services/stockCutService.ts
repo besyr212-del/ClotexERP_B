@@ -252,7 +252,8 @@ export async function voidStockCut(client: PoolClient, companyId: string, userId
   for (const l of lines) {
     const r = rolls.find((x) => x.id === l.piece_roll_id);
     if (!r || r.status !== 'AVAILABLE' || r.inspection_hold_ref || Math.abs(r.len - Number(l.length_after_m)) > EPS) throw err(`لا يمكن الإلغاء: التوب ${l.piece_barcode} تغيّر بعد القص (بيع/حجز/نقل/فحص) — عالج الارتباطات أولاً`, 'INVALID_STATE');
-    const later = await client.query(`SELECT 1 FROM inventory_movements WHERE roll_id=$1 AND company_id=$2 AND NOT (reference_type='STOCK_CUT' AND reference_id=$3) AND created_at > (SELECT created_at FROM stock_cut_dispatches WHERE id=$3) LIMIT 1`, [l.piece_roll_id, companyId, id]);
+    // النقل المباشر بلا reference_type، فلا يلتقطه شرط NOT وحده (C-116)
+    const later = await client.query(`SELECT 1 FROM inventory_movements WHERE roll_id=$1 AND company_id=$2 AND (movement_type='TRANSFER_OUT' OR NOT (reference_type='STOCK_CUT' AND reference_id=$3)) AND created_at > (SELECT created_at FROM stock_cut_dispatches WHERE id=$3) LIMIT 1`, [l.piece_roll_id, companyId, id]);
     if (later.rows.length) throw err(`لا يمكن الإلغاء: على التوب ${l.piece_barcode} حركات لاحقة للقص`, 'INVALID_STATE');
   }
   /** الوزن المحسوب قبل القص = مجموع ما وُزّع منه على القطع (الأسطر تحفظ الوزن الفعلي وحده إن وُجد). */

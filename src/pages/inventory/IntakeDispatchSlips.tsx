@@ -173,7 +173,7 @@ export const IntakeDispatchSlips: React.FC = () => {
     if (i !== undefined && i !== '') return i;
     return prices[l.id] ?? '';
   };
-  const actualQty = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m) || 0);
+  const actualQty = (l: ApiIntakeDispatchSlipLine) => ((basis[l.item_name] ?? 'METER') === 'KG' ? Number(l.received_weight_kg ?? l.weight_kg) || 0 : l.entry_basis === 'WEIGHT' ? 0 : Number(l.received_length_m ?? l.length_m) || 0);
   const hasRollQty = (l: ApiIntakeDispatchSlipLine) => qtyOverride[l.id] !== undefined && qtyOverride[l.id] !== '' && Number(qtyOverride[l.id]) >= 0;
   /** الكمية اليدوية لكل توب من خامة: المكتوبة للتوب، أو إجمالي الخامة موزّعاً بنسبة الفعلي. غيابها يعني الكمية الفعلية. */
   const manualQtyByLine = (item: string): Record<string, number> => {
@@ -479,8 +479,8 @@ export const IntakeDispatchSlips: React.FC = () => {
               {[...new Set(lines.map((l) => l.item_name))].map((g) => {
                 const gl = lines.filter((l) => l.item_name === g);
                 const colors = [...new Set(gl.map((l) => l.color_name_ar ?? ''))];
-                const meters = gl.reduce((a, l) => a + (l.entry_basis === 'WEIGHT' ? 0 : Number(l.length_m)), 0);
-                const kgTotal = gl.reduce((a, l) => a + (Number(l.weight_kg) || 0), 0);
+                const meters = gl.reduce((a, l) => a + (l.entry_basis === 'WEIGHT' ? 0 : Number(l.received_length_m ?? l.length_m)), 0);
+                const kgTotal = gl.reduce((a, l) => a + (Number(l.received_weight_kg ?? l.weight_kg) || 0), 0);
                 const b = basis[g] ?? 'METER';
                 const unit = b === 'KG' ? kgUnit : meterUnit;
                 const manual = manualQtyByLine(g);

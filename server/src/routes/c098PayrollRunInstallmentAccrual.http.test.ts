@@ -79,6 +79,12 @@ test('C-098: تأكيد المسير الجماعي يقيّد الاستحقا�
       assert.equal(await glNet(br.co, '2990'), 100, `[${code}] سلف الموظفين 2990 نقصت 100`);
       assert.equal(await glNet(br.co, '2210'), 0, `[${code}] رواتب مستحقة 2210 = صفر تماماً`);
 
+      // C-119: القسط خُصم في المسير الجماعي، فلا يبقى «باقياً للصرف» ولا يُدفع نقداً من الدفع الفردي
+      const afterBulk = await br.admin.call('GET', `/api/payroll/employees/${emp1.id}/payroll-summary?year=2026&month=6`);
+      assert.equal(afterBulk.alreadyPaid, 900);
+      assert.equal(afterBulk.alreadySettledAdvances, 100);
+      assert.equal(afterBulk.netEntitlement - 1000, afterBulk.remainingPayable, `[${code}] لا يبقى للموظف إلا ما زاد عن 1,000`);
+
       // عكس المسير المدفوع يعيد كل الحسابات والصندوق إلى ما قبل المسير ويعيد القسط PENDING غير مدفوع
       await br.admin.call('POST', `/api/payroll/runs/${runPaid.id}/reverse`, { reason: 'اختبار عكس مسير مع قسط سلفة' });
       assert.equal(await glNet(br.co, '6101'), 0);
