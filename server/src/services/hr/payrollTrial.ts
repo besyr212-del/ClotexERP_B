@@ -84,20 +84,27 @@ const KIND_PART: Record<string, ComparePart> = {
   ATTENDANCE_OVERTIME: 'overtime', OVERTIME: 'overtime', TRANSPORT: 'transport', ADVANCE_INSTALLMENT: 'advances', SOCIAL_INSURANCE: 'insurance', INCOME_TAX: 'tax', ROUNDING_DIFF: 'rounding',
 };
 const HEADER_PART: Array<[ComparePart, RegExp]> = [
-  ['late', /تاخير|اذن/], ['absence', /غياب|جزاء|مرضي|زواج/], ['overtime', /اضافي|سهر/], ['transport', /انتقال|مواصلات/],
+  // «غياب بدون اذن» غياب لا إذن.
+  ['late', /تاخير|^(?!.*غياب).*اذن/], ['absence', /غياب|جزاء|مرضي|زواج|بدون راتب/], ['overtime', /اضافي|سهر/], ['transport', /انتقال|مواصلات/],
   ['advances', /سلف|قسط|اقساط/], ['insurance', /تامين/], ['tax', /ضريب/], ['rounding', /فرق.*تقريب|تقريب.*فرق/],
 ];
 const norm = (s: string) => s.replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();
 /** أعمدة العدد (أيام، ساعات، دقائق) ليست مبالغ، إلا إذا كتب العنوان أنها قيمة. */
 const isCount = (h: string) => /عدد|ايام|يوم|ساع|دقيق|دقائق|رصيد|تاريخ|نسبة|متبقي|اجمالي/.test(h) && !/قيمة|مبلغ/.test(h);
 
+/** الملف فيه عمود عدد وعمود قيمة للبند نفسه («غياب بدون اذن» ثم «قيمة الغياب…»): حين توجد القيمة لا يُجمع العدد معها. */
+const isValue = (h: string) => /قيمة|قيمه|مبلغ|خصم|مستحق/.test(h);
+
 export function excelParts(raw: unknown): { parts: Partial<Record<ComparePart, number>>; columns: Partial<Record<ComparePart, string[]>> } {
   const parts: Partial<Record<ComparePart, number>> = {}, columns: Partial<Record<ComparePart, string[]>> = {};
-  for (const [label, value] of Object.entries((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>)) {
+  const found = Object.entries((raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>).flatMap(([label, value]) => {
     const h = norm(label), amount = Number(value);
-    if (!Number.isFinite(amount) || isCount(h)) continue;
-    const part = HEADER_PART.find(([, re]) => re.test(h))?.[0];
-    if (!part) continue;
+    const part = Number.isFinite(amount) && !isCount(h) ? HEADER_PART.find(([, re]) => re.test(h))?.[0] : undefined;
+    return part ? [{ label, h, amount, part }] : [];
+  });
+  const valued = new Set(found.filter((x) => x.part !== 'advances' && isValue(x.h)).map((x) => x.part));
+  for (const { label, h, amount, part } of found) {
+    if (valued.has(part) && !isValue(h)) continue;
     parts[part] = r2((parts[part] ?? 0) + Math.abs(amount));
     (columns[part] ??= []).push(label);
   }

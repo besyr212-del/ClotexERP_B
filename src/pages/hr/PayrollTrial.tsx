@@ -85,7 +85,7 @@ export function PayrollTrial() {
   useEffect(() => { setFiles([]); setResult(null); setOpen(null); }, [period]);
 
   const compare = async (list: typeof files) => {
-    const rows = list.flatMap((f) => f.rows).map((r) => ({ employeeCode: r.employeeCode, fullName: r.fullName, paymentMethod: r.paymentMethod, finalNet: r.finalNet, comprehensiveWage: r.comprehensiveWage, rawDetail: r.rawDetail }));
+    const rows = list.flatMap((f) => f.rows).map((r) => ({ employeeCode: r.employeeCode, fullName: r.fullName, paymentMethod: r.paidVia ?? r.paymentMethod, finalNet: r.finalNet, comprehensiveWage: r.comprehensiveWage, rawDetail: r.rawDetail }));
     if (!rows.length) { setResult(null); return; }
     setResult((await compareTrialMonth(year!, month!, rows)).data);
   };

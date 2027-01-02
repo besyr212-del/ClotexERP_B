@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { purchasedWeightSql } from '../services/rollReceivedQuantity.js';
 import { updateInvoiceLineNotes } from '../services/invoiceLineNotesService.js';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, requireEditOrGrant } from '../middleware/auth.js';
@@ -192,7 +193,7 @@ export const purchaseInvoiceRoutes: FastifyPluginAsync = async (app) => {
     const lines = await pool.query(
       `SELECT pil.id, pil.line_no, pil.quantity, pil.unit, pil.unit_cost, pil.line_total, pil.description,
               COALESCE(pil.fabric_item_id, fr.item_id) AS item_id, fi.name AS item_name, fi.internal_code AS item_code, rfc.color_code AS color_code,
-              rfc.name_ar AS color_name, fr.barcode, fr.color_id, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS weight_kg,
+              rfc.name_ar AS color_name, fr.barcode, fr.color_id, ${purchasedWeightSql('fr')} AS weight_kg,
               (WITH RECURSIVE up AS (
                  SELECT fc.id, fc.parent_id, fc.name, 0 AS depth FROM fabric_categories fc WHERE fc.id = fi.category_id AND fc.company_id = pil.company_id
                  UNION ALL

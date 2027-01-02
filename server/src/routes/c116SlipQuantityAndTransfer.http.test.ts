@@ -105,6 +105,19 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     assert.equal(await supplierCredit(aInv.id), 180);
     assert.deepEqual([(await roll(a.rollId)).len, (await roll(a.rollId)).cost, (await roll(aCut.cutPiece.id)).cost], [30, 5, 5], 'المخزون لا يتغير، والقطعة تأخذ التكلفة');
 
+    // وزن الفاتورة وزن الاستلام لا الباقي (ملاحظة D-022)، في التفاصيل وشاشة التسعير
+    const weights = async (id: string) => [
+      (await call('GET', `/api/purchase-invoices/${id}`)).data.lines[0].roll_weight_kg,
+      (await call('GET', `/api/purchase-invoices/${id}/pricing-view`)).data.lines[0].weightKg,
+    ].map((v) => (v == null ? null : Number(v)));
+    assert.deepEqual(await weights(aInv.id), [9, 9]);
+    // تعديل سابق حفظ وزن الباقي (7.5) على السطر: لا يُعرض؛ ووزن كتبه المستخدم يبقى
+    const savedWeight = async (kg: number) => {
+      await q(`UPDATE purchase_invoice_lines SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('weightKg', $2::numeric) WHERE invoice_id=$1`, [aInv.id, kg]);
+      return (await call('GET', `/api/purchase-invoices/${aInv.id}`)).data.lines[0].metadata.weightKg ?? null;
+    };
+    assert.deepEqual([await savedWeight(7.5), await savedWeight(8.8)], [null, 8.8]);
+
     // توب لم يتحرك: التعديل والتسعير كما كانا
     const b = await receive(20, 5);
     assert.equal((await edit(b, { lengthM: 21 })).statusCode, 200);
@@ -119,12 +132,23 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     assert.deepEqual([cInv.total, cInv.qty], [30, 40]);
     assert.equal((await roll(c.rollId)).len, 30);
 
+    assert.deepEqual(await weights(cInv.id), [10, 10]);
+
     // توب بالوزن قُصّ منه
     const d = await receive(25, 25, 'WEIGHT');
     await cut(d.rollId, 5, 'kg');
     await price(d, 4, 'KG');
     const dInv = await postInvoice(d);
     assert.deepEqual([dInv.total, dInv.qty, (await roll(d.rollId)).len], [100, 25, 20]);
+
+    assert.deepEqual(await weights(dInv.id), [25, 25]);
+
+    // قُصّ كله ووزنه محسوب من العرض والغرام: 12 × 1.5 × 0.15
+    const calc = await receive(12, null);
+    await q('UPDATE fabric_rolls SET width_cm=150, gsm=150, calculated_weight_kg=2.7 WHERE id=$1', [calc.rollId]);
+    await cut(calc.rollId, 12);
+    await price(calc, 5);
+    assert.deepEqual(await weights((await postInvoice(calc)).id), [2.7, 2.7]);
 
     // قُصّ كله: يُرحَّل بالمستلَم، وبالكيلو يلزم كتابة الكمية لأن وزنه لا يُعرف
     const e = await receive(12, 3);
@@ -269,6 +293,27 @@ test('C-116/C-117/C-118: النقل المباشر يمنع إلغاء الشر�
     const repriced = await update(20, 6);
     assert.equal(repriced.statusCode, 200, repriced.body);
     assert.deepEqual([(await roll(g.rollId)).len, (await roll(g.rollId)).cost, (await roll(g.rollId)).warehouse_id], [20, 6, wh2], 'السعر يبقى قابلاً للتصحيح والتوب في مستودعه');
+
+    // قص مخزني ثم تعديل كمية الفاتورة والوزن المعروض (وزن الاستلام) كما هو: وزن التوب نفسه لا يصير وزن الاستلام
+    const wr = await receive(36, 9);
+    await call('POST', '/api/stock-cuts', { cuts: [{ rollId: wr.rollId, pieces: [6] }] }, 201);
+    await price(wr, 5);
+    const wInv = await postInvoice(wr);
+    assert.deepEqual(await weights(wInv.id), [9, 9]);
+    const save = async (qty: number, weightKg: number) => {
+      const r = await raw('PUT', `/api/purchase-invoices/${wInv.id}/confirmed`, {
+        invoiceNo: 'AUTO', supplierId: supp, warehouseId: wh1, currencyCode: 'USD', invoiceDate: '2026-12-20', subtotal: qty * 5, discountTotal: 0, taxTotal: 0, totalAmount: qty * 5, paidAmount: 0, remainingAmount: qty * 5,
+        lines: [{ fabricRollId: wr.rollId, warehouseId: wh1, description: 'قطن', quantity: qty, unit: 'meter', unitPrice: 5, lineTotal: qty * 5, metadata: { materialName: 'قطن', designCode: 'CT-116', weightKg } }],
+      });
+      assert.equal(r.statusCode, 200, r.body);
+      const now = await roll(wr.rollId);
+      return [now.len, now.kg, (await weights(wInv.id))[0]];
+    };
+    assert.deepEqual(await save(36, 9), [30, 7.5, 9]);
+    assert.deepEqual(await save(30, 9), [30, 7.5, 9]);
+    assert.deepEqual(await save(30, 9), [30, 7.5, 9], 'إعادة الحفظ لا تزيد الوزن');
+    assert.deepEqual(await save(28, 9), [28, 7, 8.5], 'وزن التوب بنسبة طوله الجديد');
+    assert.equal((await save(27, 6))[1], 6, 'وزن كتبه المستخدم يُحفظ');
 
     // توب لم يُنقل: الإلغاء يعمل
     const h = await receive(8, 2);

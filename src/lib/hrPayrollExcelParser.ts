@@ -16,6 +16,8 @@ export interface PayrollExcelRow {
   jobTitle: string | null;
   category: string | null;
   paymentMethod: string | null;
+  /** عمود «نقدا/فيزا»: كيف يقبض هذا الشهر فعلاً. عمود «طريقة القبض» في بيانات الموظف قد يبقى «نقدا». */
+  paidVia: string | null;
   hireDate: string | null;
   /** النوع من عمود «النوع» (ذكر/أنثى)، وإلا null. */
   gender: 'MALE' | 'FEMALE' | null;
@@ -83,6 +85,7 @@ export async function parsePayrollWorkbook(file: File): Promise<ParsedPayrollExc
   const jobTitleCol = findCol(header, 'الوظيفة');
   const categoryCol = findCol(header, 'الفئة');
   const paymentMethodCol = findCol(header, 'طريقة القبض ');
+  const paidViaCol = findLastCol(header, 'نقدا/فيزا');
   const hireDateCol = findCol(header, 'تاريخ التعيين ');
   const genderCol = findCol(header, 'النوع');
   const baseSalaryCol = findCol(header, 'الاجر الاساسى ');
@@ -123,6 +126,7 @@ export async function parsePayrollWorkbook(file: File): Promise<ParsedPayrollExc
       jobTitle: jobTitleCol >= 0 ? String(r[jobTitleCol] ?? '').trim() || null : null,
       category: categoryCol >= 0 ? String(r[categoryCol] ?? '').trim() || null : null,
       paymentMethod: paymentMethodCol >= 0 ? String(r[paymentMethodCol] ?? '').trim() || null : null,
+      paidVia: paidViaCol >= 0 ? String(r[paidViaCol] ?? '').trim() || null : null,
       hireDate: hireDateCol >= 0 ? excelSerialToIsoDate(r[hireDateCol]) : null,
       gender: genderCol >= 0 ? parseGender(r[genderCol]) : null,
       baseSalary: Number(r[baseSalaryCol]) || 0,
