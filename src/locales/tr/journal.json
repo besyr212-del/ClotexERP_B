@@ -69,5 +69,7 @@
   "sourceType.opening": "Açılış",
   "sourceType.system": "Sistem",
   "sourceType.costAdjustment": "Fiyat değişikliği sonrası maliyet farkı",
-  "sourceType.costAdjustmentReversal": "Maliyet farkı iptali"
+  "sourceType.costAdjustmentReversal": "Maliyet farkı iptali",
+  "sourceType.cashboxTransfer": "Kasalar Arası Virman",
+  "sourceType.cashboxTransferReversal": "Virman Ters Kaydı"
 }

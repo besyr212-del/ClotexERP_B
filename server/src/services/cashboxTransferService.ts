@@ -3,6 +3,10 @@ import { getPool } from '../db/pool.js';
 import { generateDocumentNo } from '../utils/documentNumbers.js';
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { todayYmd } from '../utils/businessDate.js';
+import { assertPeriodOpen } from './accountingPeriodLockService.js';
+import { ensureCompanyGlCoa, resolveCashboxGlAccountId } from './glCoaService.js';
+import { postCashboxTransferToGl, reverseCashboxTransferGl } from './glPostingService.js';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import {
   acquireClientRequestLock,
   assertMatchingClientRequestHash,
@@ -15,13 +19,14 @@ type CashboxTransferRow = {
   id: string;
   company_id: string;
   transfer_no: string;
-  transfer_date: string;
+  transfer_date: string | Date;
   from_cashbox_id: string;
   to_cashbox_id: string;
   amount: string;
   currency_code: string;
   exchange_rate_to_usd?: string;
   amount_usd?: string;
+  metadata?: { usdConverted?: boolean } | null;
   notes: string | null;
   status: 'DRAFT' | 'CONFIRMED' | 'VOID';
   created_at: string;
@@ -41,6 +46,7 @@ type CashboxRow = {
   currency_code: string;
   current_balance: string;
   is_active: boolean;
+  account_kind: string;
 };
 
 export type CashboxTransferPayload = {
@@ -50,6 +56,7 @@ export type CashboxTransferPayload = {
   toCashboxId: string;
   amount: number;
   currencyCode?: string;
+  convertToUsd?: boolean;
   notes?: string | null;
 };
 
@@ -57,9 +64,19 @@ function fail(message: string, code: ServiceErrorCode): never {
   throw Object.assign(new Error(message), { code });
 }
 
+function toYmd(v: unknown): string {
+  if (v instanceof Date) {
+    const y = v.getFullYear();
+    const m = String(v.getMonth() + 1).padStart(2, '0');
+    const d = String(v.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(v || '').slice(0, 10) || todayYmd();
+}
+
 const transferSelect = `
   SELECT t.id, t.company_id, t.transfer_no, t.transfer_date, t.from_cashbox_id, t.to_cashbox_id,
-         t.amount, t.currency_code, t.exchange_rate_to_usd, t.amount_usd, t.notes, t.status, t.created_at, t.updated_at,
+         t.amount, t.currency_code, t.exchange_rate_to_usd, t.amount_usd, t.metadata, t.notes, t.status, t.created_at, t.updated_at,
          t.confirmed_at, t.voided_at,
          f.name AS from_cashbox_name, f.code AS from_cashbox_code,
          d.name AS to_cashbox_name, d.code AS to_cashbox_code
@@ -89,6 +106,7 @@ function normalizePayload(payload: CashboxTransferPayload) {
     toCashboxId: payload.toCashboxId,
     amount,
     currencyCode: (payload.currencyCode || 'USD').trim() || 'USD',
+    convertToUsd: payload.convertToUsd,
     notes: payload.notes?.trim() || null,
   };
 }
@@ -105,7 +123,7 @@ async function fetchTransfer(client: PoolClient, companyId: string, id: string, 
 
 async function lockCashboxes(client: PoolClient, companyId: string, fromCashboxId: string, toCashboxId: string) {
   const boxes = await client.query<CashboxRow>(
-    `SELECT id, code, name, currency_code, current_balance, is_active
+    `SELECT id, code, name, currency_code, current_balance, is_active, COALESCE(account_kind, 'CASH') AS account_kind
      FROM cashboxes
      WHERE company_id=$1 AND id = ANY($2::uuid[])
      ORDER BY id
@@ -255,22 +273,26 @@ export async function createCashboxTransfer(companyId: string, userId: string | 
     if (from.currency_code !== to.currency_code) fail('يجب أن تكون عملة الصندوقين متطابقة', 'VALIDATION');
     if (d.currencyCode !== from.currency_code) fail('عملة المناقلة لا تطابق عملة الصناديق', 'VALIDATION');
 
-    let exchangeRateToUsd = d.currencyCode.trim().toUpperCase() === 'USD' ? 1 : NaN;
-    if (exchangeRateToUsd !== 1) {
-      const fromDb = await getExchangeRateToUsdTx(client, companyId, d.currencyCode.trim().toUpperCase());
-      exchangeRateToUsd = fromDb ?? NaN;
+    const currencyCode = d.currencyCode.trim().toUpperCase();
+    const convertFlag = await effectiveConvertToUsd(client, companyId, currencyCode, d.convertToUsd);
+    const usdConverted = !(currencyCode !== 'USD' && convertFlag === false);
+    let exchangeRateToUsd = 1;
+    let amountUsd = 0;
+    if (usdConverted) {
+      exchangeRateToUsd = currencyCode === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN;
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
+        fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
+      }
+      amountUsd = currencyCode === 'USD' ? round2(d.amount) : computeUsd(d.amount, exchangeRateToUsd);
     }
-    if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
-      fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
-    }
-    const amountUsd = computeUsd(d.amount, exchangeRateToUsd);
+    const metadata = JSON.stringify({ usdConverted });
 
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO cashbox_transfers (
          company_id, transfer_no, transfer_date, from_cashbox_id, to_cashbox_id,
-         amount, currency_code, exchange_rate_to_usd, amount_usd, notes, status, created_by_user_id,
+         amount, currency_code, exchange_rate_to_usd, amount_usd, metadata, notes, status, created_by_user_id,
          client_request_id, request_hash
-       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,'DRAFT',$11,$12,$13)
+       ) VALUES ($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,'DRAFT',$12,$13,$14)
        RETURNING id`,
       [
         companyId,
@@ -282,6 +304,7 @@ export async function createCashboxTransfer(companyId: string, userId: string | 
         d.currencyCode,
         exchangeRateToUsd,
         amountUsd,
+        metadata,
         d.notes,
         userId,
         d.clientRequestId,
@@ -307,15 +330,29 @@ export async function confirmCashboxTransfer(companyId: string, userId: string |
     if (!transfer) fail('المناقلة غير موجودة', 'NOT_FOUND');
     if (transfer.status !== 'DRAFT') fail('لا يمكن تأكيد المناقلة في هذه الحالة', 'INVALID_STATE');
 
+    const transferDate = toYmd(transfer.transfer_date);
+    await assertPeriodOpen(client, companyId, transferDate);
+
     const { from, to } = await lockCashboxes(client, companyId, transfer.from_cashbox_id, transfer.to_cashbox_id);
     const amount = Number(transfer.amount);
     const currencyCode = String(transfer.currency_code || 'USD').trim().toUpperCase();
-    let exchangeRateToUsd = Number(transfer.exchange_rate_to_usd ?? 0);
-    if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
-      exchangeRateToUsd = currencyCode === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN;
+    const metaUsdConverted = typeof transfer.metadata?.usdConverted === 'boolean' ? transfer.metadata.usdConverted : undefined;
+    const convertFlag = await effectiveConvertToUsd(client, companyId, currencyCode, metaUsdConverted);
+    const usdConverted = !(currencyCode !== 'USD' && convertFlag === false);
+
+    let exchangeRateToUsd = 1;
+    let amountUsd = 0;
+    if (usdConverted) {
+      exchangeRateToUsd = Number(transfer.exchange_rate_to_usd ?? 0);
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
+        exchangeRateToUsd = currencyCode === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN;
+      }
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
+      amountUsd = currencyCode === 'USD'
+        ? round2(amount)
+        : (Number(transfer.amount_usd ?? 0) > 0 ? round2(Number(transfer.amount_usd)) : computeUsd(amount, exchangeRateToUsd));
     }
-    if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
-    const amountUsd = Number(transfer.amount_usd ?? 0) || computeUsd(amount, exchangeRateToUsd);
+
     const fromBalance = Number(from.current_balance);
     const toBalance = Number(to.current_balance);
     if (!from.is_active || !to.is_active) fail('لا يمكن تأكيد مناقلة بين صناديق غير نشطة', 'VALIDATION');
@@ -323,6 +360,27 @@ export async function confirmCashboxTransfer(companyId: string, userId: string |
       fail('عملة المناقلة لا تطابق عملة الصناديق', 'VALIDATION');
     }
     if (fromBalance < amount) fail('الرصيد غير كافٍ في الصندوق المصدر', 'INSUFFICIENT_BALANCE');
+
+    await ensureCompanyGlCoa(client, companyId);
+    const fromGlId = await resolveCashboxGlAccountId(client, companyId, from.account_kind);
+    const toGlId = await resolveCashboxGlAccountId(client, companyId, to.account_kind);
+    if (fromGlId !== toGlId) {
+      await postCashboxTransferToGl(client, {
+        companyId,
+        transferId: transfer.id,
+        transferNo: transfer.transfer_no,
+        transferDate,
+        fromCashboxId: from.id,
+        fromCashboxName: from.name,
+        fromGlAccountId: fromGlId,
+        toCashboxId: to.id,
+        toCashboxName: to.name,
+        toGlAccountId: toGlId,
+        amount: usdConverted ? amountUsd : round2(amount),
+        currencyCode: usdConverted ? 'USD' : currencyCode,
+        userId,
+      });
+    }
 
     const sourceAfter = fromBalance - amount;
     const destinationAfter = toBalance + amount;
@@ -397,15 +455,33 @@ export async function voidCashboxTransfer(companyId: string, userId: string | nu
     const { from, to } = await lockCashboxes(client, companyId, transfer.from_cashbox_id, transfer.to_cashbox_id);
     const amount = Number(transfer.amount);
     const currencyCode = String(transfer.currency_code || 'USD').trim().toUpperCase();
-    let exchangeRateToUsd = Number(transfer.exchange_rate_to_usd ?? 0);
-    if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
-      exchangeRateToUsd = currencyCode === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN;
+    const metaUsdConverted = typeof transfer.metadata?.usdConverted === 'boolean' ? transfer.metadata.usdConverted : undefined;
+    const convertFlag = await effectiveConvertToUsd(client, companyId, currencyCode, metaUsdConverted);
+    const usdConverted = !(currencyCode !== 'USD' && convertFlag === false);
+
+    let exchangeRateToUsd = 1;
+    let amountUsd = 0;
+    if (usdConverted) {
+      exchangeRateToUsd = Number(transfer.exchange_rate_to_usd ?? 0);
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) {
+        exchangeRateToUsd = currencyCode === 'USD' ? 1 : (await getExchangeRateToUsdTx(client, companyId, currencyCode)) ?? NaN;
+      }
+      if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
+      amountUsd = currencyCode === 'USD'
+        ? round2(amount)
+        : (Number(transfer.amount_usd ?? 0) > 0 ? round2(Number(transfer.amount_usd)) : computeUsd(amount, exchangeRateToUsd));
     }
-    if (!Number.isFinite(exchangeRateToUsd) || exchangeRateToUsd <= 0) fail('لا يمكن تنفيذ العملية بدون سعر صرف', 'VALIDATION');
-    const amountUsd = Number(transfer.amount_usd ?? 0) || computeUsd(amount, exchangeRateToUsd);
+
     const fromBalance = Number(from.current_balance);
     const toBalance = Number(to.current_balance);
     if (toBalance < amount) fail('لا يمكن عكس المناقلة لأن رصيد الصندوق الوجهة غير كافٍ', 'INSUFFICIENT_BALANCE');
+
+    await reverseCashboxTransferGl(client, {
+      companyId,
+      transferId: transfer.id,
+      transferNo: transfer.transfer_no,
+      userId,
+    });
 
     const sourceAfter = fromBalance + amount;
     const destinationAfter = toBalance - amount;

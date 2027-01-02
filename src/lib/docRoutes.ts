@@ -57,6 +57,9 @@ export function routeForSource(sourceType: string | null | undefined, sourceId: 
     case 'INVENTORY_OPENING':
     case 'INVENTORY_OPENING_REVERSAL':
       return '/inventory/movements-log';
+    case 'CASHBOX_TRANSFER':
+    case 'CASHBOX_TRANSFER_REVERSAL':
+      return '/treasury/safes';
     default:
       return null;
   }

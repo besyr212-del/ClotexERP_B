@@ -98,5 +98,7 @@
   "sourceType.inventoryOpening": "إدخال مخزون افتتاحي",
   "sourceType.inventoryOpeningReversal": "عكس مخزون افتتاحي",
   "sourceType.costAdjustment": "فرق تكلفة بعد تعديل السعر",
-  "sourceType.costAdjustmentReversal": "عكس فرق تكلفة"
+  "sourceType.costAdjustmentReversal": "عكس فرق تكلفة",
+  "sourceType.cashboxTransfer": "مناقلة بين الصناديق",
+  "sourceType.cashboxTransferReversal": "عكس مناقلة بين الصناديق"
 }

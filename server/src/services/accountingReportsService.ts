@@ -233,6 +233,9 @@ export async function getEntrySource(db: Db, companyId: string, entryId: string)
       summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/sales/${sid}/edit` };
     } else if (st === 'PURCHASE_INVOICE' || st === 'PURCHASE_INVOICE_REVERSAL') {
       summary = { docNo: null, date: null, party: null, amount: null, currency: null, status: null, description: null, openPath: `/invoices/purchases/${sid}/edit` };
+    } else if (st === 'CASHBOX_TRANSFER' || st === 'CASHBOX_TRANSFER_REVERSAL') {
+      const r = await one(`SELECT transfer_no, transfer_date, amount, currency_code, status, notes FROM cashbox_transfers WHERE id=$1 AND company_id=$2`);
+      if (r) summary = { docNo: r.transfer_no, date: d10(r.transfer_date), party: null, amount: Number(r.amount), currency: r.currency_code, status: r.status, description: r.notes, openPath: '/treasury/safes' };
     }
   }
   return {

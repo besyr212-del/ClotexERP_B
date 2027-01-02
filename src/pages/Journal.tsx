@@ -61,6 +61,8 @@ const SOURCE_TYPE_KEYS: Record<string, string> = {
   COST_ADJUSTMENT_REVERSAL: 'sourceType.costAdjustmentReversal',
   INVENTORY_OPENING: 'sourceType.inventoryOpening',
   INVENTORY_OPENING_REVERSAL: 'sourceType.inventoryOpeningReversal',
+  CASHBOX_TRANSFER: 'sourceType.cashboxTransfer',
+  CASHBOX_TRANSFER_REVERSAL: 'sourceType.cashboxTransferReversal',
 };
 
 type DraftLine = { glAccountId: string; debit: string; credit: string; lineDesc: string };

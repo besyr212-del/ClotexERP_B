@@ -331,6 +331,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   LATE_COGS: 'تكلفة متأخرة', LATE_COGS_REVERSAL: 'عكس تكلفة متأخرة',
   COST_ADJUSTMENT: 'فرق تكلفة', COST_ADJUSTMENT_REVERSAL: 'عكس فرق تكلفة',
   CUSTODY_SETTLEMENT: 'تسوية عهدة', CUSTODY_SETTLEMENT_REVERSAL: 'عكس تسوية عهدة',
+  CASHBOX_TRANSFER: 'مناقلة بين الصناديق', CASHBOX_TRANSFER_REVERSAL: 'عكس مناقلة بين الصناديق',
 };
 
 export async function getAccountStatement(db: Db, companyId: string, accountId: string, f: StatementFilters) {

@@ -18,13 +18,14 @@ const createTransferBody = z.object({
   toCashboxId: z.string().uuid(),
   amount: z.coerce.number().positive(),
   currencyCode: z.string().trim().min(1).default('USD'),
+  convertToUsd: z.boolean().optional(),
   notes: z.string().optional().nullable(),
 });
 
 function handleTransferError(reply: FastifyReply, e: unknown) {
   const code = (e as { code?: string }).code;
   const message = e instanceof Error ? e.message : ArabicErrors.server;
-  if (code === 'REQUEST_CONFLICT') return sendError(reply, 409, message, 'REQUEST_CONFLICT');
+  if (code === 'REQUEST_CONFLICT' || code === 'PERIOD_LOCKED') return sendError(reply, 409, message, code);
   if (code === 'NOT_FOUND') return sendError(reply, 404, message, code);
   if (code === 'VALIDATION' || code === 'INVALID_STATE' || code === 'INSUFFICIENT_BALANCE') {
     return sendError(reply, 400, message, code);

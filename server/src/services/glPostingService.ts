@@ -2006,3 +2006,80 @@ export async function reverseOpeningRollGl(
   });
 }
 
+/** C-087: ترحيل مناقلة بين صندوقين عند اختلاف حساب الأستاذ العام لهما (مثل نقدية 1101 -> بنك 1102). */
+export async function postCashboxTransferToGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    transferId: string;
+    transferNo: string;
+    transferDate: string;
+    fromCashboxId: string;
+    fromCashboxName: string;
+    fromGlAccountId: string;
+    toCashboxId: string;
+    toCashboxName: string;
+    toGlAccountId: string;
+    amount: number;
+    currencyCode: string;
+    userId: string | null;
+  },
+): Promise<string | null> {
+  if (input.fromGlAccountId === input.toGlAccountId) return null;
+  const amt = round2(input.amount);
+  if (amt <= 0) return null;
+  const exist = await client.query<{ id: string }>(
+    `SELECT id FROM journal_entries WHERE company_id=$1 AND source_type='CASHBOX_TRANSFER' AND source_id=$2`,
+    [input.companyId, input.transferId],
+  );
+  if (exist.rows.length) return exist.rows[0].id;
+
+  const ccy = String(input.currencyCode || 'USD').trim().toUpperCase();
+  const desc = `مناقلة بين الصناديق ${input.transferNo} (${input.fromCashboxName} ← ${input.toCashboxName})`;
+  return insertBalancedJournal(client, {
+    companyId: input.companyId,
+    entryDate: input.transferDate.slice(0, 10),
+    description: desc,
+    sourceType: 'CASHBOX_TRANSFER',
+    sourceId: input.transferId,
+    userId: input.userId,
+    lines: [
+      {
+        glAccountId: input.toGlAccountId,
+        debit: amt,
+        credit: 0,
+        currencyCode: ccy,
+        description: `مناقلة واردة إلى ${input.toCashboxName} — ${input.transferNo}`,
+        cashboxId: input.toCashboxId,
+      },
+      {
+        glAccountId: input.fromGlAccountId,
+        debit: 0,
+        credit: amt,
+        currencyCode: ccy,
+        description: `مناقلة صادرة من ${input.fromCashboxName} — ${input.transferNo}`,
+        cashboxId: input.fromCashboxId,
+      },
+    ],
+  });
+}
+
+export async function reverseCashboxTransferGl(
+  client: PoolClient,
+  input: {
+    companyId: string;
+    transferId: string;
+    transferNo: string;
+    userId: string | null;
+  },
+): Promise<void> {
+  await reverseJournalBySource(client, {
+    companyId: input.companyId,
+    originalSourceType: 'CASHBOX_TRANSFER',
+    originalSourceId: input.transferId,
+    reversalSourceType: 'CASHBOX_TRANSFER_REVERSAL',
+    reversalSourceId: input.transferId,
+    description: `عكس مناقلة بين الصناديق ${input.transferNo}`,
+    userId: input.userId,
+  });
+}
