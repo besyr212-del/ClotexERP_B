@@ -21,6 +21,7 @@ import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRat
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
 import { yarnBarcode } from './yarnDomainService.js';
+import { purchasedWeightSql } from './rollReceivedQuantity.js';
 import { scanDynamicFkRefs } from './rollBulkStatusService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
@@ -700,6 +701,16 @@ export async function listPurchaseInvoices(
   };
 }
 
+/** تعديل سعر بعد القص كان يحفظ وزن الباقي على السطر: المحفوظ المساوي للباقي الآن يُعرض بوزن الاستلام. ما كتبه المستخدم غير ذلك يبقى. */
+function withReceivedWeight(line: PurchaseLineRow): PurchaseLineRow {
+  const { roll_left_kg: left, ...rest } = line;
+  const meta = metaOf(line.metadata);
+  const stale = [meta.weightKg, meta.weight].some((w) => w != null && w !== '' && left != null && Math.abs(Number(w) - Number(left)) < 0.006);
+  if (!stale || line.roll_weight_kg == null || Math.abs(Number(line.roll_weight_kg) - Number(left)) < 0.006) return rest as PurchaseLineRow;
+  const { weightKg: _w, weight: _v, ...kept } = meta;
+  return { ...rest, metadata: kept } as PurchaseLineRow;
+}
+
 type PurchaseLineRow = Record<string, unknown> & { metadata?: unknown; roll_color_name?: string | null; roll_color_code?: string | null; roll_dyed?: boolean };
 type LineMeta = Record<string, unknown>;
 const metaOf = (v: unknown): LineMeta => (v && typeof v === 'object' ? v as LineMeta : {});
@@ -776,7 +787,7 @@ export async function getPurchaseInvoiceById(
             fi.supplier_code AS item_supplier_code,
             COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
             fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
-            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
+            ${purchasedWeightSql('fr')} AS roll_weight_kg, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_left_kg,
             fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
             ${rollDyedSql('fr')} AS roll_dyed,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
@@ -797,7 +808,7 @@ export async function getPurchaseInvoiceById(
     [id, companyId],
   );
   const voided = h.rows[0].document_status === 'VOIDED';
-  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map((l) => shownPurchaseLine(l, voided)) };
+  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map((l) => shownPurchaseLine(withReceivedWeight(l), voided)) };
 }
 
 export async function createPurchaseInvoice(
