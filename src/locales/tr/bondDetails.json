@@ -17,10 +17,6 @@
     "telegramSent": "Fiş Telegram'a gönderildi.",
     "telegramError": "Fiş Telegram'a gönderilemedi"
   },
-  "confirmDialog": {
-    "cancelMessage": "{{voucherNo}} numaralı fişi iptal etmek istediğinizden emin misiniz?\n\nFiş iptal edilecek ve kasa ile hesaplar üzerindeki etkisi geri alınacaktır. Bu işlem kolayca geri alınamaz.",
-    "cancelDraftMessage": "{{voucherNo}} numaralı fiş taslağı iptal edilsin mi?\n\nTaslak kasaya veya hesaplara işlenmedi; hiçbir bakiye değişmez."
-  },
   "header": {
     "voucherNoLabel": "Fiş no",
     "print": "Yazdır / PDF",
@@ -97,5 +93,11 @@
     "due": "Vade",
     "status": "Durum",
     "pending": "Fiş onayı bekleniyor"
+  },
+  "correction": {
+    "correct": "Düzelt",
+    "correctReceiptCheck": "İçinde çek olan tahsilat makbuzu buradan düzeltilemez: iptal edilen çekin numarası ayrılmış kalır. Makbuzu iptal edip yenisini elle kaydedin.",
+    "correctsLink": "Şu iptal edilen makbuzun düzeltmesi:",
+    "correctedByLink": "Şu makbuzla düzeltildi:"
   }
 }

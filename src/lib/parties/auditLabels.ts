@@ -104,6 +104,7 @@ const FIELD_LABELS_AR: Record<string, string> = {
   invoice_no: 'رقم الفاتورة',
   nextInvoiceNo: 'رقم الفاتورة الجديد',
   voucherNo: 'رقم السند',
+  paymentLines: 'وسائل الدفع',
   voucher_no: 'رقم السند',
   voucherType: 'نوع السند',
   voucher_type: 'نوع السند',
@@ -252,6 +253,7 @@ const FIELD_LABELS_TR: Record<string, string> = {
   invoice_no: 'Fatura no',
   nextInvoiceNo: 'Yeni fatura no',
   voucherNo: 'Makbuz no',
+  paymentLines: 'Ödeme yöntemleri',
   voucher_no: 'Makbuz no',
   voucherType: 'Makbuz türü',
   voucher_type: 'Makbuz türü',
@@ -319,6 +321,9 @@ const VALUE_LABELS_AR: Record<string, string> = {
   RECEIPT: 'سند قبض',
   PAYMENT: 'سند دفع',
   CASH: 'نقدي',
+  BANK: 'حوالة بنكية',
+  INSTAPAY: 'إنستا باي',
+  WALLET: 'محفظة',
   BANK_TRANSFER: 'تحويل بنكي',
   CHECK: 'شيك',
   SALES_RETURN: 'مرتجع مبيعات',
@@ -371,6 +376,9 @@ const VALUE_LABELS_TR: Record<string, string> = {
   RECEIPT: 'Tahsilat makbuzu',
   PAYMENT: 'Ödeme makbuzu',
   CASH: 'Nakit',
+  BANK: 'Banka havalesi',
+  INSTAPAY: 'InstaPay',
+  WALLET: 'Cüzdan',
   BANK_TRANSFER: 'Banka havalesi',
   CHECK: 'Çek',
   SALES_RETURN: 'Satış iadesi',
@@ -479,6 +487,12 @@ export function formatAuditDiffValue(val: unknown, fieldKey?: string): string {
   if (val === null || val === undefined || val === '') return '—';
   if (typeof val === 'boolean') return isTurkish() ? (val ? 'Evet / aktif' : 'Hayır / pasif') : (val ? 'نعم / نشط' : 'لا / معطّل');
   if (typeof val === 'number' && (fieldKey === 'pct' || fieldKey === 'tolerancePct')) return `${val}%`;
+  if (fieldKey === 'paymentLines' && Array.isArray(val)) {
+    return val.map((raw) => {
+      const l = raw as { method?: string; channel?: string | null; cashbox?: string | null; amount?: number; currencyCode?: string; reference?: string | null; checkNo?: string | null };
+      return [formatAuditDiffValue(l.channel ?? l.method), l.cashbox, `${Number(l.amount ?? 0).toFixed(2)} ${l.currencyCode ?? ''}`.trim(), l.reference, l.checkNo].filter(Boolean).join(' · ');
+    }).join(' | ') || '—';
+  }
   if (Array.isArray(val)) {
     if (val.length === 0) return isTurkish() ? 'Boş' : 'فارغ';
     return val

@@ -10,6 +10,8 @@ export interface VoucherLineInput {
   /** اختياري لبند الشيك الجديد: يُحدِّد الخادم خزينة الشيكات بعملة السند (وينشئها إن لزم). */
   cashboxId?: string | null;
   paymentMethod?: VoucherLinePaymentMethod;
+  /** اسم للعرض فقط: القيد حسب نوع الحساب. */
+  channel?: 'INSTAPAY';
   amount: number;
   transactionRef?: string | null;
   transactionDate?: string | null;
@@ -18,6 +20,8 @@ export interface VoucherLineInput {
   checkId?: string | null;
   /** شيك جديد يُستلَم بسند القبض (يُنشأ سجله عند التأكيد). */
   checkDetails?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string; imageData?: string | null } | null;
+  /** تعديل مسودة: صورة الشيك المحفوظة في هذا البند تبقى كما هي. */
+  keepCheckImageFromLineId?: string;
 }
 
 export interface OpenInvoice { id: string; invoiceNo: string; invoiceDate: string; currencyCode: string; total: number; paid: number; returned: number; remaining: number }
@@ -44,6 +48,8 @@ export interface VoucherLineRow {
   check_bank_name?: string | null;
   check_due_date?: string | null;
   check_status?: string | null;
+  check_has_image?: boolean;
+  channel?: 'INSTAPAY' | null;
   check_details?: { checkNo: string; bankName: string; accountHolderName?: string | null; beneficiaryName?: string | null; dueDate: string } | null;
 }
 
@@ -55,6 +61,7 @@ export interface VoucherRow {
   cashbox_id: string | null;
   cashbox_code?: string | null;
   cashbox_name?: string | null;
+  cashbox_kind?: string | null;
   party_type: string | null;
   party_id: string | null;
   party_name: string;
@@ -76,6 +83,13 @@ export interface VoucherRow {
   cancelled_at: string | null;
   created_at: string;
   lines?: VoucherLineRow[];
+  /** سند التصحيح والسند الملغى الذي يصححه: كلٌّ يعرف الآخر. */
+  corrects_voucher_id?: string | null;
+  corrects_voucher_no?: string | null;
+  corrected_by_voucher_id?: string | null;
+  corrected_by_voucher_no?: string | null;
+  /** رصيد الطرف قبل السند وبعده والآن. null لمن لا يرى مالية الطرف. */
+  party_balance?: { source: 'SAVED' | 'COMPUTED' | 'DRAFT' | 'UNAVAILABLE'; rows: Array<{ currency: string; before: number | null; after: number | null; now: number | null }> } | null;
 }
 
 export async function listVouchers(params: {
@@ -113,7 +127,7 @@ export async function getVoucher(id: string) {
   return apiFetch<{ ok: boolean; data: VoucherRow }>(`/api/vouchers/${id}`);
 }
 
-export async function createVoucher(payload: {
+export interface VoucherPayload {
   clientRequestId?: string | null;
   voucherType: VoucherType;
   voucherDate?: string;
@@ -138,31 +152,40 @@ export async function createVoucher(payload: {
   /** تقسيم السند على أكثر من حساب/وسيلة — اختياري. عند إرسالها، يجب أن يساوي
    * مجموع مبالغها amount تماماً وإلا يرفض الخادم الحفظ. */
   lines?: VoucherLineInput[];
-}) {
+  /** السند الملغى الذي يصححه هذا السند. */
+  correctsVoucherId?: string | null;
+}
+
+const voucherBody = (payload: VoucherPayload) => ({
+  voucherType: payload.voucherType,
+  voucherDate: payload.voucherDate,
+  cashboxId: payload.cashboxId ?? null,
+  partyType: payload.partyType ?? null,
+  partyId: payload.partyId ?? null,
+  partyName: payload.partyName,
+  amount: payload.amount,
+  currencyCode: payload.currencyCode ?? 'USD',
+  exchangeRateToUsd: payload.exchangeRateToUsd,
+  convertToUsd: payload.convertToUsd,
+  amountUsd: payload.amountUsd,
+  convertToCurrencyCode: payload.convertToCurrencyCode ?? null,
+  convertRate: payload.convertRate ?? null,
+  paymentMethod: payload.paymentMethod ?? 'CASH',
+  purpose: payload.purpose ?? 'INVOICE_PAYMENT',
+  description: payload.description ?? null,
+  notes: payload.notes ?? null,
+  referenceDocumentType: payload.referenceDocumentType ?? null,
+  referenceDocumentNo: payload.referenceDocumentNo ?? null,
+  lines: payload.lines && payload.lines.length > 0 ? payload.lines : undefined,
+});
+
+export async function createVoucher(payload: VoucherPayload) {
   return apiFetch<{ ok: boolean; data: VoucherRow; idempotentReplay?: boolean }>('/api/vouchers', {
     method: 'POST',
     body: JSON.stringify({
       ...(payload.clientRequestId ? { clientRequestId: payload.clientRequestId } : {}),
-      voucherType: payload.voucherType,
-      voucherDate: payload.voucherDate,
-      cashboxId: payload.cashboxId ?? null,
-      partyType: payload.partyType ?? null,
-      partyId: payload.partyId ?? null,
-      partyName: payload.partyName,
-      amount: payload.amount,
-      currencyCode: payload.currencyCode ?? 'USD',
-      exchangeRateToUsd: payload.exchangeRateToUsd,
-      convertToUsd: payload.convertToUsd,
-      amountUsd: payload.amountUsd,
-      convertToCurrencyCode: payload.convertToCurrencyCode ?? null,
-      convertRate: payload.convertRate ?? null,
-      paymentMethod: payload.paymentMethod ?? 'CASH',
-      purpose: payload.purpose ?? 'INVOICE_PAYMENT',
-      description: payload.description ?? null,
-      notes: payload.notes ?? null,
-      referenceDocumentType: payload.referenceDocumentType ?? null,
-      referenceDocumentNo: payload.referenceDocumentNo ?? null,
-      lines: payload.lines && payload.lines.length > 0 ? payload.lines : undefined,
+      ...(payload.correctsVoucherId ? { correctsVoucherId: payload.correctsVoucherId } : {}),
+      ...voucherBody(payload),
     }),
   });
 }
@@ -214,38 +237,25 @@ export async function endorseCheckAtomic(payload: {
   });
 }
 
-export async function cancelVoucher(id: string) {
-  return apiFetch<{ ok: boolean; data: { id: string; status: string } }>(`/api/vouchers/${id}/cancel`, {
-    method: 'PATCH',
-    body: '{}',
-  });
+/** السبب إلزامي (3 أحرف على الأقل)، ويُحفظ في سجل العمليات. */
+export async function cancelVoucher(id: string, reason: string) {
+  return apiFetch<{ ok: boolean; data: { id: string; status: string } }>(`/api/vouchers/${id}/cancel`, { method: 'PATCH', body: JSON.stringify({ reason }) });
+}
+
+export interface VoucherCancelPreview {
+  block: { kind: 'CANCELLED' | 'CUSTODY' | 'EMPLOYEE_ADVANCE' | 'CHECK'; message: string; checkId: string | null } | null;
+  cashboxes: Array<{ id: string; name: string; currency: string; before: number; after: number }>;
+  party: Array<{ currency: string; before: number; after: number }> | null;
+  invoice: { no: string; currency: string; before: number; after: number } | null;
+  checks: Array<{ id: string; no: string; status: string; nextStatus: string }>;
+}
+
+/** ما سيتغير لو أُلغي السند الآن، وسبب المنع إن وُجد. قراءة فقط. */
+export async function getVoucherCancelPreview(id: string) {
+  return (await apiFetch<{ ok: boolean; data: VoucherCancelPreview }>(`/api/vouchers/${id}/cancel-preview`)).data;
 }
 
 /** تعديل سند مسودة فقط (الخادم يرفض أي حالة أخرى). نفس حمولة الإنشاء. */
-export async function updateVoucher(id: string, payload: Parameters<typeof createVoucher>[0]) {
-  return apiFetch<{ ok: boolean; data: VoucherRow }>(`/api/vouchers/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      voucherType: payload.voucherType,
-      voucherDate: payload.voucherDate,
-      cashboxId: payload.cashboxId ?? null,
-      partyType: payload.partyType ?? null,
-      partyId: payload.partyId ?? null,
-      partyName: payload.partyName,
-      amount: payload.amount,
-      currencyCode: payload.currencyCode ?? 'USD',
-      exchangeRateToUsd: payload.exchangeRateToUsd,
-      convertToUsd: payload.convertToUsd,
-      amountUsd: payload.amountUsd,
-      convertToCurrencyCode: payload.convertToCurrencyCode ?? null,
-      convertRate: payload.convertRate ?? null,
-      paymentMethod: payload.paymentMethod ?? 'CASH',
-      purpose: payload.purpose ?? 'INVOICE_PAYMENT',
-      description: payload.description ?? null,
-      notes: payload.notes ?? null,
-      referenceDocumentType: payload.referenceDocumentType ?? null,
-      referenceDocumentNo: payload.referenceDocumentNo ?? null,
-      lines: payload.lines && payload.lines.length > 0 ? payload.lines : undefined,
-    }),
-  });
+export async function updateVoucher(id: string, payload: VoucherPayload) {
+  return apiFetch<{ ok: boolean; data: VoucherRow }>(`/api/vouchers/${id}`, { method: 'PUT', body: JSON.stringify(voucherBody(payload)) });
 }

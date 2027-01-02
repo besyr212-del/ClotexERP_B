@@ -1,5 +1,4 @@
 {
-  "balance": "Bakiye",
   "after": "Makbuzdan sonra",
   "settled": "Kapalı",
   "forWhat": "Hangi fatura için?",
@@ -12,13 +11,13 @@
   "search": "Fatura no",
   "noMatch": "Bu numarada fatura yok",
   "none": "{{currency}} para biriminde açık fatura yok",
-  "otherCurrency": "Başka para biriminde açık faturaları var ({{list}}): ödemek için o para birimindeki kasayı seçin.",
+  "otherCurrency": "Başka para biriminde açık faturaları var ({{list}}): ödemek için makbuzun para birimini değiştirin.",
   "openNote": "Kalan, yalnızca faturaya bağlı makbuzlarla azalır. «Hesaba» yapılan ödemeler azaltmaz.",
   "check": "Çek makbuzu hesaba kaydedilir, faturaya bağlanmaz.",
   "loadFailed": "Açık faturalar yüklenemedi. Tekrar dene",
   "more": "Ek seçenekler",
-  "moreHintReceipt": "Sipariş no, kur, ödemeyi bölme, elle isim",
-  "moreHintPayment": "Kur, ödemeyi bölme, elle isim",
+  "moreHintReceipt": "Sipariş no, kur, elle isim",
+  "moreHintPayment": "Kur, elle isim",
   "savedReceipt": "Tahsilat makbuzu kaydedildi",
   "savedPayment": "Ödeme makbuzu kaydedildi",
   "open": "Makbuzu aç",
@@ -72,5 +71,122 @@
     "colDebit": "Borç",
     "colCredit": "Alacak",
     "cashboxFallback": "Kasa"
+  },
+  "balanceNow": "Güncel bakiye",
+  "before": "Makbuzdan önce",
+  "checkWithInvoice": "İçinde çek olan makbuz hesaba kaydedilir, faturaya bağlanmaz. Kalanı faturaya bağlamak istiyorsanız çeki ayrı bir makbuzla kaydedin",
+  "recordOnAccount": "Hesaba kaydet",
+  "pageTitle": {
+    "receipt": "Tahsilat Makbuzu",
+    "payment": "Ödeme Makbuzu"
+  },
+  "draft": "Taslak",
+  "newVoucher": "Yeni makbuz",
+  "searchVoucher": "Makbuz ara",
+  "loading": "Yükleniyor...",
+  "metaFailed": "Kasalar veya taraflar yüklenemedi",
+  "partyKind": "Taraf türü",
+  "kind": {
+    "CUSTOMER": "Müşteri",
+    "SUPPLIER": "Tedarikçi",
+    "OTHER": "Diğer"
+  },
+  "purpose": "İşlem amacı",
+  "currency": "Makbuz para birimi",
+  "date": "Tarih",
+  "otherName": {
+    "receipt": "Ödeyen adı",
+    "payment": "Alıcı adı"
+  },
+  "manualName": "Listeden seçilmediyse elle isim",
+  "description": "Açıklama",
+  "descriptionHint": "İsteğe bağlı, amaçla otomatik birleştirilir",
+  "hint": {
+    "ADVANCE": "Kapora, tarafın ekstresinde bakiye olarak görünür ve daha sonra «kapora iadesi» amacıyla ödeme makbuzuyla iade edilebilir.",
+    "ADVANCE_REFUND": "Kapora iadesi, tarafın ekstresindeki alacak bakiyesini azaltır.",
+    "COMPENSATION": "Müşteriye ödenen tazminat borcunu artırır veya alacağını azaltır."
+  },
+  "total": "Makbuz toplamı",
+  "forInvoice": "Fatura",
+  "saveDraft": "Taslak olarak kaydet",
+  "saveConfirm": "Kaydet ve onayla",
+  "draftNote": "Taslak hiçbir kasayı ve bakiyeyi değiştirmez.",
+  "draftSaved": "#{{no}} taslağı kaydedildi",
+  "posted": "#{{no}} makbuzu kaydedildi",
+  "saveFailed": "Kaydetme başarısız",
+  "edit": {
+    "notDraft": "Yalnızca taslak makbuz düzenlenir. Onaylı makbuz kendi sayfasından düzeltilir.",
+    "otherType": "Bu makbuz başka türde: kendi ekranından açın.",
+    "loadFailed": "Makbuz yüklenemedi",
+    "noPermission": "{{no}} taslağı kaydedildi, ancak düzenleme yetkiniz yok. Kaydettiğiniz haliyle onaylayın veya yeni makbuz başlatın."
+  },
+  "correct": {
+    "banner": "İptal edilen {{no}} makbuzunun düzeltmesi: hatayı düzeltip onaylayın. Kaydetmeden kapatırsanız eski makbuz iptal kalır.",
+    "notCancelled": "Önce makbuz iptal edilir, sonra düzeltmesi açılır.",
+    "exists": "Bu makbuzun kayıtlı bir düzeltmesi var: {{no}}"
+  },
+  "blocked": {
+    "branch": "Şube para birimi henüz bilinmiyor. Üstteki uyarıdan tekrar deneyin.",
+    "checkWithInvoice": "Makbuzda hem çek hem fatura var: hesaba kaydedin veya çeki silin.",
+    "line": "Satır {{no}} ({{method}}): {{what}}",
+    "rate": "Geçerli bir kur girin"
+  },
+  "means": {
+    "title": "Ödeme yöntemleri",
+    "add": "Yöntem ekle",
+    "remove": "{{method}} satırını sil",
+    "method": {
+      "CASH": "Nakit",
+      "BANK": "Banka havalesi",
+      "INSTAPAY": "InstaPay",
+      "WALLET": "Cüzdan",
+      "CHECK": "Çek"
+    },
+    "accountIn": "Alan hesap",
+    "accountOut": "Ödeyen hesap",
+    "chooseAccount": "Hesap seçin",
+    "amount": "Tutar ({{currency}})",
+    "ref": "İşlem no (isteğe bağlı)",
+    "date": "İşlem tarihi (isteğe bağlı)",
+    "receipt": "Dekont resmi (isteğe bağlı)",
+    "receivedCheck": "Alınan çek",
+    "checkAmount": "Çek tutarı",
+    "checkNo": "Çek no",
+    "bankName": "Banka",
+    "dueDate": "Vade tarihi",
+    "accountHolderName": "Keşideci (isteğe bağlı)",
+    "beneficiaryName": "Lehtar (isteğe bağlı)",
+    "checkImage": "Çek resmi (isteğe bağlı)",
+    "imageKept": "Kayıtlı resim olduğu gibi kalır",
+    "error": {
+      "noAccounts": "{{currency}} para biriminde «{{method}}» hesabı yok",
+      "account": "Hesabı seçin",
+      "amount": "Tutarı yazın",
+      "checkNo": "Çek numarasını yazın",
+      "bankName": "Banka adını yazın",
+      "dueDate": "Vade tarihini yazın",
+      "checkId": "Çeki seçin",
+      "checkCurrency": "Çekin para birimi makbuzunkinden farklı ({{currency}})",
+      "instapay": "InstaPay yalnızca Mısır lirası içindir"
+    }
+  },
+  "cancel": {
+    "title": "{{no}} makbuzunu iptal et",
+    "draftTitle": "{{no}} taslağını iptal et",
+    "correctTitle": "{{no}} makbuzunu düzelt",
+    "draftNote": "Taslak kasada ve hesaplarda hareket oluşturmadı, hiçbir bakiye değişmez.",
+    "correctNote": "Makbuz şimdi iptal edilir, sonra aynı bilgilerle yeni bir makbuz açılır; hatayı düzeltip onaylarsınız. Yenisini kaydetmeden kapatırsanız eskisi iptal kalır.",
+    "party": "{{name}} bakiyesi",
+    "invoice": "Faturada kalan",
+    "check": "Çek {{no}}",
+    "negative": "Dikkat: iptalden sonra «{{name}}» bakiyesi eksiye düşecek.",
+    "reason": "İptal nedeni (zorunlu)",
+    "confirm": "Makbuzu iptal et",
+    "confirmDraft": "Taslağı iptal et",
+    "confirmCorrect": "İptal et ve düzeltmeyi aç",
+    "back": "Geri",
+    "loading": "İptalin etkisi hesaplanıyor…",
+    "failed": "İptalin etkisi hesaplanamadı",
+    "openCheck": "Çeki kasada aç"
   }
 }

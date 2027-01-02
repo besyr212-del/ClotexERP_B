@@ -238,7 +238,7 @@ test(
       // ───── 1. سند القبض (CollectionBonds) ─────
       await page.goto(`${fixtureUrl}#collection`, { waitUntil: 'networkidle0' });
       await page.waitForSelector('input[role="combobox"]');
-      await setSelectValue(cashboxId);
+      await page.waitForFunction((v) => [...document.querySelectorAll('select')].some((x) => x.value === v), {}, cashboxId);
 
       // Type customer name in SmartPartySearch WITHOUT selecting from dropdown
       await page.click('input[role="combobox"]');
@@ -247,7 +247,7 @@ test(
       await page.type('input[type="number"]', '250');
 
       writeRequests.length = 0;
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       await page.waitForSelector('[data-testid="voucher-party-error"]');
       const receiptBlockedMsg = await page.$eval(
         '[data-testid="voucher-party-error"]',
@@ -270,7 +270,7 @@ test(
         ),
       );
       await clickButtonContaining('عميل الاختبار الأول');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       await page.waitForSelector('[data-testid="voucher-saved"]');
       const createdReceipt = writeRequests.find(
         (r) => r.method === 'POST' && r.pathname === '/api/vouchers',
@@ -284,16 +284,16 @@ test(
       await setSelectValue('OTHER');
       await page.click('input[type="number"]');
       await page.type('input[type="number"]', '120');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       await page.waitForSelector('[data-testid="voucher-party-error"]');
       assert.equal(writeRequests.length, 0, 'Empty OTHER blocked');
 
-      await page.type('input[placeholder="اسم الدافع"]', 'عميل الاختبار الاول');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await page.type('input[data-testid="voucher-party-name"]', 'عميل الاختبار الاول');
+      await clickButtonContaining('حفظ وتثبيت');
       assert.equal(writeRequests.length, 0, 'OTHER matching registered customer via normalizeSearch blocked');
 
       await page.evaluate(() => {
-        const el = document.querySelector('input[placeholder="اسم الدافع"]') as HTMLInputElement;
+        const el = document.querySelector('input[data-testid="voucher-party-name"]') as HTMLInputElement;
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
         setter.call(el, 'جهة نقدية خارجية');
         el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -305,7 +305,7 @@ test(
         (el) => el.textContent?.trim() ?? '',
       );
       assert.equal(noticeText, 'لن يظهر هذا السند في كشف أي عميل أو مورد');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       await page.waitForFunction(() =>
         (document.querySelector('[data-testid="voucher-saved"]')?.textContent ?? '').includes(
           'جهة نقدية خارجية',
@@ -331,7 +331,7 @@ test(
       await page.type('input[type="number"]', '300');
 
       writeRequests.length = 0;
-      await clickButtonContaining('حفظ مسودة');
+      await clickButtonContaining('حفظ كمسودة');
       await page.waitForFunction(() =>
         document.body.innerText.includes(
           'اختر المورد من القائمة. إذا كان غير مسجل فاختر النوع «أخرى» واكتب اسمه',
@@ -339,11 +339,13 @@ test(
       );
       assert.equal(writeRequests.length, 0, 'saveDraft must send 0 requests when supplier not selected');
 
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       assert.equal(writeRequests.length, 0, 'saveAndConfirm must send 0 requests when supplier not selected');
 
       // Check endorsement (بشيك مستلم) without selecting supplier -> 0 requests; then after selecting supplier -> endorse-check succeeds
-      await clickButtonContaining('بشيك مستلم');
+      await page.click('[data-testid="pay-add-CHECK"]');
+      // مبلغ الصندوق المكتوب (300) بند مستقل: يُحذف ليبقى الشيك وحده
+      await page.click('[data-testid="pay-remove"]');
       await page.waitForSelector('input[placeholder*="ابحث برقم الشيك"]');
       await page.click('input[placeholder*="ابحث برقم الشيك"]');
       await page.waitForFunction(() =>
@@ -352,7 +354,7 @@ test(
         ),
       );
       await clickButtonContaining('CHK-9001');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       assert.equal(
         writeRequests.length,
         0,
@@ -367,7 +369,7 @@ test(
         ),
       );
       await clickButtonContaining('مورد الاختبار الأول');
-      await clickButtonContaining('حفظ وتسجيل في الصندوق');
+      await clickButtonContaining('حفظ وتثبيت');
       await page.waitForSelector('[data-testid="voucher-saved"]');
       const endorseReq = writeRequests.find(
         (r) => r.method === 'POST' && r.pathname === '/api/vouchers/endorse-check',

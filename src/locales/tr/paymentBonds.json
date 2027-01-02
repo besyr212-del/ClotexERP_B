@@ -1,77 +1,5 @@
 {
-  "page": {
-    "title": "Ödeme Fişi",
-    "subtitle": "Tedarikçiye veya müşteriye ödeme — kapora iadesi, taksit, tazminat… onaylandığında kasaya ve cari hesaba işlenir",
-    "searchVoucher": "Fiş ara",
-    "voucherDataLabel": "Fiş bilgileri:",
-    "newVoucher": "Yeni fiş",
-    "generatedAfterSave": "Kaydedildikten sonra oluşturulur",
-    "dateLabel": "Tarih:",
-    "loadingCashboxes": "Kasalar yükleniyor..."
-  },
-  "fields": {
-    "amount": "Tutar",
-    "currency": "Para birimi (kasaya göre)",
-    "exchangeRate": "Dolar karşısında kur",
-    "date": "Tarih",
-    "cashbox": "Kasa",
-    "selectCashboxPlaceholder": "— Kasa seçin —",
-    "noCashboxes": "Kasa bulunmuyor",
-    "partyKind": "Taraf türü",
-    "purpose": "İşlem amacı",
-    "registeredSupplier": "Kayıtlı tedarikçi",
-    "registeredCustomer": "Kayıtlı müşteri",
-    "noSelectionPlaceholder": "— Seçim yok —",
-    "beneficiaryName": "Alıcı adı",
-    "beneficiaryNameWithFallback": "Alıcı adı (listeden seçilmediyse)",
-    "description": "Açıklama",
-    "descriptionPlaceholder": "Fiş açıklaması (isteğe bağlı — amaçla otomatik birleştirilir)"
-  },
-  "partyKindOptions": {
-    "supplier": "Tedarikçi",
-    "customer": "Müşteri",
-    "other": "Diğer"
-  },
-  "sections": {
-    "paymentMethod": "Ödeme yöntemi ve kasa",
-    "beneficiaryAndPurpose": "Alıcı ve işlem amacı"
-  },
-  "hints": {
-    "advanceRefund": "Kapora iadesi, tarafın cari hesabındaki alacak bakiyesini azaltır (seçime göre müşteri veya tedarikçi).",
-    "compensationCustomer": "Müşteriye ödenen tazminat, borcunu artırır / müşteri cari hesabındaki alacak bakiyesini azaltır."
-  },
-  "actions": {
-    "saveDraft": "Taslak kaydet",
-    "saveAndRegister": "Kaydet ve kasaya işle"
-  },
-  "toasts": {
-    "draftSaved": "#{{no}} taslağı kaydedildi",
-    "registered": "#{{no}} fişi kasaya başarıyla işlendi"
-  },
-  "errors": {
-    "noEditPermission": "{{no}} taslağı kaydedildi, ancak düzenleme yetkiniz yok. Kaydettiğiniz haliyle kasaya işleyin veya yeni fiş başlatın.",
-    "loadFailed": "Kasalar veya taraflar yüklenemedi",
-    "currencyMismatch": "Fiş para birimi seçilen kasanın para birimiyle eşleşmelidir",
-    "invalidRate": "Lütfen geçerli bir kur girin",
-    "saveFailed": "Kaydetme başarısız",
-    "selectCashboxToConfirm": "Onaylamak için lütfen bir kasa seçin",
-    "registerFailed": "Kasaya işleme başarısız"
-  },
-  "defaults": {
-    "beneficiary": "Alıcı"
-  },
   "split": {
-    "enableToggle": "Birden fazla hesaba/yönteme bölün",
-    "addLineButton": "Yöntem Ekle",
-    "transactionRefPlaceholder": "İşlem numarası (isteğe bağlı)",
-    "sumLabel": "Kalemler Toplamı",
-    "totalLabel": "Fiş Toplamı",
-    "sumMismatchHint": "Ödeme kalemlerinin toplamı kaydetmeden önce fiş toplamına tam olarak eşit olmalıdır.",
-    "sumMismatchWarning": "Kalemler toplamı ({{sum}}) fiş toplamına ({{total}}) eşit değil",
-    "noLinesWarning": "Bölme için en az bir kalem ekleyin",
-    "incompleteLineWarning": "Kaydetmeden önce her kalem için hesap ve tutarı tamamlayın",
-    "payByCheckToggle": "Alınan çekle öde",
-    "noChecksCashboxHint": "Henüz çek kasası yok",
     "chooseCheckPlaceholder": "— Çek seçin —",
     "checkPicker": {
       "search": "Çek no, isim, banka veya tutar ile arayın",
@@ -82,15 +10,6 @@
       "used": "Başka satırda seçili",
       "loading": "Aranıyor…",
       "failed": "Çekler aranamadı"
-    },
-    "chooseCheckWarning": "Çekle ödeme yapılan her kalem için uygun çeki seçin",
-    "kind": {
-      "CASH": "Nakit Kasa",
-      "BANK": "Banka",
-      "WALLET": "Elektronik Cüzdan",
-      "CHECKS": "Çek Kasası"
     }
-  },
-  "method.cashbox": "Kasadan",
-  "method.check": "Alınan çek ile"
+  }
 }

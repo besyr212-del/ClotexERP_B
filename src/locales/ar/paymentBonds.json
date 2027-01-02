@@ -1,77 +1,5 @@
 {
-  "page": {
-    "title": "سند صرف",
-    "subtitle": "صرف لمورد أو عميل — رد عربون، دفعة، تعويض… يسجَّل في الصندوق والذمم عند التأكيد",
-    "searchVoucher": "بحث عن سند",
-    "voucherDataLabel": "بيانات السند:",
-    "newVoucher": "سند جديد",
-    "generatedAfterSave": "يُولَّد بعد الحفظ",
-    "dateLabel": "التاريخ:",
-    "loadingCashboxes": "جاري تحميل الصناديق..."
-  },
-  "fields": {
-    "amount": "المبلغ",
-    "currency": "العملة (حسب الصندوق)",
-    "exchangeRate": "سعر الصرف مقابل الدولار",
-    "date": "التاريخ",
-    "cashbox": "الصندوق",
-    "selectCashboxPlaceholder": "— اختر الصندوق —",
-    "noCashboxes": "لا توجد صناديق",
-    "partyKind": "نوع الطرف",
-    "purpose": "غرض العملية",
-    "registeredSupplier": "مورد مسجّل",
-    "registeredCustomer": "عميل مسجّل",
-    "noSelectionPlaceholder": "— بدون اختيار —",
-    "beneficiaryName": "اسم المستفيد",
-    "beneficiaryNameWithFallback": "اسم المستفيد (إذا لم يُختر من القائمة)",
-    "description": "البيان",
-    "descriptionPlaceholder": "شرح السند (اختياري — يُدمج مع الغرض تلقائياً)"
-  },
-  "partyKindOptions": {
-    "supplier": "مورد",
-    "customer": "عميل",
-    "other": "أخرى"
-  },
-  "sections": {
-    "paymentMethod": "طريقة الدفع والصندوق",
-    "beneficiaryAndPurpose": "المستفيد وغرض العملية"
-  },
-  "hints": {
-    "advanceRefund": "رد العربون يقلّل الرصيد الدائن للطرف في كشف الحساب (عميل أو مورد حسب الاختيار).",
-    "compensationCustomer": "صرف تعويض للعميل يزيد مديونيته / يقلّل رصيده الدائن على ذمم العملاء."
-  },
-  "actions": {
-    "saveDraft": "حفظ مسودة",
-    "saveAndRegister": "حفظ وتسجيل في الصندوق"
-  },
-  "toasts": {
-    "draftSaved": "تم حفظ المسودة #{{no}}",
-    "registered": "تم تسجيل السند #{{no}} بنجاح في الصندوق"
-  },
-  "errors": {
-    "noEditPermission": "المسودة {{no}} محفوظة، ولا تملك صلاحية تعديلها. ثبّتها كما حفظتها، أو ابدأ سنداً جديداً.",
-    "loadFailed": "تعذر تحميل الصناديق أو الأطراف",
-    "currencyMismatch": "عملة السند يجب أن تطابق عملة الصندوق المحدد",
-    "invalidRate": "يرجى إدخال سعر صرف صحيح",
-    "saveFailed": "فشل الحفظ",
-    "selectCashboxToConfirm": "الرجاء اختيار صندوقاً للتأكيد",
-    "registerFailed": "فشل التسجيل في الصندوق"
-  },
-  "defaults": {
-    "beneficiary": "مستفيد"
-  },
   "split": {
-    "enableToggle": "تقسيم على أكثر من حساب/وسيلة",
-    "addLineButton": "إضافة وسيلة",
-    "transactionRefPlaceholder": "رقم العملية (اختياري)",
-    "sumLabel": "مجموع البنود",
-    "totalLabel": "إجمالي السند",
-    "sumMismatchHint": "مجموع بنود الدفع يجب أن يساوي إجمالي السند تماماً قبل الحفظ.",
-    "sumMismatchWarning": "مجموع البنود ({{sum}}) لا يساوي إجمالي السند ({{total}})",
-    "noLinesWarning": "أضيفي بنداً واحداً على الأقل عند التقسيم",
-    "incompleteLineWarning": "أكملي الحساب والمبلغ لكل بند قبل الحفظ",
-    "payByCheckToggle": "دفع بشيك مستلَم",
-    "noChecksCashboxHint": "لا توجد خزينة شيكات بعد",
     "chooseCheckPlaceholder": "— اختر الشيك —",
     "checkPicker": {
       "search": "ابحث برقم الشيك أو الاسم أو البنك أو المبلغ",
@@ -82,15 +10,6 @@
       "used": "مختار في بند آخر",
       "loading": "جارٍ البحث…",
       "failed": "تعذّر البحث عن الشيكات"
-    },
-    "chooseCheckWarning": "اختاري الشيك المناسب لكل بند دفع بشيك",
-    "kind": {
-      "CASH": "صندوق نقدي",
-      "BANK": "بنك",
-      "WALLET": "محفظة إلكترونية",
-      "CHECKS": "خزينة شيكات"
     }
-  },
-  "method.cashbox": "من صندوق",
-  "method.check": "بشيك مستلم"
+  }
 }

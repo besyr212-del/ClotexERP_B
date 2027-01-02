@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export type CurrencyConversion = { enabled: boolean; code: string; rate: string };
@@ -24,8 +24,9 @@ export const ConvertCurrencyField: React.FC<{
 }> = ({ amount, currencyCode, rates, value, onChange }) => {
   const { t } = useTranslation('common');
   const options = useMemo(() => [...new Set(['USD', ...rates.map((r) => r.currency_code)])].filter((c) => c !== currencyCode), [rates, currencyCode]);
-  // تغيّرت عملة السند: يُعاد ضبط التحويل.
-  useEffect(() => { if (value.enabled) onChange(NO_CONVERSION); }, [currencyCode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // تغيّرت عملة السند: يُعاد ضبط التحويل. فتح الحقل على تحويل محفوظ (مسودة) لا يمسحه.
+  const lastCurrency = useRef(currencyCode);
+  useEffect(() => { if (lastCurrency.current !== currencyCode && value.enabled) onChange(NO_CONVERSION); lastCurrency.current = currencyCode; }, [currencyCode]); // eslint-disable-line react-hooks/exhaustive-deps
   const rateNum = Number(value.rate);
   const converted = value.enabled && rateNum > 0 ? Math.round(amount * rateNum * 100) / 100 : null;
   return (

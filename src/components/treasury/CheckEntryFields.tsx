@@ -22,8 +22,8 @@ export const emptyCheckDraft = (): CheckDraft => ({ checkNo: '', bankName: '', a
 export const isCheckDraftComplete = (d: CheckDraft | undefined | null): boolean =>
   !!d && !!d.checkNo.trim() && !!d.bankName.trim() && /^\d{4}-\d{2}-\d{2}$/.test(d.dueDate);
 
-/** اختيار صورة الشيك وضغطها قبل الإرسال. */
-export const CheckImageInput: React.FC<{ value: string | null; onChange: (v: string | null) => void }> = ({ value, onChange }) => {
+/** اختيار صورة الشيك (أو إيصال الحوالة) وضغطها قبل الإرسال. savedNote: صورة محفوظة في الخادم تبقى كما هي. */
+export const CheckImageInput: React.FC<{ value: string | null; onChange: (v: string | null) => void; label?: string; compact?: boolean; savedNote?: string }> = ({ value, onChange, label, compact, savedNote }) => {
   const { t } = useTranslation('checksVault');
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -46,9 +46,41 @@ export const CheckImageInput: React.FC<{ value: string | null; onChange: (v: str
     }
   };
 
+  const editor = pending && (
+    <ImageEditorModal
+      title={t('images.previewTitle')}
+      originalSrc={pending}
+      saveLabel={t('images.accept')}
+      maxEdge={1600}
+      quality={0.85}
+      onSave={(r) => {
+        onChange(r.dataUrl);
+        setPending(null);
+      }}
+      onCancel={() => setPending(null)}
+    />
+  );
+
+  if (compact) {
+    const btn = 'inline-flex min-h-11 items-center gap-1.5 rounded-[9px] border border-[#E5E3EB] bg-white px-3 text-sm font-bold text-[#242333] hover:border-[#B9A9DC] disabled:opacity-50';
+    return (
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={ref} type="file" accept="image/*" className="hidden" aria-label={label} onChange={(e) => void pick(e.target.files?.[0])} />
+          {value && <img src={value} alt={label ?? ''} className="h-11 w-16 rounded-lg border border-[#E5E3EB] object-cover" />}
+          <button type="button" disabled={busy} onClick={() => ref.current?.click()} className={btn}><ImagePlus className="h-4 w-4" />{busy ? t('form.imageBusy') : value || savedNote ? t('form.imageChange') : label}</button>
+          {!value && savedNote && <span className="text-sm font-bold text-[#12613C]" data-testid="saved-image">{savedNote}</span>}
+          {(value || savedNote) && <button type="button" onClick={() => onChange(null)} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm font-bold text-rose-700"><Trash2 className="h-4 w-4" />{t('form.imageRemove')}</button>}
+        </div>
+        {error && <p role="alert" className="mt-1 text-[13px] font-bold text-rose-700">{error}</p>}
+        {editor}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1">
-      <label className="text-sm text-slate-700">{t('form.image')}</label>
+      <label className="text-sm text-slate-700">{label ?? t('form.image')}</label>
       <div className="flex items-center gap-3">
         {value ? (
           <img src={value} alt="" className="h-16 w-24 rounded-lg border border-slate-200 object-cover" />
@@ -77,20 +109,7 @@ export const CheckImageInput: React.FC<{ value: string | null; onChange: (v: str
       </div>
       <p className="text-[11px] text-slate-500">{t('form.imageOptional')}</p>
       {error && <p className="text-xs text-rose-600">{error}</p>}
-      {pending && (
-        <ImageEditorModal
-          title={t('images.previewTitle')}
-          originalSrc={pending}
-          saveLabel={t('images.accept')}
-          maxEdge={1600}
-          quality={0.85}
-          onSave={(r) => {
-            onChange(r.dataUrl);
-            setPending(null);
-          }}
-          onCancel={() => setPending(null)}
-        />
-      )}
+      {editor}
     </div>
   );
 };

@@ -99,6 +99,9 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
     await bond.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'إلغاء المسودة'));
     await shot(bond, 'bond');
     await bond.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'إلغاء المسودة')!.click());
+    await bond.waitForSelector('[data-testid="voucher-cancel-reason"]');
+    await bond.type('[data-testid="voucher-cancel-reason"]', 'تجربة إلغاء');
+    await bond.click('[data-testid="voucher-cancel-confirm"]');
     await bond.waitForFunction(() => ![...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'إلغاء المسودة'));
     await bond.close();
     assert.equal((await q('SELECT status FROM vouchers WHERE id=$1', [vid]))[0].status, 'CANCELLED');

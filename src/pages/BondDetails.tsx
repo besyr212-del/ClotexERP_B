@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, ArrowDownRight, ArrowUpRight, Loader2, Printer } from 'lucide-react';
 import { ApiRequestError } from '../lib/api/client';
-import { cancelVoucher, confirmVoucher, getVoucher, type VoucherRow } from '../lib/api/vouchersApi';
+import { confirmVoucher, getVoucher, type VoucherRow } from '../lib/api/vouchersApi';
 import { useToast } from '../components/NonBlockingToast';
 import { VoucherPrintModal } from '../components/VoucherPrintModal';
 import { TelegramSendButton } from '../components/telegram/TelegramSendButton';
@@ -13,6 +13,9 @@ import { sendTelegramVoucherFromRow } from '../lib/telegramVoucher';
 import { voucherPurposeAr } from '../lib/voucherPurpose';
 import { AuditTrailModal } from '../components/accounts/AuditTrailModal';
 import { cashboxNameText } from '../lib/serverTextTr';
+import { VoucherCancelDialog } from '../components/vouchers/VoucherCancelDialog';
+import { usePermissions } from '../hooks/usePermissions';
+import { canMatrix } from '../lib/api/checkImagesApi';
 
 function typeLabel(t: ReturnType<typeof useTranslation>['t'], voucherType: string) {
   return voucherType === 'RECEIPT' ? t('type.receipt') : t('type.payment');
@@ -47,7 +50,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
   const [bond, setBond] = useState<VoucherRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [advanceBlockNotice, setAdvanceBlockNotice] = useState(false);
+  const [dialog, setDialog] = useState<'cancel' | 'correct' | null>(null);
   const [busy, setBusy] = useState(false);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [telegramBusy, setTelegramBusy] = useState(false);
@@ -56,7 +59,6 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     if (!id) return;
     setLoading(true);
     setError(null);
-    setAdvanceBlockNotice(false);
     try {
       const res = await getVoucher(id);
       setBond(res.data);
@@ -87,30 +89,6 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
     }
   };
 
-  const doCancel = async () => {
-    if (!bond) return;
-    if (
-      !window.confirm(
-        t(bond.status === 'DRAFT' ? 'confirmDialog.cancelDraftMessage' : 'confirmDialog.cancelMessage', { voucherNo: bond.voucher_no }),
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await cancelVoucher(bond.id);
-      showToast({ type: 'success', message: t('toast.cancelSuccess') });
-      await load();
-    } catch (e) {
-      if (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || (e instanceof ApiRequestError && e.statusCode === 409)) {
-        setAdvanceBlockNotice(bond.reference_document_type === 'EMPLOYEE_ADVANCE');
-      }
-      showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('toast.cancelError') });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleSendTelegram = async () => {
     if (!bond) return;
     setTelegramBusy(true);
@@ -126,6 +104,13 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
       setTelegramBusy(false);
     }
   };
+
+  const { user } = usePermissions();
+  /** السلفة والعهدة لكل منهما شاشته، وطرف لا تعرفه شاشة السند لا يُصحَّح منها. */
+  const correctable = bond?.status === 'CONFIRMED' && !['EMPLOYEE_ADVANCE', 'CUSTODY'].includes(bond.reference_document_type ?? '') && bond.party_type !== 'EMPLOYEE'
+    && canMatrix(user, 'treasury.vouchers', 'delete') && canMatrix(user, 'treasury.vouchers', 'create');
+  /** شيك سند القبض الملغى يبقى رقمه محجوزاً، فلا يكتمل تصحيحه. */
+  const receiptCheck = bond?.voucher_type === 'RECEIPT' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK'));
 
   /** شيك سند القبض يُنشأ سجله عند الترحيل: قبله بياناته في السطر نفسه وبلا حالة. */
   const checks = (bond?.lines ?? []).filter((l) => l.payment_method === 'CHECK').map((l) => ({
@@ -216,11 +201,15 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                   {t('header.confirm')}
                 </button>
               )}
+              {correctable && !receiptCheck && (
+                <button type="button" disabled={busy} onClick={() => setDialog('correct')} data-testid="voucher-correct" className="px-3 py-2 rounded-lg bg-white border border-[#54349A] text-[#54349A] text-sm font-semibold hover:bg-[#F1EDFA] disabled:opacity-60">{t('correction.correct')}</button>
+              )}
               {(bond.status === 'CONFIRMED' || bond.status === 'DRAFT') && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void doCancel()}
+                  data-testid="voucher-cancel-open"
+                  onClick={() => setDialog('cancel')}
                   className="px-3 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
                 >
                   {t(bond.status === 'DRAFT' ? 'header.cancelDraft' : 'header.cancel')}
@@ -229,7 +218,14 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
             </div>
           </div>
 
-          {bond.status === 'CONFIRMED' && (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || advanceBlockNotice) && (
+          {correctable && receiptCheck && <p data-testid="voucher-correct-unavailable" className="mx-6 mt-4 text-sm text-slate-600">{t('correction.correctReceiptCheck')}</p>}
+          {([['correctsLink', bond.corrects_voucher_id, bond.corrects_voucher_no], ['correctedByLink', bond.corrected_by_voucher_id, bond.corrected_by_voucher_no]] as const).map(([key, linkId, no]) => linkId && (
+            <p key={key} data-testid={`voucher-${key}`} className="mx-6 mt-4 rounded-xl border border-[#DDD3F1] bg-[#F1EDFA] px-4 py-3 text-sm font-semibold text-[#242333]">
+              {t(`correction.${key}`)} <Link to={`/bonds/records/${linkId}`} onClick={() => onClose?.()} className="font-bold text-[#54349A] hover:underline"><bdi dir="ltr">{no}</bdi></Link>
+            </p>
+          ))}
+
+          {bond.status === 'CONFIRMED' && bond.reference_document_type === 'EMPLOYEE_ADVANCE' && (
             <div
               className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"
               data-testid="employee-advance-cancel-block"
@@ -361,6 +357,14 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
         </div>
       )}
 
+      {bond && dialog && (
+        <VoucherCancelDialog voucher={bond} correcting={dialog === 'correct'} onClose={() => setDialog(null)} onDone={() => {
+          const correcting = dialog === 'correct';
+          setDialog(null);
+          showToast({ type: 'success', message: t('toast.cancelSuccess') });
+          if (correcting) { onClose?.(); navigate(`${bond.voucher_type === 'PAYMENT' ? '/bonds/payment' : '/bonds/collection'}?correct=${bond.id}`); } else void load();
+        }} />
+      )}
       <VoucherPrintModal
         isOpen={printModalOpen}
         voucher={bond}

@@ -58,7 +58,6 @@ import arOrderWorkflow from '../locales/ar/orderWorkflow.json';
 import arTreasuryMain from '../locales/ar/treasuryMain.json';
 import arTreasurySettings from '../locales/ar/treasurySettings.json';
 import arPaymentBonds from '../locales/ar/paymentBonds.json';
-import arCollectionBonds from '../locales/ar/collectionBonds.json';
 import arVoucherForm from '../locales/ar/voucherForm.json';
 import arSafes from '../locales/ar/safes.json';
 import arChecksVault from '../locales/ar/checksVault.json';
@@ -141,7 +140,6 @@ import trOrderWorkflow from '../locales/tr/orderWorkflow.json';
 import trTreasuryMain from '../locales/tr/treasuryMain.json';
 import trTreasurySettings from '../locales/tr/treasurySettings.json';
 import trPaymentBonds from '../locales/tr/paymentBonds.json';
-import trCollectionBonds from '../locales/tr/collectionBonds.json';
 import trVoucherForm from '../locales/tr/voucherForm.json';
 import trSafes from '../locales/tr/safes.json';
 import trChecksVault from '../locales/tr/checksVault.json';
@@ -232,7 +230,6 @@ void i18n.use(initReactI18next).init({
       treasuryMain: arTreasuryMain,
       treasurySettings: arTreasurySettings,
       paymentBonds: arPaymentBonds,
-      collectionBonds: arCollectionBonds,
       voucherForm: arVoucherForm,
       safes: arSafes,
       checksVault: arChecksVault,
@@ -317,7 +314,6 @@ void i18n.use(initReactI18next).init({
       treasuryMain: trTreasuryMain,
       treasurySettings: trTreasurySettings,
       paymentBonds: trPaymentBonds,
-      collectionBonds: trCollectionBonds,
       voucherForm: trVoucherForm,
       safes: trSafes,
       checksVault: trChecksVault,
@@ -347,7 +343,7 @@ void i18n.use(initReactI18next).init({
   lng: initialLanguage,
   fallbackLng: DEFAULT_LANGUAGE,
   defaultNS: 'common',
-  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'appearance', 'customerStatement', 'supplierStatement', 'statements', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'stocktake', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'collectionBonds', 'voucherForm', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'partyBalances', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut', 'stockCut', 'inspection', 'rollsReport'],
+  ns: ['common', 'dashboard', 'login', 'nav', 'invoices', 'terminology', 'inventory', 'settings', 'customers', 'createItem', 'returns', 'reservationForm', 'rollEntry', 'salesList', 'workspace', 'appearance', 'customerStatement', 'supplierStatement', 'statements', 'purchaseImport', 'stockImport', 'stickerPrinting', 'externalJobs', 'suppliers', 'partiesLog', 'customerStatementImportModal', 'customerLegacyStatement', 'fabricMasterData', 'rollDetails', 'transfers', 'stocktake', 'inventorySettings', 'warehouses', 'printJobs', 'yarnManagement', 'categories', 'createRoll', 'customStickerPrinting', 'depreciation', 'bulkPricing', 'cartelaLabels', 'exchangeInvoices', 'invoiceStatement', 'customerOrdersPage', 'orderFormModal', 'treasuryMain', 'treasurySettings', 'paymentBonds', 'voucherForm', 'safes', 'checksVault', 'treasuryLog', 'bondRecords', 'bondDetails', 'expenses', 'profitDetails', 'payrollSalaryLog', 'salaries', 'hrEmployees', 'hrAttendance', 'hrHub', 'cartelaCustody', 'warehouseZones', 'reportsMain', 'reportsCenter', 'journal', 'accounting', 'partners', 'manufacturing', 'importBatches', 'documentFileNames', 'labelCard', 'materialInquiry', 'intakeOperations', 'partyBalances', 'inventoryMovementsLog', 'externalJobMatching', 'rollCut', 'stockCut', 'inspection', 'rollsReport'],
   interpolation: {
     escapeValue: false,
   },
