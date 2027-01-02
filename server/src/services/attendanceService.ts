@@ -699,7 +699,8 @@ export async function setAttendanceStatus(
   if (!isWithinService(input.date, emp.rows[0].hire_date, emp.rows[0].termination_date)) {
     fail('هذا التاريخ خارج مدة خدمة الموظف (قبل التعيين أو بعد انتهاء الخدمة)', 'VALIDATION');
   }
-  const approvalError = validateLeaveApproval({ statusCode: input.statusCode, date: input.date, approvedBy: input.approvedBy, approvedOn: input.approvedOn });
+  // موافقة من حساب المدير على طلب إجازة تُقبل لليوم نفسه وبعده. التسجيل المباشر يبقى بشرط اليوم السابق.
+  const approvalError = input.leaveRequestId ? null : validateLeaveApproval({ statusCode: input.statusCode, date: input.date, approvedBy: input.approvedBy, approvedOn: input.approvedOn });
   if (approvalError) fail(approvalError, 'VALIDATION');
   const hire = emp.rows[0].hire_date?.slice(0, 10);
   const usableFrom = input.statusCode === 'ANNUAL' && hire && hire >= '1990-01-01'

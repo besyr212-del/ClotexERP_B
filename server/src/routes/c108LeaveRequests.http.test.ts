@@ -34,7 +34,7 @@ test('C-108: طلب الإجازة وموافقة المدير وإلغاؤها'
     assert.equal(p.balances.reduce((s: number, b: any) => s + b.taken, 0), 7);
     for (const b of p.balances) assert.equal(b.after, b.before - b.taken);
     assert.equal(p.shortage, false);
-    assert.equal(p.approveBy, add(sat, -1));
+    assert.equal(p.afterDate, false);
 
     await boss.refused('POST', API, body, 403); // الموافق لا يقدّم بلا صلاحية الإدارة
     const r = await clerk.call('POST', API, body);
@@ -116,7 +116,39 @@ test('C-108: طلب الإجازة وموافقة المدير وإلغاؤها'
     const today = todayYmd();
     const e2 = await eg.employee({ hireDate: '2020-01-01' });
     let work = today; while (new Date(work).getUTCDay() === 5) work = add(work, -1);
-    assert.match(await clerk.refused('POST', API, { ...body, employeeId: e2.id, from: work, to: work }), /تسبق موعد الإجازة/);
+    // اليوم نفسه (أو آخر يوم عمل): تُقبل بموافقة المدير وبتاريخها الحقيقي. والتسجيل المباشر يبقى مرفوضاً.
+    assert.match(await clerk.refused('PUT', '/api/attendance/status', { employeeId: e2.id, date: work, statusCode: 'ANNUAL', approvedBy: 'مدير', approvedOn: today }), /تسبق موعد الإجازة/);
+    const sameDay = await clerk.call('POST', API, { ...body, employeeId: e2.id, from: work, to: work });
+    assert.equal(sameDay.impact.afterDate, true);
+    assert.equal((await boss.call('GET', `${API}?status=PENDING&employeeId=${e2.id}`)).rows[0].afterDate, true);
+    await clerk.refused('POST', `${API}/${sameDay.id}/approve`, {}, 403);
+    await boss.call('POST', `${API}/${sameDay.id}/approve`, {});
+    const wrote = await day(work, e2.id);
+    assert.deepEqual([wrote.status_code, wrote.leave_approved_by, wrote.leave_approved_on], ['ANNUAL', 'boss', today]);
+
+    // غياب مسجل الشهر الماضي ثم إجازة: خصمه يسقط، والعدّ التصاعدي للغياب الثاني يُعاد. والإلغاء يرجع الغياب.
+    const prev = add(`${today.slice(0, 7)}-01`, -1).slice(0, 7);
+    const [abs1, abs2] = [10, 11, 12, 13].map((n) => `${prev}-${n}`).filter((d) => new Date(d).getUTCDay() !== 5) as [string, string];
+    const e3 = await eg.employee({ hireDate: '2020-01-01' });
+    for (const d of [abs1, abs2]) await clerk.call('PUT', '/api/attendance/status', { employeeId: e3.id, date: d, statusCode: 'UNAUTH_ABSENCE' });
+    const { computeMonthDetail } = await import('../services/hr/hrReportService.js');
+    const absence = async () => (await computeMonthDetail(hr.client as never, eg.co, e3.id, Number(prev.slice(0, 4)), Number(prev.slice(5))))!.absence;
+    const balance = async () => (await clerk.call('POST', `${API}/preview`, { ...body, employeeId: e3.id, from: abs2, to: abs2 })).balances[0].before;
+    const [two, had] = [await absence(), await balance()];
+    assert.deepEqual(two.dates, [abs1, abs2]);
+    const retro = await clerk.call('POST', API, { ...body, employeeId: e3.id, from: abs1, to: abs1 });
+    assert.equal((await boss.raw('POST', `${API}/${retro.id}/approve`, {})).json().code, 'DAYS_RECORDED');
+    await boss.call('POST', `${API}/${retro.id}/approve`, { confirmedDates: [abs1] });
+    const one = await absence();
+    assert.deepEqual(one.dates, [abs2]);
+    assert.equal(one.wageDeduction * 2, two.wageDeduction);
+    assert.ok(one.penaltyDeduction <= two.penaltyDeduction / 2, 'الغياب الثاني صار الأول');
+    assert.equal(await balance(), had - 1);
+    await boss.call('POST', `${API}/${retro.id}/revoke/approve`, { reason: 'خطأ بالطلب' });
+    assert.deepEqual(await absence(), two);
+    assert.equal(await balance(), had);
+    await q("INSERT INTO monthly_attendance_reviews(company_id,employee_id,period_year,period_month,status) VALUES ($1,$2,$3,$4,'APPROVED')", [eg.co, e3.id, Number(prev.slice(0, 4)), Number(prev.slice(5))]);
+    assert.match(await clerk.refused('POST', API, { ...body, employeeId: e3.id, from: abs1, to: abs1 }), /معتمد/);
     await clerk.refused('POST', API, { ...body, employeeId: e2.id, from: fri, to: fri });
     await clerk.refused('POST', API, { ...body, employeeId: e2.id, from: sat, to: add(sat, 62) });
     await clerk.refused('POST', API, { ...body, employeeId: e2.id, from: sat, to: add(sat, -1) });

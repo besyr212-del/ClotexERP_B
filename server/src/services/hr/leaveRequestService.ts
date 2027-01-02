@@ -5,7 +5,7 @@ import { insertAuditLog } from '../auditLogService.js';
 import { nativeLedgerCurrency } from '../nativeLedgerPolicy.js';
 import { computeAnnualLeaveBalance } from './leaveBalance.js';
 import { computeEmployeeLeaveSummary } from './leaveBalanceImport.js';
-import { LEAVE_REQUIRING_APPROVAL, leaveNeedsApproval, validateLeaveApproval } from './leaveApproval.js';
+import { LEAVE_REQUIRING_APPROVAL, leaveNeedsApproval } from './leaveApproval.js';
 import { isWithinService } from './servicePeriod.js';
 import { isSalaryPaid, recomputeLate } from './shiftRules.js';
 import { sqlIsWeeklyRest } from './weeklyRest.js';
@@ -37,9 +37,8 @@ export type LeaveImpact = {
   shortage: boolean;
   /** تاريخ إتاحة السنوية إذا كان في الفترة يوم قبله. */
   annualUsableFrom: string | null;
-  /** آخر يوم تصح فيه الموافقة، أو null للأنواع بلا شرط. */
-  approveBy: string | null;
-  approvalMissed: boolean;
+  /** نوع يُخطط له (سنوية، بإذن، زواج) وأول أيامه اليوم أو قبله. للعرض فقط: يُقبل بموافقة المدير (جواب موارد مصر 2027-01-02). */
+  afterDate: boolean;
 };
 
 async function assertEgypt(db: Db, companyId: string) {
@@ -83,13 +82,12 @@ export async function leaveImpact(db: Db, companyId: string, input: LeaveInput):
   const usable = input.leaveType === 'ANNUAL' && hire && hire >= '1990-01-01'
     ? computeAnnualLeaveBalance({ hireDate: hire, year: Number(input.from.slice(0, 4)) }).usableFrom : null;
   const first = work[0]!.date;
-  const approveBy = leaveNeedsApproval(input.leaveType) ? new Date(Date.parse(`${first}T00:00:00Z`) - 86400000).toISOString().slice(0, 10) : null;
   return {
     days: work.map((r) => r.date), restDays: rows.filter(off).map((r) => r.date),
     recordedDays: work.filter((r) => r.check_in || r.check_out || r.status_code).map((r) => ({ date: r.date, checkIn: r.check_in, checkOut: r.check_out, statusCode: r.status_code })),
     balances, shortage: balances.some((b) => b.taken > 0 && b.after < 0),
     annualUsableFrom: usable && first < usable ? usable : null,
-    approveBy, approvalMissed: approveBy != null && todayYmd() > approveBy,
+    afterDate: leaveNeedsApproval(input.leaveType) && first <= todayYmd(),
   };
 }
 
@@ -122,9 +120,6 @@ export async function createLeaveRequest(db: PoolClient, companyId: string, user
   await assertEgypt(db, companyId);
   await loadEmployee(db, companyId, input.employeeId, true); // القفل يمنع طلبين متداخلين معاً
   const impact = await leaveImpact(db, companyId, input);
-  // السبب يظهر وقت الطلب: هذا الطلب لا يمكن أن يُوافق عليه أبداً.
-  const late = validateLeaveApproval({ statusCode: input.leaveType, date: impact.days[0]!, approvedBy: '-', approvedOn: todayYmd() });
-  if (late) fail(`يوم ${dmy(impact.days[0]!)}: ${late}`);
   await assertMonthsOpen(db, companyId, input.employeeId, impact.days);
   await assertNoOverlap(db, companyId, input, null);
   const id = (await db.query(
@@ -160,8 +155,6 @@ export async function approveLeaveRequest(
   const impact = await leaveImpact(db, companyId, input);
   const approvedBy = (await db.query(`SELECT COALESCE(NULLIF(TRIM(full_name), ''), username) AS n FROM users WHERE id=$1`, [userId])).rows[0]?.n as string;
   const approvedOn = todayYmd();
-  const late = validateLeaveApproval({ statusCode: r.leave_type, date: impact.days[0]!, approvedBy, approvedOn });
-  if (late) fail(`فات موعد الموافقة. يوم ${dmy(impact.days[0]!)}: ${late}`);
   await assertMonthsOpen(db, companyId, r.employee_id, impact.days);
   await assertNoOverlap(db, companyId, input, id);
   const unconfirmed = impact.recordedDays.filter((d) => !(opts.confirmedDates ?? []).includes(d.date));
@@ -192,7 +185,7 @@ export async function approveLeaveRequest(
   }
   await db.query(`UPDATE hr_leave_requests SET status='APPROVED', decided_by_user_id=$3, decided_at=now(), override_reason=$4 WHERE id=$1 AND company_id=$2`, [id, companyId, userId, exceptions.length ? why : null]);
   await insertAuditLog(db, { companyId, userId, action: 'LEAVE_REQUEST_APPROVED', entityType: 'payroll_employee', entityId: r.employee_id,
-    details: { requestId: id, leaveType: r.leave_type, from: r.f, to: r.t, days: impact.days.length, balances: impact.balances, overwritten: impact.recordedDays, ...(exceptions.length ? { exceptions, overrideReason: why } : {}) } });
+    details: { requestId: id, leaveType: r.leave_type, from: r.f, to: r.t, days: impact.days.length, balances: impact.balances, overwritten: impact.recordedDays, afterDate: impact.afterDate, ...(exceptions.length ? { exceptions, overrideReason: why } : {}) } });
   return { id, days: impact.days.length };
 }
 
@@ -263,8 +256,8 @@ export type LeaveRequestListRow = {
   id: string; employeeId: string; employeeCode: string; employeeName: string; department: string | null; leaveType: LeaveRequestType; from: string; to: string; reason: string | null; status: string;
   requestedById: string | null; requestedBy: string | null; requestedAt: string; decidedBy: string | null; decidedAt: string | null; rejectReason: string | null; overrideReason: string | null;
   cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
-  /** ينتظر، وفات موعد الموافقة عليه: لا يبقى إلا الرفض أو الإلغاء. */
-  approvalMissed: boolean;
+  /** ينتظر، وأول أيامه اليوم أو قبله: «بعد موعدها»، ويبقى قابلاً للموافقة. */
+  afterDate: boolean;
 };
 export const leaveRequestsEnabled = async (db: Db, companyId: string) => (await nativeLedgerCurrency(db as never, companyId)) != null;
 
@@ -276,7 +269,7 @@ export async function listLeaveRequests(
   const r = await db.query(
     `SELECT q.*, e.employee_code, e.full_name, e.department, q.date_from::text AS f, q.date_to::text AS t, q.requested_at::text AS req_at, q.decided_at::text AS dec_at, q.cancelled_at::text AS can_at,
             COALESCE(ur.full_name, ur.username) AS req_by, COALESCE(ud.full_name, ud.username) AS dec_by, COALESCE(uc.full_name, uc.username) AS can_by, count(*) OVER ()::int AS total,
-            (q.status='PENDING' AND q.leave_type = ANY($7::text[]) AND (SELECT min(x.d)::date FROM generate_series(q.date_from, q.date_to, interval '1 day') AS x(d) WHERE NOT COALESCE(${sqlIsWeeklyRest('x.d')}, false)) <= $8::date) AS missed
+            (q.status='PENDING' AND q.leave_type = ANY($7::text[]) AND (SELECT min(x.d)::date FROM generate_series(q.date_from, q.date_to, interval '1 day') AS x(d) WHERE NOT COALESCE(${sqlIsWeeklyRest('x.d')}, false)) <= $8::date) AS after_date
        FROM hr_leave_requests q JOIN payroll_employees e ON e.id=q.employee_id AND e.company_id=q.company_id
        LEFT JOIN users ur ON ur.id=q.requested_by_user_id LEFT JOIN users ud ON ud.id=q.decided_by_user_id LEFT JOIN users uc ON uc.id=q.cancelled_by_user_id
       WHERE q.company_id=$1 AND ($2::text IS NULL OR q.status=$2) AND ($3::uuid IS NULL OR q.employee_id=$3)
@@ -288,7 +281,7 @@ export async function listLeaveRequests(
     rows: r.rows.map((x) => ({
       id: x.id, employeeId: x.employee_id, employeeCode: x.employee_code, employeeName: x.full_name, department: x.department, leaveType: x.leave_type, from: x.f, to: x.t, reason: x.reason, status: x.status,
       requestedById: x.requested_by_user_id, requestedBy: x.req_by, requestedAt: x.req_at, decidedBy: x.dec_by, decidedAt: x.dec_at, rejectReason: x.reject_reason, overrideReason: x.override_reason,
-      cancelledBy: x.can_by, cancelledAt: x.can_at, cancelReason: x.cancel_reason, approvalMissed: x.missed === true,
+      cancelledBy: x.can_by, cancelledAt: x.can_at, cancelReason: x.cancel_reason, afterDate: x.after_date === true,
     })),
   };
 }

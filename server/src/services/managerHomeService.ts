@@ -30,7 +30,7 @@ export interface ManagerDecision {
   pricingKind?: PricingQueueItem['kind'];
   amount?: number;
   currency?: string;
-  leave?: { type: string; from: string; to: string; approvalMissed: boolean };
+  leave?: { type: string; from: string; to: string; afterDate: boolean };
 }
 
 const WRITES = (u: JwtPayload) => u.role !== 'viewer' || Boolean(u.customPerms);
@@ -67,8 +67,8 @@ export async function pendingAdvancesFor(db: Db, u: JwtPayload, withReview = fal
 export async function pendingLeavesFor(db: Db, u: JwtPayload): Promise<ManagerDecision[]> {
   if (!canApproveLeaves(u)) return [];
   return (await listLeaveRequests(db, u.companyId, { status: 'PENDING', limit: null })).rows.filter((r) => r.requestedById !== u.sub).map((r) => ({
-    kind: 'LEAVE_REQUEST', id: r.id, no: '', party: r.employeeName, detail: r.reason, by: r.requestedBy, at: r.requestedAt, href: `/hr/attendance?leaveRequest=${r.id}`, quickApprove: !r.approvalMissed,
-    leave: { type: r.leaveType, from: r.from, to: r.to, approvalMissed: r.approvalMissed } }));
+    kind: 'LEAVE_REQUEST', id: r.id, no: '', party: r.employeeName, detail: r.reason, by: r.requestedBy, at: r.requestedAt, href: `/hr/attendance?leaveRequest=${r.id}`, quickApprove: true,
+    leave: { type: r.leaveType, from: r.from, to: r.to, afterDate: r.afterDate } }));
 }
 
 /** كل القرارات بلا حد، الأقدم أولاً. */
