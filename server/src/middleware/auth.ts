@@ -183,6 +183,7 @@ export async function authenticateRequest(request: FastifyRequest, reply: Fastif
         || rawRouteUrl === '/api/auth/change-password'
         || rawRouteUrl === '/api/users/me/preferences'
         || rawRouteUrl === '/api/preferences'
+        || rawRouteUrl === '/api/dashboard-layout/ui/:screen' // C-107: اختيار شكل الشاشة لنفسه
         || (rawRouteUrl === '/api/edit-requests' && reqMethod === 'POST');
       let grantOk = false;
       const grantHeader = String(request.headers['x-edit-request'] ?? '').trim();

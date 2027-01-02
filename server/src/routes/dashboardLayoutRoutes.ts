@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
+import { UI_SCREENS, getUiLayouts, saveUiLayout } from '../services/uiLayoutService.js';
 
 /** معرّفات مؤشرات اللوحة المعروفة (القائمة المرجعية الوحيدة؛ الواجهة تعرّف شكل كل مؤشر وصلاحيته). */
 export const DASHBOARD_WIDGET_IDS = [
@@ -31,6 +32,15 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async (app) => {
     await getPool().query(
       `INSERT INTO user_dashboard_layout(user_id,company_id,widgets) VALUES ($1,$2,$3::jsonb)
        ON CONFLICT (user_id) DO UPDATE SET widgets=EXCLUDED.widgets, updated_at=now()`, [sub, companyId, JSON.stringify(b.data.widgets)]);
+    return reply.send({ ok: true });
+  });
+  // C-107: الشكل الجديد أو القديم لكل شاشة. بلا معرّف مستخدم في الطلب: كل واحد يقرأ ويكتب اختياره هو.
+  app.get('/ui', { preHandler: authenticateRequest }, async (req, reply) => reply.send({ ok: true, data: await getUiLayouts(getPool(), req.user!.sub) }));
+  app.put('/ui/:screen', { preHandler: authenticateRequest }, async (req, reply) => {
+    const screen = z.enum(UI_SCREENS).safeParse((req.params as { screen: string }).screen);
+    const body = z.object({ layout: z.enum(['new', 'old']) }).strict().safeParse(req.body);
+    if (!screen.success || !body.success) return sendError(reply, 400, 'اختيار الشكل غير صالح', 'VALIDATION');
+    await saveUiLayout(getPool(), req.user!.sub, screen.data, body.data.layout);
     return reply.send({ ok: true });
   });
   app.post('/reset', { preHandler: authenticateRequest }, async (req, reply) => {
