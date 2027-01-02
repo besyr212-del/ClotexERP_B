@@ -287,6 +287,18 @@ describe('قواعد رواتب مصر على الخادم', { skip: LOCAL_TESTS
     assert.match(await br.admin.refused('PUT', `${A}/day-shift`, { recordIds: [(await rec(a.id, '2026-11-02')).id], shiftTypeId: ids['EG-1'] }), /مدفوع/);
     assert.match(await br.admin.refused('PUT', `${A}/${(await rec(a.id, '2026-11-02')).id}`, { checkInTime: '09:00' }), /مدفوع/);
 
+    assert.match(await br.admin.refused('PUT', `${A}/status`, { employeeId: a.id, date: '2026-11-05', statusCode: 'UNAUTH_ABSENCE' }), /مدفوع/);
+    const again = await importDays(br, [day('S1', '2026-11-04', '08:00', '16:30'), day('S1', '2026-12-04', '08:00', '16:30')]);
+    assert.deepEqual([again.paidSkipped, again.imported], [1, 1]);
+    // تغيير راحة الفرع بعد مسير مدفوع لا يفتح دفعة فردية فوقه
+    await br.admin.call('PUT', '/api/payroll/leave-ledger/weekly-rest', { defaultDay: 0 });
+    assert.match(await br.admin.refused('POST', `${P}/employees/${b.id}/pay-salary`, { cashboxId: box, period: '2026-11', amount: 10 }), /المدفوع/);
+    await br.admin.call('PUT', '/api/payroll/leave-ledger/weekly-rest', { defaultDay: 5 });
+    // الأسبوعي: مسير أسبوعه الأول لا يقفل باقي شهره
+    assert.equal((await importDays(br, [day('S3', '2026-11-25', '08:20', '16:30')])).imported, 1);
+    await br.admin.call('PUT', `${A}/${(await rec(w.id, '2026-11-25')).id}`, { checkInTime: '08:30' });
+    assert.equal((await rec(w.id, '2026-11-25')).late, 30);
+
     // ٨) أيام بدها قرار تظهر قبل التأكيد وقبل الاعتماد
     await importDays(br, [day('S2', '2026-12-03', '15:40', '23:30')]);
     const dec = await br.admin.call('POST', `${P}/runs`, { periodMonth: 12, periodYear: 2026, lines: [{ employeeId: b.id, baseSalary: 1 }] });
@@ -367,6 +379,9 @@ describe('قواعد رواتب مصر على الخادم', { skip: LOCAL_TESTS
     assert.match(await br.admin.refused('POST', `${P}/trial/close`, { year: 2027, month: 2 }), /مرة واحدة/);
     assert.equal((await compare()).rows[0].clotexNet, 900, 'صافي الشهر المقفل لا يتغير بعد قفله');
     assert.match(await br.admin.refused('POST', ...pay(e.id, '2027-04'), 409), /2027-03/);
+    const open = await br.admin.call('POST', `${P}/employees/${e.id}/advance`, { amount: 10, advanceDate: '2027-03-20' });
+    assert.match(await br.admin.refused('PUT', `${P}/advances/${open.id}/installments`, { installments: [{ month: 2, year: 2027, amount: 10 }] }), /مقفل/);
+    await br.admin.call('POST', `${P}/advances/${open.id}/cancel-trial`, {});
     // سلفة بتاريخ الشهر المقفل، أو أول قسط فيه: مرفوضة
     assert.match(await br.admin.refused('POST', `${P}/employees/${e.id}/advance`, { amount: 10, advanceDate: '2027-02-20' }), /مقفل/);
     assert.match(await br.admin.refused('POST', `${P}/employees/${e.id}/advance`, { amount: 10, advanceDate: '2027-03-20', installmentStartMonth: 2, installmentStartYear: 2027 }), /مقفل/);

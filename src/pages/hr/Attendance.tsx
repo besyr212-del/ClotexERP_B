@@ -161,6 +161,7 @@ function ImportModal({
               </div>
               {result.protectedSkipped > 0 && <div>{t('modal.protectedSkipped', { count: result.protectedSkipped })}</div>}
               {(result.incompleteKept ?? 0) > 0 && <div>{t('modal.incompleteKept', { count: result.incompleteKept })}</div>}
+              {(result.paidSkipped ?? 0) > 0 && <div className="text-amber-800">{t('modal.paidSkipped', { count: result.paidSkipped })}</div>}
               {result.unmatched.length > 0 && (
                 <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs font-normal text-amber-800">
                   <div className="font-bold">{t('modal.unmatchedTitle', { count: result.unmatched.length })}</div>

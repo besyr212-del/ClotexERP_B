@@ -38,6 +38,7 @@ export interface AttendanceImportResultDto {
   updated: number;
   protectedSkipped: number;
   incompleteKept?: number;
+  paidSkipped?: number;
   unmatched: Array<{ fingerprintCode: string; nameInFile: string; count: number }>;
 }
 

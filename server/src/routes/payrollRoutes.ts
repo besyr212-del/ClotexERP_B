@@ -894,8 +894,8 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
       if (rulesFor(summary.settings, periodYear, periodMonth).server && (await isServerPaid(client, companyId, id))) {
         const inRun = await client.query<{ payroll_no: string }>(
           `SELECT r.payroll_no FROM payroll_runs r JOIN payroll_run_lines l ON l.payroll_run_id = r.id AND l.company_id = r.company_id
-            WHERE r.company_id=$1 AND l.employee_id=$2 AND r.period_year=$3 AND r.period_month=$4 AND r.status='CONFIRMED' LIMIT 1`, [companyId, id, periodYear, periodMonth]);
-        if (inRun.rows.length) throw Object.assign(new Error(`راتب هذا الشهر في المسير المؤكد ${inRun.rows[0].payroll_no}. ادفعه من المسير`), { code: 'VALIDATION' });
+            WHERE r.company_id=$1 AND l.employee_id=$2 AND r.period_year=$3 AND r.period_month=$4 AND (r.status='CONFIRMED' OR (r.status='PAID' AND r.payroll_no NOT LIKE 'PR-EMP-%')) LIMIT 1`, [companyId, id, periodYear, periodMonth]);
+        if (inRun.rows.length) throw Object.assign(new Error(`راتب هذا الشهر في المسير ${inRun.rows[0].payroll_no} المؤكد أو المدفوع، فلا يُدفع من هنا`), { code: 'VALIDATION' });
       }
       const shouldSettleAdvances = d.settleAdvances !== false;
       const settledAdvances = shouldSettleAdvances ? summary.dueAdvances : [];
@@ -3002,8 +3002,13 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     const client = await getPool().connect();
     try {
       await client.query('BEGIN');
-      const adv = await client.query<{ employee_id: string }>(`SELECT employee_id FROM payroll_employee_advances WHERE id=$1 AND company_id=$2 FOR UPDATE`, [advanceId, companyId]);
+      const adv = await client.query<{ employee_id: string; is_trial: boolean }>(`SELECT employee_id, is_trial FROM payroll_employee_advances WHERE id=$1 AND company_id=$2 FOR UPDATE`, [advanceId, companyId]);
       if (!adv.rows.length) { await client.query('ROLLBACK'); return sendError(reply, 404, 'السلفة غير موجودة', 'NOT_FOUND'); }
+      if (adv.rows[0].is_trial) {
+        for (const x of parsed.data.installments) {
+          if (await trialMonthClosed(client, companyId, x.year, x.month)) { await client.query('ROLLBACK'); return sendError(reply, 400, `الشهر التجريبي ${x.year}-${String(x.month).padStart(2, '0')} مقفل. اختر شهراً بعده`, 'VALIDATION'); }
+        }
+      }
       const open = await client.query<{ id: string; amount: string; locked: boolean }>(
         `SELECT ai.id, ai.amount::text AS amount,
                 EXISTS (SELECT 1 FROM payroll_run_line_items i WHERE i.installment_id = ai.id) AS locked

@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { loadEgyptSettings, monthEnd, monthStart, rulesFor } from './egyptRules.js';
+import { loadEgyptSettings, loadMonthRules, monthEnd, monthStart, rulesFor } from './egyptRules.js';
 import { isWeeklyRestDate, resolveRestDay, sqlIsWeeklyRest } from './weeklyRest.js';
 
 /** C-099 وC-100: وردية اليوم، ودقائق التأخير منها. */
@@ -85,13 +85,20 @@ export async function loadAssignments(db: Db, companyId: string, from: string, t
 
 /**
  * راتب الشهر خرج: مسير مؤكد أو مدفوع، أو دفع فردي بعد نهاية الشهر. دفعة على الحساب خلال الشهر لا تقفله،
- * لأن باقي أيامه لم تُحسب بعد. d = سجل الحضور (company_id وemployee_id وattendance_date).
+ * لأن باقي أيامه لم تُحسب بعد. للأجر الشهري وحده: مسير أسبوع لا يقفل باقي الشهر. d = سجل الحضور (company_id وemployee_id وattendance_date).
  */
 export const sqlSalaryPaid = (d = 'd') =>
   `EXISTS (SELECT 1 FROM payroll_run_lines pl JOIN payroll_runs pr ON pr.id=pl.payroll_run_id AND pr.company_id=pl.company_id
+       JOIN payroll_employees pe ON pe.id=pl.employee_id AND pe.company_id=pl.company_id AND pe.salary_period='monthly'
      WHERE pl.company_id=${d}.company_id AND pl.employee_id=${d}.employee_id AND pr.status IN ('CONFIRMED','PAID')
        AND pr.period_year=EXTRACT(YEAR FROM ${d}.attendance_date) AND pr.period_month=EXTRACT(MONTH FROM ${d}.attendance_date)
        AND (pr.payroll_no NOT LIKE 'PR-EMP-%' OR pr.paid_at::date >= (date_trunc('month', ${d}.attendance_date) + interval '1 month')::date))`;
+
+/** هل خرج راتب شهر هذا اليوم للموظف؟ خارج قواعد مصر: false دائماً، فلا يُمنع شيء كان مسموحاً. */
+export async function isSalaryPaid(db: Db, companyId: string, employeeId: string, date: string): Promise<boolean> {
+  if (!(await loadMonthRules(db, companyId, Number(date.slice(0, 4)), Number(date.slice(5, 7)))).server) return false;
+  return (await db.query(`SELECT 1 FROM (SELECT $1::uuid AS company_id, $2::uuid AS employee_id, $3::date AS attendance_date) d WHERE ${sqlSalaryPaid()}`, [companyId, employeeId, date])).rows.length > 0;
+}
 
 /** بصمة واحدة غير مؤكدة في يوم عمل لموظف له بدل انتقال لليوم. d = سجل الحضور، e = الموظف. */
 export const SQL_SINGLE_PUNCH = `(d.status_code IS NULL AND d.day_type <> 'REST' AND ${sqlIsWeeklyRest('d.attendance_date')} IS NOT TRUE AND NOT d.single_punch_confirmed AND (d.check_in_time IS NULL) <> (d.check_out_time IS NULL)
