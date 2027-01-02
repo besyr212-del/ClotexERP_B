@@ -22,7 +22,8 @@ function partyTypeLabel(t: ReturnType<typeof useTranslation>['t'], partyType: st
   if (partyType === 'CUSTOMER') return t('partyType.customer');
   if (partyType === 'SUPPLIER') return t('partyType.supplier');
   if (partyType === 'EMPLOYEE') return t('partyType.employee');
-  if (partyType === 'PARTNER') return 'الشركاء والتمويل';
+  if (partyType === 'PARTNER') return t('partyType.partner');
+  if (partyType === 'GL_ACCOUNT') return t('partyType.glAccount');
   if (partyType === 'OTHER') return t('partyType.other');
   return partyType || '—';
 }
@@ -101,7 +102,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
       showToast({ type: 'success', message: t('toast.cancelSuccess') });
       await load();
     } catch (e) {
-      if (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || (e instanceof ApiRequestError && e.status === 409)) {
+      if (bond.reference_document_type === 'EMPLOYEE_ADVANCE' || (e instanceof ApiRequestError && e.statusCode === 409)) {
         setAdvanceBlockNotice(bond.reference_document_type === 'EMPLOYEE_ADVANCE');
       }
       showToast({ type: 'error', message: e instanceof ApiRequestError ? e.message : t('toast.cancelError') });
@@ -186,7 +187,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                   {t('header.print')}
                 </span>
               </button>
-              <button type="button" onClick={() => setAuditOpen(true)} className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50" data-testid="btn-voucher-audit">سجل العمليات</button>
+              <button type="button" onClick={() => setAuditOpen(true)} className="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50" data-testid="btn-voucher-audit">{t('header.auditLog')}</button>
               {bond.status === 'CONFIRMED' ? (
                 <TelegramSendButton
                   size="toolbar"
@@ -202,7 +203,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                   onClick={() => navigate(`${bond.voucher_type === 'PAYMENT' ? '/bonds/payment' : '/bonds/collection'}?edit=${bond.id}`)}
                   className="px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm font-semibold hover:bg-slate-50 disabled:opacity-60"
                 >
-                  تعديل
+                  {t('header.edit')}
                 </button>
               )}
               {bond.status === 'DRAFT' && (
@@ -279,13 +280,13 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
                   <span className="text-slate-500">{t('basic.paymentMethod')}</span>
                   <span className="font-semibold text-slate-900">
                     {bond.payment_method === 'CHECK' || (bond.payment_method === 'OTHER' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK' || l.check_no)))
-                      ? 'شيك'
+                      ? t('paymentMethods.check')
                       : bond.payment_method === 'CASH'
-                        ? 'نقدي'
+                        ? t('paymentMethods.cash')
                         : bond.payment_method === 'BANK'
-                          ? 'بنك'
+                          ? t('paymentMethods.bank')
                           : bond.payment_method === 'BANK_TRANSFER' || bond.payment_method === 'TRANSFER'
-                            ? 'تحويل بنكي'
+                            ? t('paymentMethods.bankTransfer')
                             : bond.payment_method}
                   </span>
                 </div>

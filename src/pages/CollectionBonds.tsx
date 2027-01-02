@@ -613,8 +613,8 @@ export const CollectionBonds = () => {
                     >
                       <option value="CUSTOMER">{t('partyTypeCustomer')}</option>
                       <option value="SUPPLIER">{t('partyTypeSupplier')}</option>
-                      <option value="PARTNER">الشركاء والتمويل (حساب جاري)</option>
-                      <option value="GL_ACCOUNT">حساب محاسبي (من شجرة الحسابات)</option>
+                      <option value="PARTNER">{tv('partyKindPartner')}</option>
+                      <option value="GL_ACCOUNT">{tv('partyKindGlAccount')}</option>
                       <option value="OTHER">{t('partyTypeOther')}</option>
                     </select>
                   </div>
@@ -641,7 +641,7 @@ export const CollectionBonds = () => {
                 
                 {partyKind === 'GL_ACCOUNT' ? (
                   <div className="space-y-2 md:col-span-2">
-                    <label className="block text-sm font-medium text-slate-700">الحساب المحاسبي</label>
+                    <label className="block text-sm font-medium text-slate-700">{tv('glAccountLabel')}</label>
                     <GlAccountPicker value={partyId} onChange={(id, acc) => { setPartyId(id); setGlName(acc ? `${acc.code} — ${acc.name}` : ''); setGlType(acc?.type ?? ''); }} />
                   </div>
                 ) : null}
@@ -658,20 +658,20 @@ export const CollectionBonds = () => {
 
                 {partyKind === 'CUSTOMER' ? (
                   <div ref={partySearchBoxRef} className="space-y-2">
-                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder="ابحث عن عميل بالاسم أو الكود أو الهاتف…" />
+                    <SmartPartySearch options={customers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder={tv('searchCustomerPlaceholder')} />
                     <PartyStatementButton side="customer" partyId={partyId} name={customers.find((x) => x.id === partyId)?.name} />
                   </div>
                 ) : null}
 
                 {partyKind === 'PARTNER' ? (
                   <div ref={partySearchBoxRef}>
-                    <SearchPicker value={partyId} onChange={(id) => { setPartyId(id); if (id) setPartyName(''); }} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder="ابحث عن حساب شريك / إدارة / ممول…" testId="party-search" />
+                    <SearchPicker value={partyId} onChange={(id) => { setPartyId(id); if (id) setPartyName(''); }} items={partnerAccounts.map((x) => ({ id: x.id, title: x.name, subtitle: x.code }))} placeholder={tv('searchPartnerPlaceholder')} testId="party-search" />
                   </div>
                 ) : null}
 
                 {partyKind === 'SUPPLIER' ? (
                   <div ref={partySearchBoxRef} className="space-y-2">
-                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder="ابحث عن مورد بالاسم أو الكود أو الهاتف…" />
+                    <SmartPartySearch options={suppliers} selectedId={partyId} onSelect={(id: string) => { setPartyId(id); if (id) setPartyName(''); }} placeholder={tv('searchSupplierPlaceholder')} />
                     <PartyStatementButton side="supplier" partyId={partyId} name={suppliers.find((x) => x.id === partyId)?.name} />
                   </div>
                 ) : null}
@@ -900,7 +900,7 @@ export const CollectionBonds = () => {
                     />
                     {t('split.enableToggle')}
                   </label>
-                {partyKind === 'CUSTOMER' && partyId && !settle.invoiceNo && <label className="block text-sm">{tv('order')}<input aria-label="رقم الأوردر المرتبط بسند القبض" value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
+                {partyKind === 'CUSTOMER' && partyId && !settle.invoiceNo && <label className="block text-sm">{tv('order')}<input aria-label={tv('orderAriaReceipt')} value={customerOrderNo} onChange={e=>setCustomerOrderNo(e.target.value)} className="mt-1 w-full rounded-lg border p-2.5"/></label>}
                 {partyKind !== 'OTHER' && partyKind !== 'GL_ACCOUNT' && !partyId && (
                   <div className="space-y-1">
                     <input

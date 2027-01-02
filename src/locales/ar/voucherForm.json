@@ -37,5 +37,40 @@
   "manualMatchesSupplier": "الاسم «{{name}}» لمورد مسجل — اختره من قائمة الموردين ليظهر السند في كشفه",
   "otherPayerNameRequired": "أدخل اسم الدافع",
   "otherBeneficiaryNameRequired": "أدخل اسم المستفيد",
-  "manualNoStatementNotice": "لن يظهر هذا السند في كشف أي عميل أو مورد"
+  "manualNoStatementNotice": "لن يظهر هذا السند في كشف أي عميل أو مورد",
+  "partyKindPartner": "الشركاء والتمويل (حساب جاري)",
+  "partyKindGlAccount": "حساب محاسبي (من شجرة الحسابات)",
+  "glAccountLabel": "الحساب المحاسبي",
+  "searchCustomerPlaceholder": "ابحث عن عميل بالاسم أو الكود أو الهاتف…",
+  "searchSupplierPlaceholder": "ابحث عن مورد بالاسم أو الكود أو الهاتف…",
+  "searchPartnerPlaceholder": "ابحث عن حساب شريك / إدارة / ممول…",
+  "orderAriaReceipt": "رقم الأوردر المرتبط بسند القبض",
+  "glAccountSearchPlaceholder": "ابحث برقم الحساب أو اسمه أو مساره",
+  "glAccountEmptyText": "لا حساب مطابق — الحسابات التجميعية والموقوفة والرقابية غير متاحة هنا",
+  "glAccountNoEnabledWarning": "لا توجد حسابات مفعَّلة للسندات المباشرة. فعّلها من «شجرة الحسابات».",
+  "glAccountFetchFailed": "تعذّر جلب الحسابات",
+  "searchPickerPlaceholder": "ابحث…",
+  "searchPickerEmpty": "لا نتائج",
+  "searchPickerClearAria": "تغيير",
+  "glType": {
+    "ASSET": "أصول",
+    "LIABILITY": "خصوم",
+    "EQUITY": "حقوق ملكية",
+    "REVENUE": "إيرادات",
+    "EXPENSE": "مصروفات"
+  },
+  "glPanel": {
+    "paymentBanner": "صرف إلى حساب محاسبي: يُسجَّل مديناً على الحساب المختار ودائناً على الصندوق. لا يرتبط بفاتورة ولا بعميل أو مورد.",
+    "receiptBanner": "قبض إلى حساب محاسبي: يُسجَّل مديناً على الصندوق ودائناً على الحساب المختار. لا يرتبط بفاتورة ولا بعميل أو مورد.",
+    "opTypeLabel": "نوع العملية",
+    "opPlaceholder": "— حسب طبيعة الحساب —",
+    "beneficiaryDocLabel": "اسم المستفيد (للتوثيق — اختياري)",
+    "payerDocLabel": "اسم الدافع (للتوثيق — اختياري)",
+    "effectTitle": "الأثر المحاسبي المتوقع عند الاعتماد",
+    "effectEmpty": "اختر الحساب وأدخل المبلغ لعرض القيد.",
+    "colAccount": "الحساب",
+    "colDebit": "مدين",
+    "colCredit": "دائن",
+    "cashboxFallback": "الصندوق"
+  }
 }

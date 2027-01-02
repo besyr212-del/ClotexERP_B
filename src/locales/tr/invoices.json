@@ -401,5 +401,15 @@
   "purchaseCreate.catalogDialog.newWarehousePlaceholder": "Veya yeni bir işletme deposu oluşturun",
   "purchaseCreate.catalogDialog.createBtn": "Oluştur",
   "purchaseCreate.catalogDialog.cancelBtn": "İptal",
-  "purchaseCreate.catalogDialog.saveAndAddBtn": "Kaydet ve Faturaya Ekle"
+  "purchaseCreate.catalogDialog.saveAndAddBtn": "Kaydet ve Faturaya Ekle",
+  "list.needsPricingCountLabel": "Fiyatlama gerekli:",
+  "list.pricingAction": "Fiyatla",
+  "list.closePricing": "Fiyatlamayı Kapat",
+  "list.sendingTelegram": "Gönderiliyor...",
+  "list.closeDeepLink": "Kapat",
+  "list.rowActionsAria": "{{no}} alış faturası işlemleri",
+  "list.showingZero": "0 / 0 gösteriliyor",
+  "list.showingRange": "{{total}} kayıttan {{start}}–{{end}} gösteriliyor",
+  "list.prevPage": "Önceki",
+  "list.nextPage": "Sonraki"
 }

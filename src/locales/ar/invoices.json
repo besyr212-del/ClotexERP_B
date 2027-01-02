@@ -401,5 +401,15 @@
   "purchaseCreate.catalogDialog.newWarehousePlaceholder": "أو أنشئ مستودعاً تشغيلياً جديداً",
   "purchaseCreate.catalogDialog.createBtn": "إنشاء",
   "purchaseCreate.catalogDialog.cancelBtn": "إلغاء",
-  "purchaseCreate.catalogDialog.saveAndAddBtn": "حفظ وإضافة للفاتورة"
+  "purchaseCreate.catalogDialog.saveAndAddBtn": "حفظ وإضافة للفاتورة",
+  "list.needsPricingCountLabel": "مطلوب تسعيرها:",
+  "list.pricingAction": "التسعير",
+  "list.closePricing": "إغلاق التسعير",
+  "list.sendingTelegram": "جارٍ الإرسال...",
+  "list.closeDeepLink": "إغلاق",
+  "list.rowActionsAria": "إجراءات فاتورة الشراء {{no}}",
+  "list.showingZero": "عرض 0 من 0",
+  "list.showingRange": "عرض {{start}}–{{end}} من {{total}}",
+  "list.prevPage": "السابق",
+  "list.nextPage": "التالي"
 }

@@ -203,7 +203,7 @@ export const BondRecords = () => {
                 <option value="">{t('filters.all')}</option>
                 <option value="CUSTOMER">{t('filters.partyCustomer')}</option>
                 <option value="SUPPLIER">{t('filters.partySupplier')}</option>
-                <option value="PARTNER">الشركاء والتمويل</option>
+                <option value="PARTNER">{t('filters.partyPartner')}</option>
                 <option value="OTHER">{t('filters.partyOther')}</option>
               </select>
             </div>

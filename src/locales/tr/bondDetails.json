@@ -25,7 +25,9 @@
     "print": "Yazdır / PDF",
     "sendTelegram": "Telegram'a gönder",
     "confirm": "Onayla",
-    "cancel": "İptal et"
+    "cancel": "İptal et",
+    "auditLog": "İşlem Kaydı",
+    "edit": "Düzenle"
   },
   "type": {
     "receipt": "Tahsilat",
@@ -35,7 +37,15 @@
     "customer": "Müşteri",
     "supplier": "Tedarikçi",
     "employee": "Çalışan",
+    "partner": "Ortaklar ve Finansman",
+    "glAccount": "Muhasebe Hesabı",
     "other": "Diğer"
+  },
+  "paymentMethods": {
+    "check": "Çek",
+    "cash": "Nakit",
+    "bank": "Banka",
+    "bankTransfer": "Banka Havalesi"
   },
   "status": {
     "draft": "Taslak",

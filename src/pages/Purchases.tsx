@@ -6,7 +6,7 @@ import { SalesInvoicePricingPanel } from '../components/sales/SalesInvoicePricin
 import { useStore } from '../store/useStore';
 import { CheckCircle2, FileUp, Plus, Search, Filter, X, AlertTriangle, History, ArrowUpRight, Pencil, Trash2, Ban, Send } from 'lucide-react';
 import { format } from 'date-fns';
-import { ar } from 'date-fns/locale';
+import { ar, tr } from 'date-fns/locale';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ImportedPurchaseRoll,
@@ -49,7 +49,8 @@ type ScanFeedback = { tone: 'success' | 'warn' | 'error'; text: string } | null;
 type DocFilter = '' | 'DRAFT' | 'CONFIRMED' | 'VOIDED' | 'ALL';
 
 export const Purchases = () => {
-  const { t } = useTranslation('invoices');
+  const { t, i18n } = useTranslation('invoices');
+  const dateLocale = i18n.language.startsWith('tr') ? tr : ar;
   const { showToast } = useToast();
   const [me, setMe] = useState<AuthUser | null>(null);
   useEffect(() => { void fetchMe().then(setMe).catch(() => setMe(null)); }, []);
@@ -554,7 +555,7 @@ export const Purchases = () => {
                 : 'bg-orange-50 text-orange-800 border-orange-200'
             }`}
           >
-            مطلوب تسعيرها: <span data-testid="purchase-count-needs-pricing">{counts.needsPricing}</span>
+            {t('list.needsPricingCountLabel')} <span data-testid="purchase-count-needs-pricing">{counts.needsPricing}</span>
           </button>
         </div>
       )}
@@ -581,7 +582,7 @@ export const Purchases = () => {
                 onClick={dismissDeepInvoice}
                 className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2 py-1"
               >
-                إغلاق
+                {t('list.closeDeepLink')}
               </button>
             </div>
           </div>
@@ -706,7 +707,7 @@ export const Purchases = () => {
                   });
                   secondaryActions.push({
                     key: 'telegram',
-                    label: telegramBusyId === invoice.id ? 'جارٍ الإرسال...' : t('list.telegram'),
+                    label: telegramBusyId === invoice.id ? t('list.sendingTelegram') : t('list.telegram'),
                     icon: Send,
                     disabled: telegramBusyId === invoice.id,
                     onClick: () => void handleSendTelegram(invoice.id, partyName),
@@ -733,7 +734,7 @@ export const Purchases = () => {
                       </Link>
                     </td>
                     <td className="px-5 py-3.5 text-xs text-[#68657A] font-medium whitespace-nowrap cx-tabular">
-                      {format(new Date(invoice.date), 'PP', { locale: ar })}
+                      {format(new Date(invoice.date), 'PP', { locale: dateLocale })}
                     </td>
                     <td className="px-5 py-3.5 font-semibold text-[#242333]">
                       {partyLink ? (
@@ -804,7 +805,7 @@ export const Purchases = () => {
                             }}
                             className="rounded-[8px] bg-[#54349A] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#462A84] whitespace-nowrap"
                           >
-                            {pricingOpenId === invoice.id ? 'إغلاق التسعير' : 'التسعير'}
+                            {pricingOpenId === invoice.id ? t('list.closePricing') : t('list.pricingAction')}
                           </button>
                         ) : (
                           <Link
@@ -816,7 +817,7 @@ export const Purchases = () => {
                         )}
                         <RowActionsMenu
                           items={secondaryActions}
-                          ariaLabel={`إجراءات فاتورة الشراء ${displayStoredInvoiceNo(invoice.invoiceNumber)}`}
+                          ariaLabel={t('list.rowActionsAria', { no: displayStoredInvoiceNo(invoice.invoiceNumber) })}
                           testId={`purchases-row-menu-${invoice.id}`}
                         />
                       </div>
@@ -857,7 +858,7 @@ export const Purchases = () => {
           data-testid="purchases-pagination"
         >
           <span className="font-medium">
-            {total === 0 ? 'عرض 0 من 0' : `عرض ${rangeStart}–${rangeEnd} من ${total}`}
+            {total === 0 ? t('list.showingZero') : t('list.showingRange', { start: rangeStart, end: rangeEnd, total })}
           </span>
           {totalPages > 1 && (
             <div className="flex items-center gap-2">
@@ -867,7 +868,7 @@ export const Purchases = () => {
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
               >
-                السابق
+                {t('list.prevPage')}
               </button>
               <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 font-bold font-mono text-xs">
                 {page} / {totalPages}
@@ -878,7 +879,7 @@ export const Purchases = () => {
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40"
               >
-                التالي
+                {t('list.nextPage')}
               </button>
             </div>
           )}

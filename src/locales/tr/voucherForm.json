@@ -37,5 +37,40 @@
   "manualMatchesSupplier": "«{{name}}» kayıtlı bir tedarikçidir — makbuzun ekstresinde görünmesi için tedarikçi listesinden seçin.",
   "otherPayerNameRequired": "Ödeyen adını girin.",
   "otherBeneficiaryNameRequired": "Alıcı adını girin.",
-  "manualNoStatementNotice": "Bu makbuz hiçbir müşteri veya tedarikçi ekstresinde görünmez."
+  "manualNoStatementNotice": "Bu makbuz hiçbir müşteri veya tedarikçi ekstresinde görünmez.",
+  "partyKindPartner": "Ortaklar ve Finansman (Cari Hesap)",
+  "partyKindGlAccount": "Muhasebe Hesabı (Hesap Planından)",
+  "glAccountLabel": "Muhasebe Hesabı",
+  "searchCustomerPlaceholder": "Ad, kod veya telefonla müşteri arayın…",
+  "searchSupplierPlaceholder": "Ad, kod veya telefonla tedarikçi arayın…",
+  "searchPartnerPlaceholder": "Ortak / yönetim / finansör hesabı arayın…",
+  "orderAriaReceipt": "Tahsilat fişine bağlı sipariş numarası",
+  "glAccountSearchPlaceholder": "Hesap kodu, adı veya yolu ile arayın",
+  "glAccountEmptyText": "Eşleşen hesap yok — ana, pasif ve kontrol hesapları burada kullanılamaz",
+  "glAccountNoEnabledWarning": "Doğrudan fişler için etkinleştirilmiş hesap yok. «Hesap Planı» ekranından etkinleştirin.",
+  "glAccountFetchFailed": "Hesaplar yüklenemedi",
+  "searchPickerPlaceholder": "Ara…",
+  "searchPickerEmpty": "Sonuç yok",
+  "searchPickerClearAria": "Değiştir",
+  "glType": {
+    "ASSET": "Varlıklar",
+    "LIABILITY": "Yükümlülükler",
+    "EQUITY": "Özkaynak",
+    "REVENUE": "Gelirler",
+    "EXPENSE": "Giderler"
+  },
+  "glPanel": {
+    "paymentBanner": "Muhasebe hesabına ödeme: seçilen hesaba borç, kasaya alacak yazılır. Fatura, müşteri veya tedarikçi ile ilişkilendirilmez.",
+    "receiptBanner": "Muhasebe hesabına tahsilat: kasaya borç, seçilen hesaba alacak yazılır. Fatura, müşteri veya tedarikçi ile ilişkilendirilmez.",
+    "opTypeLabel": "İşlem Türü",
+    "opPlaceholder": "— Hesap türüne göre —",
+    "beneficiaryDocLabel": "Alıcı Adı (belgeleme için — isteğe bağlı)",
+    "payerDocLabel": "Ödeyen Adı (belgeleme için — isteğe bağlı)",
+    "effectTitle": "Onaylandığında Beklenen Muhasebe Etkisi",
+    "effectEmpty": "Kaydı görmek için hesabı seçin ve tutarı girin.",
+    "colAccount": "Hesap",
+    "colDebit": "Borç",
+    "colCredit": "Alacak",
+    "cashboxFallback": "Kasa"
+  }
 }

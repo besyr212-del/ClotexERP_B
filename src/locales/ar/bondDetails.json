@@ -25,7 +25,9 @@
     "print": "طباعة / PDF",
     "sendTelegram": "إرسال تيليغرام",
     "confirm": "ترحيل",
-    "cancel": "إلغاء"
+    "cancel": "إلغاء",
+    "auditLog": "سجل العمليات",
+    "edit": "تعديل"
   },
   "type": {
     "receipt": "قبض",
@@ -35,7 +37,15 @@
     "customer": "عميل",
     "supplier": "مورد",
     "employee": "موظف",
+    "partner": "الشركاء والتمويل",
+    "glAccount": "حساب محاسبي",
     "other": "أخرى"
+  },
+  "paymentMethods": {
+    "check": "شيك",
+    "cash": "نقدي",
+    "bank": "بنك",
+    "bankTransfer": "تحويل بنكي"
   },
   "status": {
     "draft": "مسودة",

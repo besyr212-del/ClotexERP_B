@@ -33,9 +33,15 @@ const TITLE_KEYS: Record<string, string> = {
   '/invoices/returns/new': 'returns:formModal.newTitle',
 };
 
+const PATTERN_TITLE_KEYS: Array<[RegExp, string]> = [
+  [/^\/bonds\/records\/[^/]+$/, 'bondDetails:page.title'],
+];
+
 export function tabLabel(tab: WsTab): string {
   const { pathname, search } = tabLocation(tab);
   if (pathname === '/') return i18n.t('workspace:home');
   if (!search && TITLE_KEYS[pathname]) return String(i18n.t(TITLE_KEYS[pathname] as never));
+  const patternMatch = PATTERN_TITLE_KEYS.find(([re]) => re.test(pathname));
+  if (patternMatch) return String(i18n.t(patternMatch[1] as never));
   return catalogLabel(pathname + search) || catalogLabel(pathname) || tab.title || catalogLabel(pathname.split('/').slice(0, 3).join('/')) || catalogLabel(pathname, true) || i18n.t('workspace:screen');
 }
