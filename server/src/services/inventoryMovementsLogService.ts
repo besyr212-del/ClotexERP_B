@@ -7,7 +7,7 @@ export type MovementKind =
 
 /** يُحسَب بالـSQL مباشرة (بدل جلب كل الصفوف وفلترتها بالتطبيق) — تصنيف
  * يطابق منطق القسم الموزَّع بالخدمات الأخرى حرفياً. */
-const MOVEMENT_KIND_CASE_SQL = `
+export const MOVEMENT_KIND_CASE_SQL = `
   CASE
     WHEN im.reference_type IN ('PURCHASE_INVOICE', 'PURCHASE_INVOICE_VOID') THEN 'PURCHASE'
     WHEN im.reference_type = 'SALES_INVOICE' THEN 'SALE'

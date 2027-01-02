@@ -4,6 +4,7 @@ import { getPool } from '../db/pool.js';
 import { authenticateRequest } from '../middleware/auth.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { UI_SCREENS, getUiLayouts, saveUiLayout } from '../services/uiLayoutService.js';
+import { canSeeWarehouseHome, getWarehouseHome } from '../services/warehouseHomeService.js';
 
 /** معرّفات مؤشرات اللوحة المعروفة (القائمة المرجعية الوحيدة؛ الواجهة تعرّف شكل كل مؤشر وصلاحيته). */
 export const DASHBOARD_WIDGET_IDS = [
@@ -42,6 +43,12 @@ export const dashboardLayoutRoutes: FastifyPluginAsync = async (app) => {
     if (!screen.success || !body.success) return sendError(reply, 400, 'اختيار الشكل غير صالح', 'VALIDATION');
     await saveUiLayout(getPool(), req.user!.sub, screen.data, body.data.layout);
     return reply.send({ ok: true });
+  });
+  // C-112: هذا الجذر مفتوح للحساب المخصّص، فكل قسم يفحص صلاحية وحدته داخل الخدمة.
+  app.get('/warehouse', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!canSeeWarehouseHome(req.user!)) return sendError(reply, 403, 'ليست لديك صلاحية على المخزون', 'FORBIDDEN');
+    reply.header('Cache-Control', 'no-store');
+    return reply.send({ ok: true, data: await getWarehouseHome(getPool(), req.user!) });
   });
   app.post('/reset', { preHandler: authenticateRequest }, async (req, reply) => {
     const { companyId, sub } = req.user!;

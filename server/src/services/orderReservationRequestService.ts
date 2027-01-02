@@ -42,6 +42,17 @@ export async function resolveReservationRequest(db: PoolClient, u: JwtPayload, i
   if (r.status !== 'PENDING') fail('الطلب مُعالَج مسبقاً', 'CONFLICT');
   if (action === 'REJECT' && !reason?.trim()) fail('سبب الرفض إلزامي');
   if (action === 'CANCEL' && r.requested_by !== u.sub && u.role !== 'admin') fail('الإلغاء لصاحب الطلب أو المدير', 'FORBIDDEN');
+  // C-112: «تم» لا تُقبل إلا بعد حجز فعلي للبند نفسه بعد تاريخ الطلب (أو حجز بيع بعدها).
+  if (action === 'DONE') {
+    const reserved = (await db.query(
+      `SELECT 1 FROM stock_reservation_rolls rr JOIN stock_reservations sr ON sr.id=rr.reservation_id AND sr.company_id=rr.company_id
+        WHERE rr.company_id=$1 AND rr.order_line_id=$2 AND rr.removed_at IS NULL AND sr.status<>'CANCELLED' AND rr.added_at >= $3
+       UNION ALL
+       SELECT 1 FROM inventory_roll_reservations ir JOIN fabric_rolls fr ON fr.id=ir.roll_id AND fr.company_id=ir.company_id
+        WHERE ir.company_id=$1 AND ir.reference_type='CUSTOMER_ORDER_LINE' AND ir.reference_id=$2 AND ir.created_at >= $3 AND (ir.released_at IS NULL OR fr.status='SOLD')
+       LIMIT 1`, [u.companyId, r.line_id, r.requested_at])).rows.length > 0;
+    if (!reserved) fail('لا يوجد حجز لهذا البند بعد تاريخ الطلب. احجز الأتواب أولاً، ثم أغلق الطلب', 'CONFLICT');
+  }
   const status = action === 'REJECT' ? 'REJECTED' : action === 'CANCEL' ? 'CANCELLED' : 'DONE';
   await db.query(`UPDATE order_reservation_requests SET status=$3,reject_reason=$4,handled_by=$5,handled_at=clock_timestamp() WHERE id=$1 AND company_id=$2`, [id, u.companyId, status, reason ?? null, u.sub]);
   await db.query(`INSERT INTO audit_logs(company_id,user_id,action,entity_type,entity_id,details) VALUES($1,$2,$3,'customer_order',$4,$5::jsonb)`, [u.companyId, u.sub, `RESERVATION_REQUEST_${status}`, r.order_id, JSON.stringify({ requestId: id, reason: reason ?? null })]);

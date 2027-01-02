@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getPool } from '../db/pool.js';
 import { authenticateRequest, canPrice, userCan } from '../middleware/auth.js';
+import { resolveReservationRequest } from '../services/orderReservationRequestService.js';
 import { getAvailability } from '../services/inventoryAvailabilityService.js';
 import { sendError } from '../middleware/errorHandler.js';
 import { withoutMoneyKeys } from '../services/pricingQueueService.js';
@@ -25,6 +26,7 @@ function handle(reply: FastifyReply, e: unknown) {
   if (err.code === 'NOT_FOUND') return sendError(reply, 404, err.message ?? 'غير موجود', 'NOT_FOUND');
   if (err.code === 'INVALID_STATE' || err.code === 'INVALID_STOCK') return sendError(reply, 409, err.message ?? 'حالة غير صالحة', 'INVALID_STATE');
   if (err.code === 'DRAFT_INVOICE_LINKED' || err.code === 'INVOICE_CONFIRMED') return sendError(reply, 409, err.message ?? 'مرتبط بفاتورة', err.code);
+  if (err.code === 'CONFLICT') return sendError(reply, 409, err.message ?? 'تعارض', 'CONFLICT');
   if (err.code === 'ACCOUNTING_APPROVAL') return sendError(reply, 403, err.message ?? 'يلزم موافقة المحاسبة', err.code);
   if ((e as { code?: string }).code === '23505') return sendError(reply, 409, 'التوب محجوز لمرجع آخر الآن', 'INVALID_STATE');
   throw e;
@@ -99,6 +101,20 @@ export const stockReservationRoutes: FastifyPluginAsync = async (app) => {
         }),
       };
     } finally { db.release(); }
+  });
+
+  // C-112: المخزن يغلق طلب الحجز بصلاحية الحجوزات نفسها، بلا حاجة لصلاحية الأوردرات. القواعد في الخدمة المشتركة.
+  app.post('/order-requests/:id/close', async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const b = z.object({ action: z.enum(['REJECT', 'DONE']), reason: z.string().max(500).optional() }).safeParse(req.body ?? {});
+    if (!b.success || !uuid.safeParse(id).success) return sendError(reply, 400, 'بيانات غير صالحة', 'VALIDATION');
+    const db = await getPool().connect();
+    try {
+      await db.query('BEGIN');
+      await resolveReservationRequest(db, req.user!, id, b.data.action, b.data.reason);
+      await db.query('COMMIT');
+      return { ok: true };
+    } catch (e) { await db.query('ROLLBACK'); return handle(reply, e); } finally { db.release(); }
   });
 
   // أوردرات العميل المفتوحة (بحث برقم الأوردر أو اسم العميل) لربط الحجز
