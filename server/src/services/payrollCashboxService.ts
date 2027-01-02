@@ -136,31 +136,63 @@ export async function reversePayrollCashOut(
   }
   const payCur = String(input.currencyCode || 'USD').trim().toUpperCase();
   const boxCur = String(box.rows[0].currency_code || 'USD').trim().toUpperCase();
-  const origMov = payCur === boxCur && payCur !== 'USD' && (await effectiveConvertToUsd(client, input.companyId, payCur, undefined)) === false
-    ? await client.query<{ exchange_rate_to_usd: string; amount_usd: string }>(
-        `SELECT exchange_rate_to_usd::text, amount_usd::text
-           FROM cashbox_movements
-          WHERE company_id=$1 AND cashbox_id=$2 AND source_type='PAYROLL_RUN' AND source_id=$3 AND direction='OUT'
-          ORDER BY created_at DESC LIMIT 1`,
-        [input.companyId, input.cashboxId, input.payrollRunId],
-      )
-    : null;
-  const useNativeZeroUsd = Boolean(origMov && (!origMov.rows.length || Number(origMov.rows[0].amount_usd) === 0));
 
-  const resolved = useNativeZeroUsd
-    ? {
-        cashboxAmount: Math.round((Number(input.amount) || 0) * 100) / 100,
-        cashboxCurrency: boxCur,
-        cashboxExchangeRateToUsd: 1,
-        amountUsd: 0,
-        paymentExchangeRateToUsd: 1,
-      }
-    : await resolveCashboxOutAmount(client, input.companyId, {
-        paymentAmount: input.amount,
-        paymentCurrency: input.currencyCode,
-        cashboxCurrency: box.rows[0].currency_code,
-        paymentExchangeRateToUsd: origMov?.rows[0] ? Number(origMov.rows[0].exchange_rate_to_usd) || input.exchangeRateToUsd : input.exchangeRateToUsd,
-      });
+  const outMovs = await client.query<{
+    amount: string;
+    currency_code: string;
+    exchange_rate_to_usd: string;
+    amount_usd: string;
+  }>(
+    `SELECT amount::text, currency_code, exchange_rate_to_usd::text, amount_usd::text
+       FROM cashbox_movements
+      WHERE company_id=$1 AND cashbox_id=$2 AND source_type='PAYROLL_RUN' AND source_id=$3 AND direction='OUT'
+      ORDER BY created_at ASC, id ASC`,
+    [input.companyId, input.cashboxId, input.payrollRunId],
+  );
+
+  let resolved: {
+    cashboxAmount: number;
+    cashboxCurrency: string;
+    cashboxExchangeRateToUsd: number;
+    amountUsd: number;
+  };
+
+  if (outMovs.rows.length > 0) {
+    const inCountRes = await client.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM cashbox_movements
+        WHERE company_id=$1 AND cashbox_id=$2 AND source_type='PAYROLL_RUN' AND source_id=$3 AND direction='IN'`,
+      [input.companyId, input.cashboxId, input.payrollRunId],
+    );
+    const alreadyReversed = inCountRes.rows[0]?.n ?? 0;
+    if (alreadyReversed >= outMovs.rows.length) return;
+    const orig = outMovs.rows[alreadyReversed];
+    resolved = {
+      cashboxAmount: Math.round((Number(orig.amount) || 0) * 100) / 100,
+      cashboxCurrency: String(orig.currency_code || boxCur).trim().toUpperCase(),
+      cashboxExchangeRateToUsd: Number(orig.exchange_rate_to_usd) || 1,
+      amountUsd: Math.round((Number(orig.amount_usd) || 0) * 100) / 100,
+    };
+  } else {
+    const useNativeZeroUsd =
+      payCur === boxCur &&
+      payCur !== 'USD' &&
+      (await effectiveConvertToUsd(client, input.companyId, payCur, undefined)) === false;
+    resolved = useNativeZeroUsd
+      ? {
+          cashboxAmount: Math.round((Number(input.amount) || 0) * 100) / 100,
+          cashboxCurrency: boxCur,
+          cashboxExchangeRateToUsd: 1,
+          amountUsd: 0,
+        }
+      : await resolveCashboxOutAmount(client, input.companyId, {
+          paymentAmount: input.amount,
+          paymentCurrency: input.currencyCode,
+          cashboxCurrency: box.rows[0].currency_code,
+          paymentExchangeRateToUsd: input.exchangeRateToUsd,
+        });
+  }
+
   const prev = Number(box.rows[0].current_balance);
   const amt = resolved.cashboxAmount;
   if (amt <= 0) return;
