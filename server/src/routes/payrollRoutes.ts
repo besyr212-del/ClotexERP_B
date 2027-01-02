@@ -27,6 +27,7 @@ import { resolveCompanyDefaultCurrency } from '../utils/defaultCurrency.js';
 import { computeWageStructure, wageComponents, ageOn, pickEffectiveWage } from '../services/hr/wageStructure.js';
 import { applyDueWageChanges, recordWageChange } from '../services/hr/employeeWageService.js';
 import { splitPayment, type PayMode } from '../services/hr/paymentSplit.js';
+import { payrollHomePeriod, payrollHomeTable } from '../services/hr/payrollHomeTable.js';
 import { isReviewRequired, setReviewRequired } from '../services/hr/hrSettings.js';
 import { assertFixedTransportAllowed, hasDailyTransport, loadEgyptSettings, loadMonthRules, monthStart, rulesFor, trialMonthClosed } from '../services/hr/egyptRules.js';
 import { pendingDecisionDays, recomputeLate } from '../services/hr/shiftRules.js';
@@ -864,6 +865,15 @@ export const payrollRoutes: FastifyPluginAsync = async (app) => {
     if (!summary) return sendError(reply, 404, 'الموظف غير موجود أو موقوف', 'NOT_FOUND');
     const { payableTarget: _target, settings: _settings, ...data } = summary;
     return reply.send({ ok: true, data });
+  });
+
+  // C-110: جدول تركيا وسوريا. الحساب من الدالة نفسها لكل موظف، بطلب واحد من الواجهة.
+  app.get('/home-table', { preHandler: authenticateRequest }, async (req, reply) => {
+    if (!requirePermission(req.user, 'payroll.view')) return sendError(reply, 403, ArabicErrors.forbidden, 'FORBIDDEN');
+    const period = payrollHomePeriod(req.query as Record<string, string | undefined>);
+    if (!period) return sendError(reply, 400, ArabicErrors.validation, 'VALIDATION');
+    await applyDueWageChanges(getPool(), req.user!.companyId);
+    return reply.send({ ok: true, data: await payrollHomeTable(getPool(), req.user!.companyId, period, computeEmployeeMonthPayrollSummary) });
   });
 
   app.post('/employees/:id/pay-salary', { preHandler: authenticateRequest }, async (req, reply) => {
