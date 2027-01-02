@@ -34,3 +34,10 @@ export const receivedWeightSql = (roll: string) => {
     ELSE (SELECT CASE WHEN bool_and(m.weight_delta_kg IS NOT NULL) THEN NULLIF(GREATEST(0, -SUM(m.weight_delta_kg)), 0) END ${movementsOf(roll)})
   END)`;
 };
+
+/**
+ * وزن سطر فاتورة الشراء للعرض والطباعة: الوزن يوم الاستلام، لا وزن ما بقي على التوب بعد قص أو فحص.
+ * توب خرج كله ووزنه محسوب: من طوله المستلَم وعرضه وغرامه. ووزنه الفعلي غير المسجَّل في حركاته: NULL بدل صفر مضلل.
+ */
+export const purchasedWeightSql = (roll: string) => `(CASE WHEN ${unitChangedAfterConsumptionSql(roll)} THEN COALESCE(${roll}.actual_weight_kg, ${roll}.calculated_weight_kg)
+  ELSE COALESCE(${receivedWeightSql(roll)}, CASE WHEN ${roll}.actual_weight_kg IS NULL THEN ROUND(${receivedLengthSql(roll)} * ${roll}.width_cm / 100.0 * ${roll}.gsm / 1000.0, 3) END) END)`;
