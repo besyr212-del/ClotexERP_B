@@ -1606,7 +1606,7 @@ export async function reverseCustomerDiscountGl(
   });
 }
 
-/** Operating expense: Dr expense (by category), Cr cash. */
+/** Operating expense: Dr expense (by category), Cr cashbox GL account (cash/bank/wallet). */
 export async function postOperatingExpenseToGl(
   client: PoolClient,
   input: {
@@ -1630,7 +1630,15 @@ export async function postOperatingExpenseToGl(
   );
   if (exist.rows.length) return exist.rows[0].id as string;
 
-  const cashId = await getGlAccountIdByKey(client, input.companyId, GL_KEYS.CASH);
+  const boxRow = await client.query<{ account_kind: string | null }>(
+    `SELECT account_kind FROM cashboxes WHERE id=$1 AND company_id=$2`,
+    [input.cashboxId, input.companyId],
+  );
+  const creditGlId = await resolveCashboxGlAccountId(
+    client,
+    input.companyId,
+    boxRow.rows[0]?.account_kind ?? 'CASH',
+  );
   const amount = round2(input.amountUsd);
   const desc = input.description.trim() || `مصروف تشغيلي ${input.expenseNo}`;
 
@@ -1650,7 +1658,7 @@ export async function postOperatingExpenseToGl(
         description: desc,
       },
       {
-        glAccountId: cashId,
+        glAccountId: creditGlId,
         debit: 0,
         credit: amount,
         currencyCode: input.ledgerCurrency || 'USD',
