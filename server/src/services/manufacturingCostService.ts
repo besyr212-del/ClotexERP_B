@@ -2,6 +2,7 @@ import {payrollCostBasis,payrollAllocationSnapshot} from './manufacturingFinanci
 import { productionOrdersOfRolls } from './uncostedProductionService.js';
 import { applyLateProductionCost } from './lateManufacturingCostService.js';
 import { releaseGeneralCost } from './generalFabricCostService.js';
+import { effectiveConvertToUsd } from './nativeLedgerPolicy.js';
 import type { PoolClient } from 'pg';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -103,15 +104,22 @@ export async function addManufacturingCharge(db: Db, company: string, user: stri
         const run = (await db.query(`SELECT r.* FROM payroll_runs r JOIN payroll_run_lines l ON l.payroll_run_id=r.id AND l.company_id=r.company_id WHERE l.company_id=$1 AND l.id=$2 FOR UPDATE OF r`, [company,input.payrollLineId])).rows[0];
         const line = (await db.query('SELECT * FROM payroll_run_lines WHERE company_id=$1 AND id=$2 FOR UPDATE',[company,input.payrollLineId])).rows[0];
         if (!run || !line || !['CONFIRMED','PAID'].includes(run.status)) fail('يجب اختيار سطر موظف من مسير معتمد');
-        payrollSnapshot=payrollAllocationSnapshot(line,run,input.payrollBasis!,input.payrollEligibleAmount);
+        currency = run.currency_code;
+        if (input.currencyCode !== currency) fail('عملة التوزيع يجب أن تطابق المسير');
+        const savedRunRate = Number(run.exchange_rate_to_usd);
+        const isNativeUnconvertedRun =
+            currency !== 'USD' &&
+            (!Number.isFinite(savedRunRate) || savedRunRate <= 1) &&
+            (await effectiveConvertToUsd(db, company, currency, undefined)) === false;
+        rate = isNativeUnconvertedRun ? await costRate(db, company, currency) : savedRunRate;
+        if (!rate || !Number.isFinite(rate) || rate <= 0) fail('سعر الصرف غير صالح');
+        payrollSnapshot = payrollAllocationSnapshot(line, { ...run, exchange_rate_to_usd: rate }, input.payrollBasis!, input.payrollEligibleAmount);
         const used = (await db.query(`SELECT COALESCE(SUM(amount),0) used,COUNT(*) count,
           MIN(payroll_cost_basis) basis,MIN((payroll_source_snapshot->>'eligibleAmount')::numeric) eligible_amount
           FROM manufacturing_cost_charges WHERE company_id=$1 AND payroll_line_id=$2`,[company,line.id])).rows[0];
         // One source pool per employee line across all work orders, including pending allocations.
         if(Number(used.count)>0 && (used.basis!==input.payrollBasis || Number(used.eligible_amount)!==payrollSnapshot.eligibleAmount)) fail('يوجد تحميل لهذا السطر بأساس أو سقف أهلية مختلف؛ لا يمكن خلط الأسس');
         validatePayrollAllocation(payrollSnapshot.eligibleAmount, Number(used.used), amount);
-        currency=run.currency_code; rate=Number(run.exchange_rate_to_usd);
-        if (input.currencyCode !== currency) fail('عملة التوزيع يجب أن تطابق المسير');
     } else if (input.internalRateId) {
         const r=(await db.query('SELECT * FROM manufacturing_internal_rates WHERE company_id=$1 AND id=$2 FOR SHARE',[company,input.internalRateId])).rows[0];
         if (!r || r.status!=='APPROVED' || r.kind!==input.kind || !input.allocationQuantity) fail('تعريف السعر غير معتمد أو كمية التحميل غير صالحة');
