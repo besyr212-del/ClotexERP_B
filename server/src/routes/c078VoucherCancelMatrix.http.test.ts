@@ -259,6 +259,10 @@ test('C-076 وC-078 وC-081: إلغاء السند بكل الحالات، وا�
       const { v } = await reverts('نقدي وحوالة وإنستا باي', () => eg.posted('RECEIPT', 60, { lines: [line('cash', 10), line('bank', 20, { transactionRef: 'TR' }), line('bank', 30, { channel: 'INSTAPAY', transactionRef: 'IP' })] }));
       const shown = (await eg.admin.call('GET', `/api/vouchers/${v.id}`)).lines;
       assert.deepEqual(shown.map((l: { payment_method: string; channel: string | null }) => [l.payment_method, l.channel]), [['CASH', null], ['BANK', null], ['BANK', 'INSTAPAY']]);
+      // بند واحد وحسابه في الرأس أيضاً، كما ترسله الشاشة: أثر واحد، والسند يظهر في التقرير المصفّى بالحساب
+      const one = await reverts('حوالة واحدة بمرجع والحساب في الرأس', () => eg.posted('RECEIPT', 20, { cashboxId: eg.box.bank, lines: [line('bank', 20, { transactionRef: 'ONE' })] }));
+      assert.deepEqual(await q("SELECT cashbox_id, count(*)::int n FROM cashbox_movements WHERE source_id=$1 GROUP BY cashbox_id", [one.v.id]), [{ cashbox_id: eg.box.bank, n: 2 }], 'حركة وعكسها فقط');
+      assert.equal((await q('SELECT cashbox_id FROM vouchers WHERE id=$1', [one.v.id]))[0].cashbox_id, eg.box.bank);
       // صورة مختلفة بالمعرّف نفسه = طلب مختلف
       const clientRequestId = randomUUID();
       const withImage = (img: string) => ({ ...base, clientRequestId, lines: [{ ...line('bank', 10), attachmentImage: img }] });

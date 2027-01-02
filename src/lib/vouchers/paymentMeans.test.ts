@@ -18,6 +18,11 @@ assert.deepEqual(payPayload([cash], 'RECEIPT', boxes), { cashboxId: 'c', lines: 
 assert.equal(payPayload([{ ...cash, method: 'BANK', cashboxId: 'b', ref: 'T1' }], 'RECEIPT', boxes).lines?.[0].transactionRef, 'T1');
 const insta = payPayload([newPayLine('INSTAPAY', { cashboxId: 'w', amount: '5' })], 'RECEIPT', boxes).lines![0];
 assert.deepEqual([insta.channel, insta.paymentMethod], ['INSTAPAY', 'WALLET']);
+// الحساب في الرأس لبند واحد مهما كانت تفاصيله، لا لعدة بنود ولا لشيك
+assert.equal(payPayload([{ ...cash, method: 'BANK', cashboxId: 'b', ref: 'T1' }], 'RECEIPT', boxes).cashboxId, 'b');
+assert.equal(payPayload([newPayLine('INSTAPAY', { cashboxId: 'w', amount: '5' })], 'RECEIPT', boxes).cashboxId, 'w');
+assert.equal(payPayload([cash, cash], 'RECEIPT', boxes).cashboxId, null);
+assert.equal(payPayload([newPayLine('CHECK', { amount: '5' })], 'RECEIPT', boxes).cashboxId, null);
 const check = newPayLine('CHECK', { amount: '300', check: { checkNo: '1', bankName: 'ب', accountHolderName: '', dueDate: '2027-02-01', imageData: null } });
 assert.equal(payTotal([cash, { ...cash, amount: '200.1' }, { ...check, amount: '299.9' }]), 600);
 assert.equal(payPayload([{ ...check, keepImageFrom: 'L' }], 'RECEIPT', boxes).lines![0].keepCheckImageFromLineId, 'L');

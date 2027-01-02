@@ -191,10 +191,11 @@ const VoucherFormBody = ({ type }: { type: VoucherType }) => {
 
   const pickParty = (id: string) => { setPartyId(id); if (id) setPartyName(''); setOrderNo(''); setPartyError(null); };
   const changeKind = (k: PartyKind) => { setPartyKind(k); setPartyId(''); setPartyName(''); setOrderNo(''); setPartyError(null); setGl({ name: '', type: '', op: '', who: '' }); };
+  const rateTextOf = (c: Currency) => String(rates.find((r) => r.currency_code === c)?.exchange_rate_to_usd ?? '1');
   const changeCurrency = (c: Currency) => {
     currencyChosen.current = true;
     setCurrency(c);
-    setRateText(String(rates.find((r) => r.currency_code === c)?.exchange_rate_to_usd ?? '1'));
+    setRateText(rateTextOf(c));
     setLines((prev) => prev.map((l) => (l.method === 'CHECK' || accountsFor(l.method, c, cashboxes).some((b) => b.id === l.cashboxId) ? l : { ...l, cashboxId: '' })));
   };
   const pickCheck = (key: string, check: CheckDto | null) => {
@@ -202,7 +203,7 @@ const VoucherFormBody = ({ type }: { type: VoucherType }) => {
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, checkId: check?.id ?? '', amount: check ? String(Number(check.amount)) : '', checkCurrency: code } : l)));
     // شيك وحده: عملة السند عملته
     const c = currencyParam(code);
-    if (check && sole && c) setCurrency(c);
+    if (check && sole && c && c !== currency) { setCurrency(c); setRateText(rateTextOf(c)); }
   };
 
   const errors = lines.map((l) => payLineErrors(l, type, currency, cashboxes));
@@ -256,7 +257,7 @@ const VoucherFormBody = ({ type }: { type: VoucherType }) => {
   /** آخر ما حُفظ من هذه الشاشة: من ينشئ ويثبّت ولا يعدّل يثبّت مسودته كما حفظها بلا تعديل عليها. */
   const savedDraft = useRef<{ id: string; no: string; body: string } | null>(null);
   const persist = async (p: VoucherPayload): Promise<{ id: string; voucher_no: string; status?: string }> => {
-    const body = JSON.stringify({ ...p, clientRequestId: undefined });
+    const body = JSON.stringify({ ...p, clientRequestId: undefined, correctsVoucherId: undefined });
     if (editing && !canMatrix(user, 'treasury.vouchers', 'edit')) {
       if (savedDraft.current?.id === editing.id && savedDraft.current.body === body) return { id: editing.id, voucher_no: editing.no };
       throw new ApiRequestError(tv('edit.noPermission', { no: editing.no }), 403);

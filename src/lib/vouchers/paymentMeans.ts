@@ -84,7 +84,8 @@ export const isPlainVoucher = (lines: PayLine[]): boolean =>
 export function payPayload(lines: PayLine[], type: VoucherType, boxes: CashboxDto[]): { cashboxId: string | null; lines: VoucherLineInput[] | undefined } {
   if (isPlainVoucher(lines)) return { cashboxId: lines[0].cashboxId, lines: undefined };
   return {
-    cashboxId: null,
+    // بند واحد غير شيك: حسابه في رأس السند أيضاً، لأن السجل والتقارير تقرأ الرأس. القيد من البند وحده.
+    cashboxId: lines.length === 1 && lines[0].method !== 'CHECK' ? lines[0].cashboxId : null,
     lines: lines.map((l): VoucherLineInput => {
       const amount = lineAmount(l);
       if (l.method === 'CHECK') {

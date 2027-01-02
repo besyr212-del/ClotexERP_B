@@ -107,8 +107,10 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
 
   const { user } = usePermissions();
   /** السلفة والعهدة لكل منهما شاشته، وطرف لا تعرفه شاشة السند لا يُصحَّح منها. */
-  const correctable = bond?.status === 'CONFIRMED' && !['EMPLOYEE_ADVANCE', 'CUSTODY'].includes(bond.reference_document_type ?? '') && bond.party_type !== 'EMPLOYEE'
+  const correctAllowed = Boolean(bond) && !['EMPLOYEE_ADVANCE', 'CUSTODY'].includes(bond?.reference_document_type ?? '') && bond?.party_type !== 'EMPLOYEE'
     && canMatrix(user, 'treasury.vouchers', 'delete') && canMatrix(user, 'treasury.vouchers', 'create');
+  const correctable = correctAllowed && bond?.status === 'CONFIRMED';
+  const openCorrection = () => { if (!bond) return; onClose?.(); navigate(`${bond.voucher_type === 'PAYMENT' ? '/bonds/payment' : '/bonds/collection'}?correct=${bond.id}`); };
   /** شيك سند القبض الملغى يبقى رقمه محجوزاً، فلا يكتمل تصحيحه. */
   const receiptCheck = bond?.voucher_type === 'RECEIPT' && Boolean(bond.lines?.some((l) => l.payment_method === 'CHECK'));
 
@@ -203,6 +205,10 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
               )}
               {correctable && !receiptCheck && (
                 <button type="button" disabled={busy} onClick={() => setDialog('correct')} data-testid="voucher-correct" className="px-3 py-2 rounded-lg bg-white border border-[#54349A] text-[#54349A] text-sm font-semibold hover:bg-[#F1EDFA] disabled:opacity-60">{t('correction.correct')}</button>
+              )}
+              {/* أُغلقت الشاشة بعد الإلغاء وقبل حفظ البديل */}
+              {correctAllowed && bond.status === 'CANCELLED' && !bond.corrected_by_voucher_id && !receiptCheck && (
+                <button type="button" onClick={openCorrection} data-testid="voucher-correct-resume" className="px-3 py-2 rounded-lg bg-white border border-[#54349A] text-[#54349A] text-sm font-semibold hover:bg-[#F1EDFA]">{t('correction.resume')}</button>
               )}
               {(bond.status === 'CONFIRMED' || bond.status === 'DRAFT') && (
                 <button
@@ -362,7 +368,7 @@ export const BondDetails = ({ voucherId, onClose }: { voucherId?: string; onClos
           const correcting = dialog === 'correct';
           setDialog(null);
           showToast({ type: 'success', message: t('toast.cancelSuccess') });
-          if (correcting) { onClose?.(); navigate(`${bond.voucher_type === 'PAYMENT' ? '/bonds/payment' : '/bonds/collection'}?correct=${bond.id}`); } else void load();
+          if (correcting) openCorrection(); else void load();
         }} />
       )}
       <VoucherPrintModal

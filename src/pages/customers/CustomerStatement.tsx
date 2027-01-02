@@ -268,7 +268,7 @@ const CustomerStatementInner = () => {
       try {
         const res = await listCashboxes({ active: true });
         if (cancelled) return;
-        const list = res.data ?? [];
+        const list = (res.data ?? []).filter((b) => b.account_kind !== 'CHECKS');
         setCashboxes(list);
         setPayCashboxId((prev) => {
           if (prev && list.some((b) => b.id === prev)) return prev;

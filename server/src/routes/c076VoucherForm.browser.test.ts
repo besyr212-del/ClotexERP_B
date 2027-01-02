@@ -52,6 +52,7 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
     browser = await puppeteer.launch({ headless: true, executablePath: chrome, args: ['--no-sandbox'] });
     const errors: string[] = [];
     const writes: Array<{ method: string; path: string; body: any }> = [];
+    let client = eg.admin;
     /** قطع الرد بعد وصول الطلب للخادم: «نتيجة مجهولة». */
     let dropReply: ((method: string, path: string) => boolean) | null = null;
     const open = async (route: string, { width = 1440, height = 900, lang = 'ar', font = '' } = {}) => {
@@ -73,7 +74,7 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
           const body = r.postData();
           const parsed = body ? JSON.parse(body) : undefined;
           if (r.method() !== 'GET' && u.pathname.startsWith('/api/vouchers')) writes.push({ method: r.method(), path: u.pathname, body: parsed });
-          const res = await eg.admin.raw(r.method() as 'GET', u.pathname + u.search, parsed);
+          const res = await client.raw(r.method() as 'GET', u.pathname + u.search, parsed);
           if (dropReply?.(r.method(), u.pathname)) { dropReply = null; await r.abort('connectionreset'); return; }
           await r.respond({ status: res.statusCode, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: res.body });
         } else if (u.hostname !== '127.0.0.1' || u.pathname === '/favicon.ico') await r.respond({ status: 204 });
@@ -263,6 +264,7 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
       assert.deepEqual([fresh.corrects_voucher_id, Number(fresh.amount), fresh.status], [wrong.id, 100, 'CONFIRMED']);
       await page.close();
       const old = await open(`/bonds/records/${wrong.id}`);
+      assert.equal(await old.$(id('voucher-correct-resume')), null, 'له تصحيح قائم');
       assert.match(await text(old, 'voucher-correctedByLink'), new RegExp(fresh.voucher_no));
       await old.$eval(`${id('voucher-correctedByLink')} a`, (e) => (e as HTMLElement).click());
       await old.waitForSelector(id('voucher-correctsLink'));
@@ -295,6 +297,41 @@ createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntr
       await neg.waitForFunction(() => !document.querySelector('[data-testid="voucher-cancel"]'));
       assert.equal((await q('SELECT status FROM vouchers WHERE id=$1', [big.id]))[0].status, 'CANCELLED');
       await neg.close();
+    });
+
+    await t.test('إلغاء ثم إغلاق قبل حفظ البديل: التصحيح يُستأنف من السند الملغى', async () => {
+      const wrong = await eg.posted('RECEIPT', 33);
+      assert.equal((await eg.cancel(wrong.id)).statusCode, 200);
+      const page = await open(`/bonds/records/${wrong.id}`);
+      await click(page, 'voucher-correct-resume');
+      await page.waitForFunction(() => (document.querySelector('[data-testid="pay-amount"]') as HTMLInputElement)?.value === '33');
+      await page.close();
+    });
+
+    await t.test('شيك بعملة أخرى والسعر اليدوي مفعّل: يُحفظ بسعر عملته', async () => {
+      const sy = await kit.branch('SY', 'USD', { cash: 1000 });
+      await q("INSERT INTO exchange_rates(company_id,currency_code,currency_name_ar,exchange_rate_to_usd) VALUES ($1,'TRY','ليرة تركية',40),($1,'EGP','جنيه',50) ON CONFLICT DO NOTHING", [sy.co]);
+      await q("UPDATE exchange_rates SET exchange_rate_to_usd=CASE currency_code WHEN 'TRY' THEN 40 ELSE 50 END WHERE company_id=$1 AND currency_code IN ('TRY','EGP')", [sy.co]);
+      await sy.posted('RECEIPT', 500, { currencyCode: 'EGP', convertToUsd: false, lines: [{ paymentMethod: 'CHECK', amount: 500, checkDetails: { checkNo: '970', bankName: 'بنك', dueDate: '2027-05-01' } }] });
+      client = sy.admin;
+      try {
+        const page = await open(`/bonds/payment?supplierId=${sy.supplier}&currency=TRY`);
+        await page.waitForSelector(id('voucher-balance'));
+        const manual = () => page.evaluate(() => { const box = [...document.querySelectorAll('input[type="number"][step="0.000001"]')].map((e) => (e as HTMLInputElement).value); return box; });
+        await click(page, 'voucher-extras');
+        await page.waitForFunction(() => [...document.querySelectorAll('label')].some((e) => e.textContent?.includes('إدخال سعر الصرف')));
+        await page.evaluate(() => { const l = [...document.querySelectorAll('label')].find((e) => e.textContent?.includes('إدخال سعر الصرف')); (l!.querySelector('input') as HTMLElement).click(); });
+        assert.deepEqual((await manual()).map(Number), [40], 'سعر الليرة قبل الشيك');
+        await click(page, 'pay-add-CHECK'); await pickCheck(page, 0, '970');
+        await new Promise((ok) => setTimeout(ok, 300));
+        assert.deepEqual([await page.$eval(id('voucher-currency'), (e) => (e as HTMLSelectElement).value), (await manual()).map(Number)], ['EGP', [50]], 'سعر الجنيه بعد الشيك');
+        // مسودة: التظهير المباشر يأخذ سعر سند القبض دائماً (C-042)، فلا يكشف السعر المرسل
+        await click(page, 'voucher-save-draft');
+        await page.waitForFunction(() => document.body.innerText.includes('تم حفظ المسودة'));
+        const row = (await q("SELECT currency_code, exchange_rate_to_usd::float8 r, amount_usd::float8 u FROM vouchers WHERE company_id=$1 AND voucher_type='PAYMENT'", [sy.co]))[0];
+        assert.deepEqual([row.currency_code, row.r, row.u], ['EGP', 50, 10]);
+        await page.close();
+      } finally { client = eg.admin; }
     });
 
     await t.test('الجوال وأكبر خط والتركي: لا شيء يخرج من الشاشة ولا يُغطّى', async () => {

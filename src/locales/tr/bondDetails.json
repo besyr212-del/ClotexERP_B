@@ -96,6 +96,7 @@
   },
   "correction": {
     "correct": "Düzelt",
+    "resume": "Düzeltme makbuzu oluştur",
     "correctReceiptCheck": "İçinde çek olan tahsilat makbuzu buradan düzeltilemez: iptal edilen çekin numarası ayrılmış kalır. Makbuzu iptal edip yenisini elle kaydedin.",
     "correctsLink": "Şu iptal edilen makbuzun düzeltmesi:",
     "correctedByLink": "Şu makbuzla düzeltildi:"

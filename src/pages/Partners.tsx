@@ -143,7 +143,7 @@ export const Partners = () => {
   useEffect(() => {
     if (tab !== 'ops') return;
     void loadTxns();
-    void listCashboxes({ active: true }).then((r) => setCashboxes(r.data)).catch(() => setCashboxes([]));
+    void listCashboxes({ active: true }).then((r) => setCashboxes(r.data.filter((c) => c.account_kind !== 'CHECKS'))).catch(() => setCashboxes([]));
   }, [tab, loadTxns]);
 
   const [opKind, setOpKind] = useState<string>('DEPOSIT');
