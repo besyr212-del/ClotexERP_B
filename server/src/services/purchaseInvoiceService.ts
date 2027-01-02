@@ -21,6 +21,7 @@ import { invoiceLineSchema, paymentStatuses, quantityToMeters, resolveInvoiceRat
 import { getExchangeRateToUsdTx } from './exchangeRateService.js';
 import { calcWeight, generateBarcode, archiveFabricRollBarcode, barcodeSaveBlocker } from '../utils/rollHelpers.js';
 import { yarnBarcode } from './yarnDomainService.js';
+import { consumedLengthSql, purchasedWeightSql } from './rollReceivedQuantity.js';
 import { scanDynamicFkRefs } from './rollBulkStatusService.js';
 import { generateSequentialDocumentNo } from '../utils/documentNumbers.js';
 import {
@@ -700,6 +701,16 @@ export async function listPurchaseInvoices(
   };
 }
 
+/** تعديل سعر بعد القص كان يحفظ وزن الباقي على السطر: المحفوظ المساوي للباقي الآن يُعرض بوزن الاستلام. ما كتبه المستخدم غير ذلك يبقى. */
+function withReceivedWeight(line: PurchaseLineRow): PurchaseLineRow {
+  const { roll_left_kg: left, ...rest } = line;
+  const meta = metaOf(line.metadata);
+  const stale = [meta.weightKg, meta.weight].some((w) => w != null && w !== '' && left != null && Math.abs(Number(w) - Number(left)) < 0.006);
+  if (!stale || line.roll_weight_kg == null || Math.abs(Number(line.roll_weight_kg) - Number(left)) < 0.006) return rest as PurchaseLineRow;
+  const { weightKg: _w, weight: _v, ...kept } = meta;
+  return { ...rest, metadata: kept } as PurchaseLineRow;
+}
+
 type PurchaseLineRow = Record<string, unknown> & { metadata?: unknown; roll_color_name?: string | null; roll_color_code?: string | null; roll_dyed?: boolean };
 type LineMeta = Record<string, unknown>;
 const metaOf = (v: unknown): LineMeta => (v && typeof v === 'object' ? v as LineMeta : {});
@@ -776,7 +787,7 @@ export async function getPurchaseInvoiceById(
             fi.supplier_code AS item_supplier_code,
             COALESCE(NULLIF(fr.lot_no, ''), CASE WHEN fr.import_batch_id IS NULL THEN NULLIF(fr.batch_no, '') END) AS roll_lot_no,
             fr.barcode AS roll_barcode, fr.width_cm AS roll_width_cm, fr.gsm AS roll_gsm,
-            COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_weight_kg,
+            ${purchasedWeightSql('fr')} AS roll_weight_kg, COALESCE(fr.actual_weight_kg, fr.calculated_weight_kg) AS roll_left_kg,
             fi.name AS roll_item_name, rfc.name_ar AS roll_color_name, rfc.color_code AS roll_color_code,
             ${rollDyedSql('fr')} AS roll_dyed,
             COALESCE(ret.returned_qty, 0) AS returned_quantity
@@ -797,7 +808,7 @@ export async function getPurchaseInvoiceById(
     [id, companyId],
   );
   const voided = h.rows[0].document_status === 'VOIDED';
-  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map((l) => shownPurchaseLine(l, voided)) };
+  return { header: h.rows[0] as Record<string, unknown>, lines: (lines.rows as PurchaseLineRow[]).map((l) => shownPurchaseLine(withReceivedWeight(l), voided)) };
 }
 
 export async function createPurchaseInvoice(
@@ -2121,8 +2132,8 @@ async function syncExistingPurchaseRoll(
   const calcWt = calcWeight(lengthM, widthCm, gsm);
 
   const stage = (await resolveEntryStage(client, companyId, { warehouseId: targetWarehouseId, requested: meta.fabricStage, confirmMismatch: meta.stageMismatchConfirmed === true })).stage;
-  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; calc_weight_kg: string | null; act_weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean; has_cuts: boolean }>(
-    `SELECT ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.calculated_weight_kg::text AS calc_weight_kg, fr.actual_weight_kg::text AS act_weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
+  const cur = await client.query<{ length_m: string; status: string; warehouse_id: string | null; item_id: string; color_id: string | null; item_name: string; item_codes: string[]; internal_code: string | null; supplier_code: string | null; color_name: string | null; color_code: string | null; fabric_stage: string | null; dyed: boolean; entry_basis: string | null; weight_kg: string | null; calc_weight_kg: string | null; act_weight_kg: string | null; unit_cost: string | null; currency_code: string | null; general_base: string | null; loaded: boolean; has_cuts: boolean; received_kg: string | null; consumed: string }>(
+    `SELECT ${purchasedWeightSql('fr')}::text AS received_kg, ${consumedLengthSql('fr')}::text AS consumed, ${rollDyedSql('fr')} AS dyed, ${rollCostLoadedSql('fr')} AS loaded, fr.entry_basis, COALESCE(NULLIF(fr.actual_weight_kg,0), fr.calculated_weight_kg)::text AS weight_kg, fr.calculated_weight_kg::text AS calc_weight_kg, fr.actual_weight_kg::text AS act_weight_kg, fr.unit_cost::text, fr.currency_code, fr.general_cost_base::text AS general_base, fr.length_m, fr.status, fr.warehouse_id, fr.item_id, fr.color_id, fi.name AS item_name, fi.fabric_stage,
             fi.internal_code, fi.supplier_code, array_remove(ARRAY[fi.internal_code, fi.supplier_code], NULL) AS item_codes, fc.name_ar AS color_name, fc.color_code,
             EXISTS (SELECT 1 FROM fabric_rolls ch WHERE ch.cut_from_roll_id = fr.id AND ch.company_id = fr.company_id) AS has_cuts
        FROM fabric_rolls fr
@@ -2180,9 +2191,13 @@ async function syncExistingPurchaseRoll(
   const lineLengthM = isKgLine
     ? (roll.entry_basis === 'WEIGHT' ? Math.max(0, Number.isFinite(qty) ? qty : 0) : prevLen)
     : lengthM;
+  // الشاشة تعرض وزن الاستلام وتعيد إرساله: توب خرج منه شيء لا يُكتب عليه ذلك الوزن، بل وزنه هو بنسبة الطول الجديد.
+  const shownWeightUntouched = !isKgLine && roll.entry_basis !== 'WEIGHT' && Number(roll.consumed) > EPS && prevLen > 0 && actualWeight != null
+    && [roll.received_kg, roll.weight_kg].some((w) => w != null && Math.abs(Number(w) - actualWeight) < 0.006);
+  const ownWeight = roll.act_weight_kg == null ? null : cleanOptionalPositive(Math.round(Number(roll.act_weight_kg) * lineLengthM / prevLen * 1000) / 1000);
   const lineActualWeight = isKgLine
     ? (actualWeight ?? cleanOptionalPositive(qty))
-    : actualWeight;
+    : shownWeightUntouched ? ownWeight : actualWeight;
   const lineCalcWt = isKgLine && roll.entry_basis === 'WEIGHT'
     ? null
     : calcWeight(lineLengthM, widthCm, gsm);
